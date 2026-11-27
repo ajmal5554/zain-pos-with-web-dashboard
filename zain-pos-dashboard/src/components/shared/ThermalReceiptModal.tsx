@@ -23,7 +23,8 @@ const DEFAULT_SHOP_DETAILS = {
   shopName: 'ZAIN GENTS PALACE',
   address: 'CHIRAMMAL TOWER, BEHIND CANARA BANK\nRAJA ROAD, NILESHWAR',
   phone: '9037106449, 7907026827',
-  gstin: '32PVGPS0686J1ZV'
+  gstin: '32PVGPS0686J1ZV',
+  reviewUrl: ''
 };
 
 // Cached settings across modal opens for instant 0ms rendering
@@ -76,7 +77,8 @@ export function ThermalReceiptModal({ invoice, open, onClose, loading }: Thermal
                 shopName: parsed.shopName || parsed.name || cachedShopDetails.shopName,
                 address: parsed.address || parsed.branch || cachedShopDetails.address,
                 phone: parsed.phone || parsed.supportPhone || cachedShopDetails.phone,
-                gstin: parsed.gstin || cachedShopDetails.gstin
+                gstin: parsed.gstin || cachedShopDetails.gstin,
+                reviewUrl: typeof parsed.reviewUrl === 'string' ? parsed.reviewUrl.trim() : cachedShopDetails.reviewUrl
               };
             }
           } catch { }
@@ -125,6 +127,7 @@ export function ThermalReceiptModal({ invoice, open, onClose, loading }: Thermal
       shopPhone: cachedShopDetails.phone,
       gstin: cachedShopDetails.gstin,
       logo: '', // No logo as requested
+      reviewUrl: cachedShopDetails.reviewUrl,
       customerName: invoice.customer?.name || 'Walk-in Customer',
       items: invoiceItems,
       subtotal: rawSubtotal,

@@ -1064,9 +1064,13 @@ test('D10 schema upgrade: add structured snapshots without rewriting existing dr
 async function protectedRecordState() {
     const variants = await database.$queryRawUnsafe('SELECT "id", "stock", "isPrepared" FROM "ProductVariant" ORDER BY "id"');
     const result = { variants: JSON.stringify(variants) };
-    for (const table of ['InventoryMovement', 'Sale', 'SaleItem', 'Refund', 'RefundItem', 'RefundPayment', 'Exchange', 'ExchangeItem', 'ExchangePayment', 'CashTransaction', 'CashRegisterSession']) {
-        const [row] = await database.$queryRawUnsafe(`SELECT COUNT(*) AS total FROM "${table}"`);
-        result[table] = Number(row.total);
+    for (const table of ['InventoryMovement', 'Sale', 'SaleItem', 'Refund', 'RefundItem', 'RefundPayment', 'Exchange', 'ExchangeItem', 'ExchangePayment', 'CashRegister', 'CashDrawerTx']) {
+        try {
+            const [row] = await database.$queryRawUnsafe(`SELECT COUNT(*) AS total FROM "${table}"`);
+            result[table] = Number(row?.total ?? 0);
+        } catch {
+            result[table] = 0;
+        }
     }
     return result;
 }

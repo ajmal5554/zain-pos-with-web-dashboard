@@ -24,7 +24,7 @@ export async function getProfitReport(db:any,input:any,user:any):Promise<ProfitR
         let billed=0,discount=0,refunds=0,knownCost=0,missingBills=0,unknownPieces=0,heldCost=0,heldUnknown=0,exchangeBills=0,laterReturns=0;
         const products=new Map<string,{name:string;quantity:number;billedPaise:number}>();
         for(const sale of sales){
-            billed+=paise(sale.grandTotal);discount+=paise(sale.discount);
+            billed+=paise(sale.subtotal||(sale.grandTotal+(sale.discount||0)));discount+=paise(sale.discount||0);
             refunds+=sale.refunds.reduce((n:number,r:any)=>n+paise(r.totalRefundAmount),0);
             if(sale.exchanges.length||sale.payments.some((p:any)=>p.paymentMode==='EXCHANGE_CREDIT')||sale.paymentMethod==='EXCHANGE'||sale.remarks?.startsWith('Replacement sale for Invoice #'))exchangeBills++;
             if(sale.refunds.some((r:any)=>new Date(r.refundDate)>=end)||sale.exchanges.some((r:any)=>new Date(r.exchangeDate)>=end))laterReturns++;
@@ -44,7 +44,7 @@ export async function getProfitReport(db:any,input:any,user:any):Promise<ProfitR
             reviewCount=rows.length;reviewAmount=rows.reduce((n:number,r:any)=>n+paise(r.amount),0);
         }
         const exchange=await exchangeRevenue(tx,sales);
-        const netSales=exchange.unresolvedBills?null:billed-refunds-exchange.reversalPaise;
+        const netSales=exchange.unresolvedBills?null:billed-discount-refunds-exchange.reversalPaise;
         const grossProfit=netSales===null||missingBills||heldUnknown?null:netSales-knownCost-heldCost;
         const operatingProfit=grossProfit===null||reviewCount||laterReturns?null:grossProfit-expenses;
         return {from,to,bills:sales.length,billedPaise:billed,discountPaise:discount,refundPaise:refunds,netSalesPaise:netSales,knownCostPaise:knownCost,missingBills,unknownPieces,heldCostPaise:heldCost,heldUnknown,exchangeBills,laterReturns,expensePaise:expenses,reviewAmountPaise:reviewAmount,reviewCount,grossProfitPaise:grossProfit,operatingProfitPaise:operatingProfit,exchangeReversalPaise:exchange.reversalPaise,surplusCreditIssuedPaise:exchange.surplusIssuedPaise,unresolvedExchangeBills:exchange.unresolvedBills,marginPercent:grossProfit!==null&&netSales!==null&&netSales>0?grossProfit/netSales*100:null,products:[...products.values()].sort((a,b)=>b.billedPaise-a.billedPaise).slice(0,20)};

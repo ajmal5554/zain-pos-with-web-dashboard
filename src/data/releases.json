@@ -6,6 +6,36 @@
     "isCurrent": true,
     "changes": [
       {
+        "type": "fix",
+        "title": "POS Refund Due Display, Bill Total Clarity & Cash Paid Auto-Sync",
+        "description": "Fixed a bug where reducing a saved bill's net total displayed 'Refund Due ₹0' instead of the actual refund amount, kept 'Bill Total' visible in post-save edit mode, and automatically synced Cash Amount Paid when applying discounts unless manually overridden."
+      },
+      {
+        "type": "fix",
+        "title": "Automatic Stale POS Session Recovery & Smart Discount Checks",
+        "description": "Automatically recovers if a cached POS bill session is no longer present in the active database (such as after switching databases or restoring backups) and adds a 'Start New Sale' fallback button. Also prevents duplicate discount confirmation popups when updating payment modes or customer details on an already-confirmed bill."
+      },
+      {
+        "type": "feature",
+        "title": "Post-Checkout Customer Attachment & Closed Sale Invoice Messaging",
+        "description": "Enables cashiers to attach or update customer names and phone numbers on finalized bills, link past walk-in sales to customer profiles, and message digital invoices via WhatsApp or SMS at any time from Sales History and the Customer Directory."
+      },
+      {
+        "type": "improvement",
+        "title": "Default Fullscreen Maximized Window Launch",
+        "description": "Configured the desktop application window to automatically open maximized by default upon launch, eliminating the need to manually click the maximize button on startup."
+      },
+      {
+        "type": "improvement",
+        "title": "Strict 10-Digit Mobile Number Validation Across POS & Directory",
+        "description": "Enforces valid 10-digit phone number entry across the POS search bar, Quick-Add Customer modal, Customer Directory, and Invoice Messaging dialog, preventing accidental entry or registration of incomplete phone numbers."
+      },
+      {
+        "type": "feature",
+        "title": "Daily Cash Register Closing Reminder & Smart Interception",
+        "description": "Prevents closing the app or logging out without reconciling the daily cash register when drawer transactions or cash sales have occurred. Displays an evening header status pill starting at 6:00 PM and guides cashiers to count and close the register with one click."
+      },
+      {
         "type": "feature",
         "title": "Automated WhatsApp & SMS Invoice Messaging with Smart Fallback",
         "description": "When completing a sale with a customer's phone number, the complete digital invoice is messaged to them via WhatsApp. If the customer does not have a registered WhatsApp account, the system automatically detects this and delivers the invoice via SMS fallback."
@@ -24,6 +54,11 @@
         "type": "feature",
         "title": "Dedicated Messaging & SMS Gateway Management",
         "description": "Configurable in Settings under 'Messaging & SMS', supporting Direct (WhatsApp Web / device SMS), Meta Cloud API, Twilio, and Fast2SMS gateways with live test dispatch and delivery audit logging."
+      },
+      {
+        "type": "fix",
+        "title": "Profit & Analysis Gross Billed, Discount & Refund Deduction Reconciliation",
+        "description": "Fixed an accounting discrepancy in the Profit & Analysis dashboard where Gross Billed was initialized using discounted bill totals instead of item subtotals, causing bill-level discounts and customer refunds to appear un-deducted in the Financial Waterfall flow and Sales & Revenue breakdown."
       },
       {
         "type": "fix",

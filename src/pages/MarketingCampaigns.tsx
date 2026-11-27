@@ -18,13 +18,15 @@ import {
     Save,
     Bookmark,
     RotateCcw,
-    X
+    X,
+    Share2
 } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { showToast } from '../components/ui/Toast';
 import { WhatsAppInboxTab } from '../components/marketing/WhatsAppInboxTab';
+import { SocialAutoPostTab } from '../components/marketing/SocialAutoPostTab';
 import {
     CampaignMediaPicker,
     type CampaignMediaMode,
@@ -65,8 +67,8 @@ const DEFAULT_CAROUSEL_SLOTS: ColorPhotoSlot[] = [
 export const MarketingCampaigns: React.FC = () => {
     const location = useLocation();
     // Tab Navigation
-    const [activeTab, setActiveTab] = useState<'BROADCAST' | 'INBOX' | 'HISTORY'>(() =>
-        new URLSearchParams(location.search).get('tab') === 'inbox' ? 'INBOX' : 'BROADCAST'
+    const [activeTab, setActiveTab] = useState<'BROADCAST' | 'SOCIAL' | 'INBOX' | 'HISTORY'>(() =>
+        new URLSearchParams(location.search).get('tab') === 'inbox' ? 'INBOX' : 'SOCIAL'
     );
     const unreadInboxCount = useWhatsAppInboxStore((s) => s.unreadCount);
 
@@ -721,8 +723,19 @@ export const MarketingCampaigns: React.FC = () => {
             </div>
 
             {/* Navigation Tabs */}
-            <div className="flex items-center justify-between border-b border-gray-200 dark:border-gray-800 pb-2">
-                <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 dark:border-gray-800 pb-2">
+                <div className="flex flex-wrap items-center gap-2">
+                    <button
+                        onClick={() => setActiveTab('SOCIAL')}
+                        className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+                            activeTab === 'SOCIAL'
+                                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-500/20'
+                                : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'
+                        }`}
+                    >
+                        <Share2 className="w-4 h-4" />
+                        <span>Social Auto-Post (IG &amp; FB)</span>
+                    </button>
                     <button
                         onClick={() => setActiveTab('BROADCAST')}
                         className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
@@ -1321,6 +1334,11 @@ export const MarketingCampaigns: React.FC = () => {
                         </div>
                     </div>
                 </div>
+            )}
+
+            {/* TAB 0: SOCIAL AUTO-POST (INSTAGRAM & FACEBOOK) */}
+            {activeTab === 'SOCIAL' && (
+                <SocialAutoPostTab />
             )}
 
             {/* TAB 2: LIVE CUSTOMER INBOX & AUTO-REPLY */}

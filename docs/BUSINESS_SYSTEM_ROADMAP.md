@@ -2,8 +2,8 @@
 
 **Purpose:** a durable, phased plan for making Zain POS a dependable operating and decision-support system for Zain Gents Palace.
 
-**Last reviewed:** 1 November 2026  
-**Business context:** one B2C clothing shop, GST-registered, one primary shop PC, cash and UPI in use, staff need a fast checkout, and the owner is learning the finance side of the business.  
+**Last reviewed:** 11 November 2026
+**Business context:** one B2C clothing shop, GST-registered and claiming eligible ITC (confirmed by the accountant), one primary shop PC, cash and UPI in use, staff need a fast checkout, and the owner is learning the finance side of the business.
 **Reference reviewed:** the Vyapar screenshots supplied in this conversation. They show parts of its home, parties, sales, purchase bills, settings, imports, accounts, cash/bank and reports experiences. They are not a complete review of Vyapar.
 
 ## 1. Product direction
@@ -57,7 +57,7 @@ These features exist in code, but their usefulness still depends on clean real r
 3. **Price-versus-identity policy:** cost changes alone should create new purchase cost layers for the same physical sellable item. Current purchase code can create a new variant/barcode when selling price or MRP changes. This needs to be reconciled with the inventory plan's stable-identity rule before high-volume purchasing. Decide how to handle coexisting stock with different printed MRPs without corrupting historical bills or charging above the garment's marked price.
 4. **Supplier balances:** invoice-level paid/due amounts are present. A supplier directory and complete supplier statement across invoices, payments, returns and credits are not yet a first-class workflow.
 5. **Customer accounts:** a customer directory is not the same as a receivable ledger. Credit sales/customer balances should be added only if the shop starts allowing customers to pay later and wants that recorded.
-6. **Financial interpretation:** profit/GST totals can remain provisional when purchase tax eligibility, historical costs or stock trust are unknown. The app must not present these as final statutory accounts.
+6. **Financial interpretation:** the accountant confirmed the business claims eligible ITC. Invoice-level eligibility, reconciliation and treatment still need to follow the accountant's process. Profit/GST totals can remain provisional when purchase tax eligibility, historical costs or stock trust are unknown. The app must not present these as final statutory accounts.
 7. **Opening-stock transition:** the latest supplied audit workbook is dated 25 October 2026. Sales continued afterwards, so it must be reconciled to a chosen cutoff or recounted before being used as live opening stock.
 8. **Mobile continuity:** the main POS is a desktop app. Mobile billing while the shop PC is off needs a deliberate offline queue and conflict-safe bill-number/sync design; sharing a screen or copying the desktop database is not sufficient.
 
@@ -112,6 +112,7 @@ Vyapar's screenshots expose many capabilities that are useful to some businesses
 - If an item is not in the shop catalogue, create/prepare its shop identity and barcode first; do not receive ambiguous stock into a guessed variant.
 - Generate an internal receipt/batch ID automatically. Make the human-readable batch label optional, defaulting to a readable value such as `Supplier · Invoice No. · Date`.
 - Record quantity, unit cost, selling price/MRP according to the approved price policy, HSN, tax, discount/charges allocation, and amount paid. Support part-payments and supplier credit clearly.
+- Record purchase GST separately from goods cost and track its ITC status per invoice/line (for example, pending review, eligible/confirmed, ineligible, or reversed). Do not treat an amount as claimed just because a purchase invoice was entered; preserve the accountant's review/reconciliation status and source reference.
 - Keep receipt costs immutable after stock has been sold; correct errors with an audited correction/return rather than rewriting cost history.
 - Show a supplier statement: opening balance if one is explicitly entered, invoice charges, payments, returns/credits and closing amount due. Do not invent historical balances.
 - Export a monthly purchase/invoice pack for the accountant, with the original invoice numbers and GST evidence that was actually entered.
@@ -123,7 +124,7 @@ Vyapar's screenshots expose many capabilities that are useful to some businesses
 - Supplier outstanding balance equals recorded invoices and adjustments less recorded payments/refunds.
 - Duplicate supplier invoice numbers are caught using supplier identity and invoice number.
 
-**Accountant dependency:** confirm how tax, input tax credit (ITC), invoice rounding and eligible costs should appear in the accountant export. Until confirmed, show tax/ITC and tax-inclusive profit calculations as provisional; do not mark ITC claimed automatically.
+**Accountant dependency:** ITC claiming is confirmed. Before automating any eligibility decision, confirm the accountant's invoice checks, reconciliation source/period, adjustments and export format. Until a purchase is reviewed/reconciled under that process, show its ITC as pending and profit/tax views as provisional; do not mark ITC claimed automatically.
 
 ### Phase 2 — Owner's Money Overview and practical finance learning
 
@@ -145,7 +146,7 @@ Vyapar's screenshots expose many capabilities that are useful to some businesses
 - Add a short plain-language explanation and a “How calculated” view to every finance figure.
 - Give one concrete example in rupees, not accounting shorthand alone.
 - Let the user open the bills, purchase lots or expense rows that make up a total.
-- Teach distinctions such as turnover versus profit, gross profit versus operating result, and sale GST versus purchase GST/possible ITC.
+- Teach distinctions such as turnover versus profit, gross profit versus operating result, and sale GST versus purchase GST/eligible ITC. Show input GST as pending, eligible/confirmed, ineligible or reversed according to recorded review, rather than assuming every purchase tax amount is recoverable.
 - Label unavailable data as unavailable; never replace it with zero or a confident green status.
 
 **Done when**
@@ -192,6 +193,7 @@ Vyapar's screenshots expose many capabilities that are useful to some businesses
 
 - Sales by day/month, payment method, item/category and discount.
 - Purchase register by supplier, invoice date, HSN/tax and payment/balance.
+- Purchase input-GST/ITC register showing invoice references, tax amounts, review status, reconciliation period/source and adjustments for accountant review.
 - Stock movement and stock valuation, separating verified stock from unverified legacy quantities.
 - Returns/exchanges with original sale reference and payment/credit treatment.
 - Expense register with category and payment source.
@@ -200,7 +202,7 @@ Vyapar's screenshots expose many capabilities that are useful to some businesses
 **Explicitly deferred**
 
 - Full chart of accounts, journal-entry editor, trial balance and balance sheet.
-- Automated GST returns, ITC claims or legal/tax advice.
+- Automated GST return filing, ITC claim submission or legal/tax advice. The app may prepare purchase GST/ITC records and accountant-reviewed exports, but must not file or claim credits automatically.
 - Tally import/export unless the accountant confirms the required format and workflow.
 
 These features require a written accounting model and accountant review. Do not add nominal accounting pages that produce unbalanced or misleading statements.
@@ -289,7 +291,7 @@ Every new financial or stock workflow should include:
 
 These do not block documenting the roadmap, but they should be resolved when the phase reaches them:
 
-1. **Supplier accounting:** supplier GST invoice requirements and ITC treatment, confirmed by the accountant.
+1. **Supplier accounting:** accountant confirmed that the business claims eligible ITC. Still confirm the exact eligibility checks, reconciliation workflow/source, adjustments, and export format before automating statuses or calculations.
 2. **Batch/price identity:** whether a changed printed MRP on otherwise identical garments requires a separate barcode/variant, or whether the app should retain a stable barcode and capture MRP by received batch.
 3. **Supplier data:** whether invoice PDFs/photos should be attached, or whether supplier, invoice number, line wording, HSN and totals are enough.
 4. **Supplier credit:** whether existing old balances should be entered as a dated opening balance or tracked only for purchases recorded from the chosen start date.
@@ -314,7 +316,7 @@ Treat future screenshots as reference material, not as instructions to copy ever
 
 1. Reconcile the latest stock-audit counts to sales after the count date or arrange a fresh count at the real cutover.
 2. Resolve the barcode/MRP policy and supplier line-description gap before recording large volumes of real purchase invoices.
-3. Ask the accountant how purchase GST/possible ITC should be represented in reports and exports.
+3. Get the accountant's process for checking and reconciling eligible ITC, then agree the purchase-GST/ITC fields and monthly export with him.
 4. Validate a small real purchase and supplier balance using an isolated development copy, then confirm against the supplier invoice.
 5. Only after those inputs, promote the data-quality work into the next development milestone.
 

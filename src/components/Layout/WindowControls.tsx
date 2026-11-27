@@ -4,11 +4,13 @@ import { Minus, Square, Copy, X } from 'lucide-react';
 interface WindowControlsProps {
     className?: string;
     buttonClassName?: string;
+    onCloseClick?: () => void;
 }
 
 export const WindowControls: React.FC<WindowControlsProps> = ({
     className = '',
     buttonClassName = '',
+    onCloseClick,
 }) => {
     const [isMaximized, setIsMaximized] = React.useState(false);
 
@@ -77,7 +79,13 @@ export const WindowControls: React.FC<WindowControlsProps> = ({
             </button>
             <button
                 type="button"
-                onClick={() => void window.electronAPI?.app?.closeWindow?.()}
+                onClick={() => {
+                    if (onCloseClick) {
+                        onCloseClick();
+                    } else {
+                        void window.electronAPI?.app?.closeWindow?.();
+                    }
+                }}
                 className={`w-8 h-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-red-500 hover:text-white dark:text-gray-400 dark:hover:bg-red-600 dark:hover:text-white transition-colors ${buttonClassName}`}
                 aria-label="Close window"
                 title="Close"

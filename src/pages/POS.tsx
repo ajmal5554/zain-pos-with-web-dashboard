@@ -11,7 +11,7 @@ import { printService } from '../services/print.service';
 import { messagingService } from '../services/messaging.service';
 import { InvoiceMessageModal } from '../components/pos/InvoiceMessageModal';
 import { auditService } from '../services/audit.service';
-import { getSaleEditLockReason } from '../lib/saleEdit';
+import { getSaleEditLockReason, isMissingSavedSaleError, shouldRequireDiscountWarning, getBalanceDisplayState } from '../lib/saleEdit';
 import { formatVariantDescription } from '../lib/catalogueDescription';
 import { getStoredPaymentMethods, saveStoredPaymentMethods } from '../lib/paymentMethods';
 import {
@@ -75,6 +75,7 @@ export const POS: React.FC = () => {
     const [soldCounts, setSoldCounts] = useState<Map<string, number>>(new Map());
     const [billNo, setBillNo] = useState<string>('...');
     const [paidAmount, setPaidAmount] = useState('');
+    const [isPaidManuallyEdited, setIsPaidManuallyEdited] = useState(false);
     const [discountAmount, setDiscountAmount] = useState('');
     const [showPayment, setShowPayment] = useState(false);
     const [processing, setProcessing] = useState(false);
@@ -238,7 +239,7 @@ export const POS: React.FC = () => {
         }
     }, [items, discountAmount, totalAppliedCredit, getGrandTotal]);
 
-    // Auto-sync paidAmount for payments when discount or store credit changes
+    // Auto-sync paidAmount for payments when discount, cart total, or store credit changes (unless cash note was typed manually)
     useEffect(() => {
         if (!showPayment) return;
         const discount = parseFloat(discountAmount) || 0;
@@ -249,8 +250,10 @@ export const POS: React.FC = () => {
             setPaidAmount(remainingDue.toFixed(2));
         } else if (remainingDue === 0) {
             setPaidAmount('0.00');
+        } else if (paymentMethod === 'CASH' && !isPaidManuallyEdited) {
+            setPaidAmount(remainingDue.toFixed(2));
         }
-    }, [discountAmount, paymentMethod, showPayment, totalAppliedCredit, getGrandTotal]);
+    }, [discountAmount, paymentMethod, showPayment, totalAppliedCredit, getGrandTotal, isPaidManuallyEdited, items]);
 
     // Keyboard focus shortcuts for reliable scanner/search switching.
     useEffect(() => {
@@ -376,6 +379,7 @@ export const POS: React.FC = () => {
         clearActiveSaleSession();
         clearCart();
         setPaidAmount('');
+        setIsPaidManuallyEdited(false);
         setDiscountAmount('');
         setShowPayment(false);
         setCurrentSaleId(null);
@@ -396,6 +400,7 @@ export const POS: React.FC = () => {
         setOriginalSaleData(null);
         setSplitAmounts({ CASH: 0, CARD: 0, UPI: 0 });
         setShowDiscountConfirm(false);
+        setShowNoDiscountConfirm(false);
     }, [clearCart]);
 
     // Close customer suggestions when clicking outside
@@ -497,49 +502,60 @@ export const POS: React.FC = () => {
                 // Local storage can predate a refund, exchange, void or payment correction.
                 const result = await window.electronAPI.sales.getSaleById(saleId);
                 if (loadId !== sessionLoadId.current) return;
-                if (!result.success || !result.data) throw new Error(result.error || 'Could not check the saved bill.');
-                const sale = result.data;
-                const lockReason = getSaleEditLockReason(sale);
-                if (lockReason) {
-                    releasePostSaveUpdateWindow();
-                    showNotification(lockReason + ' A new sale is ready.', 'warning');
-                    await loadNextBillNo();
+                if (!result.success || !result.data) {
+                    const errMsg = result.error || 'Could not check the saved bill.';
+                    if (isMissingSavedSaleError(errMsg)) {
+                        releasePostSaveUpdateWindow();
+                        showNotification('Previous bill session was not found in the active database. A new sale is ready.', 'warning');
+                        await loadNextBillNo();
+                    } else {
+                        throw new Error(errMsg);
+                    }
                 } else {
-                    const keepDraft = !!session && !!sale.updatedAt &&
-                        new Date(sale.updatedAt).getTime() === new Date(session.originalSaleData?.updatedAt).getTime();
-                    const split = { CASH: 0, CARD: 0, UPI: 0 };
-                    for (const payment of sale.payments || []) {
-                        if (payment.paymentMode in split) split[payment.paymentMode as keyof typeof split] += payment.amount;
+                    const sale = result.data;
+                    const lockReason = getSaleEditLockReason(sale);
+                    if (lockReason) {
+                        releasePostSaveUpdateWindow();
+                        showNotification(lockReason + ' A new sale is ready.', 'warning');
+                        await loadNextBillNo();
+                    } else {
+                        const keepDraft = !!session && !!sale.updatedAt &&
+                            new Date(sale.updatedAt).getTime() === new Date(session.originalSaleData?.updatedAt).getTime();
+                        const split = { CASH: 0, CARD: 0, UPI: 0 };
+                        for (const payment of sale.payments || []) {
+                            if (payment.paymentMode in split) split[payment.paymentMode as keyof typeof split] += payment.amount;
+                        }
+                        // Persisted draft items may intentionally be empty. Never resurrect
+                        // cleared items from the invoice merely because the cart is empty.
+                        const draftItems = keepDraft ? (session!.cartItems ?? useCartStore.getState().items) : sale.items;
+                        clearCart();
+                        for (const item of draftItems || []) {
+                            addItem({
+                                variantId: item.variantId, productName: item.productName,
+                                categoryName: item.categoryName,
+                                variantInfo: item.variantInfo || '', barcode: item.barcode || '',
+                                quantity: item.quantity, mrp: item.mrp ?? item.sellingPrice,
+                                sellingPrice: item.sellingPrice, discount: item.discount || 0, taxRate: item.taxRate || 0
+                            });
+                        }
+                        setBillNo(sale.billNo);
+                        setCurrentSaleId(sale.id);
+                        setOriginalSaleData(sale);
+                        setOriginalPaidAmount(roundCurrency((sale.paidAmount || 0) - (sale.changeAmount || 0)));
+                        setPaidAmount(keepDraft ? session!.paidAmount : String(sale.paidAmount ?? ''));
+                        setIsPaidManuallyEdited(Number(sale.changeAmount || 0) > 0.01);
+                        setDiscountAmount(keepDraft ? session!.discountAmount : String(sale.discount ?? ''));
+                        setPaymentMethod(keepDraft ? session!.paymentMethod : sale.paymentMethod || 'CASH');
+                        setSplitAmounts(keepDraft ? session!.splitAmounts : split);
+                        const loadedCustName = keepDraft ? session!.customerName : sale.customerName || 'Walk-in Customer';
+                        const loadedCustPhone = keepDraft ? (session!.customerPhone || '') : sale.customerPhone || '';
+                        setCustomerName(loadedCustName);
+                        setCustomerPhone(loadedCustPhone);
+                        setCustomerSearchInput(loadedCustName);
+                        setShowPayment(keepDraft ? session!.showPayment ?? true : true);
+                        setIsEditMode(true);
+                        setHasChanges(false);
                     }
-                    // Persisted draft items may intentionally be empty. Never resurrect
-                    // cleared items from the invoice merely because the cart is empty.
-                    const draftItems = keepDraft ? (session!.cartItems ?? useCartStore.getState().items) : sale.items;
-                    clearCart();
-                    for (const item of draftItems || []) {
-                        addItem({
-                            variantId: item.variantId, productName: item.productName,
-                            categoryName: item.categoryName,
-                            variantInfo: item.variantInfo || '', barcode: item.barcode || '',
-                            quantity: item.quantity, mrp: item.mrp ?? item.sellingPrice,
-                            sellingPrice: item.sellingPrice, discount: item.discount || 0, taxRate: item.taxRate || 0
-                        });
-                    }
-                    setBillNo(sale.billNo);
-                    setCurrentSaleId(sale.id);
-                    setOriginalSaleData(sale);
-                    setOriginalPaidAmount(roundCurrency((sale.paidAmount || 0) - (sale.changeAmount || 0)));
-                    setPaidAmount(keepDraft ? session!.paidAmount : String(sale.paidAmount ?? ''));
-                    setDiscountAmount(keepDraft ? session!.discountAmount : String(sale.discount ?? ''));
-                    setPaymentMethod(keepDraft ? session!.paymentMethod : sale.paymentMethod || 'CASH');
-                    setSplitAmounts(keepDraft ? session!.splitAmounts : split);
-                    const loadedCustName = keepDraft ? session!.customerName : sale.customerName || 'Walk-in Customer';
-                    const loadedCustPhone = keepDraft ? (session!.customerPhone || '') : sale.customerPhone || '';
-                    setCustomerName(loadedCustName);
-                    setCustomerPhone(loadedCustPhone);
-                    setCustomerSearchInput(loadedCustName);
-                    setShowPayment(keepDraft ? session!.showPayment ?? true : true);
-                    setIsEditMode(true);
-                    setHasChanges(false);
                 }
             } else {
                 if (useCartStore.getState().items.length === 0) {
@@ -780,6 +796,14 @@ export const POS: React.FC = () => {
             return;
         }
 
+        if (trimmedPhone) {
+            const digits = trimmedPhone.replace(/\D/g, '');
+            if (digits.length < 10) {
+                showNotification('Phone number must be at least 10 digits', 'warning');
+                return;
+            }
+        }
+
         if (!trimmedName) {
             trimmedName = trimmedPhone ? `Customer ${trimmedPhone}` : 'Walk-in Customer';
         }
@@ -864,9 +888,17 @@ export const POS: React.FC = () => {
                     handleResetToWalkIn();
                 } else {
                     // Check if input has phone number alone, name alone, or both name and phone
-                    const phoneMatch = trimmed.match(/(?:\+?\d[\d\s-]{6,14}\d|\d{7,15})/);
+                    const cleanAllDigits = trimmed.replace(/\D/g, '');
+                    const isPureNumericInput = /^\+?[\d\s-]+$/.test(trimmed);
+
+                    if (isPureNumericInput && cleanAllDigits.length > 0 && cleanAllDigits.length < 10) {
+                        showNotification('Phone number must be at least 10 digits', 'warning');
+                        return;
+                    }
+
+                    const phoneMatch = trimmed.match(/(?:\+?\d[\d\s-]{8,14}\d|\d{10,15})/);
                     const extractedDigits = phoneMatch ? phoneMatch[0].replace(/\D/g, '') : '';
-                    const hasValidPhone = extractedDigits.length >= 7 && extractedDigits.length <= 15;
+                    const hasValidPhone = extractedDigits.length >= 10 && extractedDigits.length <= 15;
                     const extractedName = hasValidPhone
                         ? trimmed.replace(phoneMatch![0], '').replace(/^[-–—,:|/]+|[-–—,:|/]+$/g, '').trim()
                         : trimmed;
@@ -1036,6 +1068,7 @@ export const POS: React.FC = () => {
         }
         
         setPaidAmount(getGrandTotal().toFixed(2));
+        setIsPaidManuallyEdited(false);
         setDiscountAmount('');
         setShowPayment(true);
         // Focus Discount for everyone
@@ -1180,6 +1213,7 @@ export const POS: React.FC = () => {
         clearActiveSaleSession();
         clearCart();
         setPaidAmount('');
+        setIsPaidManuallyEdited(false);
         setDiscountAmount('');
         setShowPayment(false);
         setCurrentSaleId(null);
@@ -1245,9 +1279,16 @@ export const POS: React.FC = () => {
             return;
         }
 
-        // Sanity check: warn for high discounts (>10% of bill) — requires explicit confirmation
-        const SANITY_THRESHOLD = 10; // percentage
-        if (discountPercent > SANITY_THRESHOLD && !showDiscountConfirm) {
+        // Sanity checks: warn for high (>10%) or zero discounts; avoid repeating on updates if discount wasn't modified
+        const { needsHighDiscountConfirm, needsNoDiscountConfirm } = shouldRequireDiscountWarning({
+            isEditMode,
+            originalSale: originalSaleData,
+            subtotal: subtotalForCheck,
+            discount,
+            sanityThresholdPercent: 10,
+        });
+
+        if (needsHighDiscountConfirm && !showDiscountConfirm) {
             setPendingSalePrint(shouldPrint);
             setShowDiscountConfirm(true);
             return;
@@ -1255,8 +1296,7 @@ export const POS: React.FC = () => {
         // If we get here from the confirmation modal, close it
         setShowDiscountConfirm(false);
 
-        // Warn if discount is zero — requires explicit confirmation
-        if (discount <= 0 && !showNoDiscountConfirm) {
+        if (needsNoDiscountConfirm && !showNoDiscountConfirm) {
             setPendingSalePrint(shouldPrint);
             setShowNoDiscountConfirm(true);
             return;
@@ -1318,9 +1358,10 @@ export const POS: React.FC = () => {
                 }
 
                 // Step 2: Prepare full sale update data (items + totals + payments)
+                const validCustomerPhone = customerPhone && customerPhone.replace(/\D/g, '').length >= 10 ? customerPhone : null;
                 const saleUpdateData = {
                     customerName: customerName || 'Walk-in Customer',
-                    customerPhone: customerPhone || null,
+                    customerPhone: validCustomerPhone,
                     subtotal,
                     discount,
                     taxAmount: tax,
@@ -1358,6 +1399,7 @@ export const POS: React.FC = () => {
                     setCurrentSaleId(sale.id);
                     setOriginalSaleData(sale);
                     setOriginalPaidAmount(netPreviouslyPaid);
+                    setIsPaidManuallyEdited(Number(sale.changeAmount || 0) > 0.01);
                     setIsEditMode(true);
                     setHasChanges(false);
                     persistActiveSaleSession({
@@ -1395,11 +1437,12 @@ export const POS: React.FC = () => {
             const appliedCodesStr = capturedAppliedCredits.map(c => c.code).join(', ');
 
             // Prepare Checkout Data (New Sale)
+            const validCustomerPhone = customerPhone && customerPhone.replace(/\D/g, '').length >= 10 ? customerPhone : null;
             const checkoutData = {
                 billNo,
                 userId: user!.id,
                 customerName: customerName || 'Walk-in Customer',
-                customerPhone: customerPhone || null,
+                customerPhone: validCustomerPhone,
                 subtotal,
                 discount,
                 taxAmount: tax,
@@ -1437,6 +1480,7 @@ export const POS: React.FC = () => {
                 setCurrentSaleId(sale.id);
                 setOriginalSaleData(sale);
                 setOriginalPaidAmount(netPreviouslyPaid);
+                setIsPaidManuallyEdited(Number(sale.changeAmount || 0) > 0.01);
                 setIsEditMode(true);
                 setHasChanges(false);
                 setAppliedCreditNotes([]);
@@ -1499,6 +1543,7 @@ export const POS: React.FC = () => {
                                 shopAddress: shopSettings?.address,
                                 shopPhone: shopSettings?.phone,
                                 gstin: shopSettings?.gstin,
+                                reviewUrl: msgCfg.includeReviewLink !== false ? shopSettings?.reviewUrl : undefined,
                             };
 
                             if (msgCfg.autoSend) {
@@ -1565,8 +1610,10 @@ export const POS: React.FC = () => {
                 shopName: shopSettings?.shopName || 'ZAIN GENTS PALACE',
                 shopAddress: shopSettings?.address || 'CHIRAMMAL TOWER, BEHIND CANARA BANK\nRAJA ROAD, NILESHWAR',
                 shopPhone: shopSettings?.phone || '9037106449, 7907026827',
+                shopEmail: shopSettings?.email || '',
                 gstin: shopSettings?.gstin || '32PVGPS0686J1ZV',
                 logo: shopSettings?.logo,
+                reviewUrl: shopSettings?.reviewUrl,
                 customerName: sale.customerName || customerName,
                 customerPhone: sale.customerPhone || customerPhone || undefined,
                 items: sale.items.map((item: any) => ({
@@ -1706,7 +1753,19 @@ export const POS: React.FC = () => {
                     <AlertCircle className="w-8 h-8" />
                 </div>
                 <p role="status" className="text-base font-semibold text-gray-800 dark:text-gray-200">{sessionError}</p>
-                <Button onClick={() => void loadData()}>Retry loading bill</Button>
+                <div className="flex items-center gap-3">
+                    <Button onClick={() => void loadData()}>Retry loading bill</Button>
+                    <Button
+                        variant="secondary"
+                        onClick={() => {
+                            releasePostSaveUpdateWindow();
+                            setSessionError('');
+                            void loadData();
+                        }}
+                    >
+                        Start New Sale
+                    </Button>
+                </div>
             </div>
         );
     }
@@ -2323,9 +2382,17 @@ export const POS: React.FC = () => {
 
                                     <div className="flex items-center gap-4">
                                         {currentSaleId && originalPaidAmount > 0 && (
-                                            <div className="flex flex-col items-end pr-4 border-r border-gray-200">
+                                            <div className="flex flex-col items-end pr-4 border-r border-gray-200 dark:border-gray-700">
                                                 <span className="text-[10px] uppercase font-bold text-gray-400">Previously Paid</span>
-                                                <span className="font-bold text-gray-600">₹{originalPaidAmount.toFixed(2)}</span>
+                                                <span className="font-bold text-gray-600 dark:text-gray-300">₹{originalPaidAmount.toFixed(2)}</span>
+                                            </div>
+                                        )}
+                                        {currentSaleId && (
+                                            <div className="flex flex-col items-end pr-4 border-r border-gray-200 dark:border-gray-700">
+                                                <span className="text-[10px] uppercase font-bold text-gray-400">
+                                                    {totalAppliedCredit > 0 ? 'Remaining Due' : 'Bill Total'}
+                                                </span>
+                                                <span className="font-bold text-gray-800 dark:text-gray-100">₹{remainingDue.toFixed(2)}</span>
                                             </div>
                                         )}
                                         {totalAppliedCredit > 0 && (
@@ -2334,16 +2401,36 @@ export const POS: React.FC = () => {
                                                 <span className="font-bold text-indigo-600 dark:text-indigo-400">-₹{creditApplied.toFixed(2)}</span>
                                             </div>
                                         )}
-                                        <div className="flex flex-col items-end">
-                                            <span className="text-[10px] uppercase font-bold text-primary-500">
-                                                {currentSaleId
-                                                    ? (balanceDue > 0 ? 'Balance Due' : (balanceDue < 0 ? 'Refund Due' : 'Balance Due'))
-                                                    : (totalAppliedCredit > 0 ? 'Remaining Due' : 'Net Payable')}
-                                            </span>
-                                            <span className="text-3xl font-black text-primary-600 tracking-tight leading-none">
-                                                ₹{(currentSaleId ? Math.max(0, balanceDue) : remainingDue).toFixed(0)}
-                                            </span>
-                                        </div>
+                                        {(() => {
+                                            const balanceDisplay = getBalanceDisplayState({
+                                                isSavedBill: Boolean(currentSaleId),
+                                                balanceDue,
+                                                remainingDue,
+                                                hasAppliedCredit: totalAppliedCredit > 0,
+                                            });
+                                            const labelColor =
+                                                balanceDisplay.tone === 'refund'
+                                                    ? 'text-rose-500'
+                                                    : balanceDisplay.tone === 'collect'
+                                                        ? 'text-amber-600'
+                                                        : 'text-primary-500';
+                                            const valueColor =
+                                                balanceDisplay.tone === 'refund'
+                                                    ? 'text-rose-600'
+                                                    : balanceDisplay.tone === 'collect'
+                                                        ? 'text-amber-600'
+                                                        : 'text-primary-600';
+                                            return (
+                                                <div className="flex flex-col items-end">
+                                                    <span className={`text-[10px] uppercase font-bold ${labelColor}`}>
+                                                        {balanceDisplay.label}
+                                                    </span>
+                                                    <span className={`text-3xl font-black tracking-tight leading-none ${valueColor}`}>
+                                                        ₹{balanceDisplay.amount.toFixed(0)}
+                                                    </span>
+                                                </div>
+                                            );
+                                        })()}
                                         <button
                                             onClick={() => setShowPayment(false)}
                                             className="ml-2 p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/20 rounded-lg transition-all border border-gray-200 dark:border-gray-700"
@@ -2463,6 +2550,7 @@ export const POS: React.FC = () => {
                                                         key={m}
                                                         onClick={() => {
                                                             setPaymentMethod(m as any);
+                                                            setIsPaidManuallyEdited(false);
                                                             markAsChanged();
                                                             if (m === 'SPLIT') setSplitAmounts({ CASH: 0, CARD: 0, UPI: 0 });
                                                         }}
@@ -2519,7 +2607,11 @@ export const POS: React.FC = () => {
                                                         ref={paidAmountInputRef}
                                                         type="number"
                                                         value={paidAmount}
-                                                        onChange={(e) => { setPaidAmount(e.target.value); markAsChanged(); }}
+                                                        onChange={(e) => {
+                                                            setPaidAmount(e.target.value);
+                                                            setIsPaidManuallyEdited(true);
+                                                            markAsChanged();
+                                                        }}
                                                         className="h-11 text-lg font-bold border-2 border-primary-500 px-3 selection:bg-primary-100 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                                         placeholder="0"
                                                     />
@@ -2740,6 +2832,11 @@ export const POS: React.FC = () => {
                                 className="h-10 pl-9 text-sm"
                             />
                         </div>
+                        {quickAddForm.phone.trim() && quickAddForm.phone.replace(/\D/g, '').length < 10 && (
+                            <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1 font-medium">
+                                Phone number must be at least 10 digits ({quickAddForm.phone.replace(/\D/g, '').length}/10)
+                            </p>
+                        )}
                     </div>
 
                     <div>
@@ -2854,6 +2951,7 @@ export const POS: React.FC = () => {
                             disabled={
                                 isSavingCustomer ||
                                 (!quickAddForm.name.trim() && !quickAddForm.phone.trim()) ||
+                                (Boolean(quickAddForm.phone.trim()) && quickAddForm.phone.replace(/\D/g, '').length < 10) ||
                                 quickAddMatchResult.exactMatch?.matchType === 'EXACT_PHONE'
                             }
                         >

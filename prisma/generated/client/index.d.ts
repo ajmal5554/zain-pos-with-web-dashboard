@@ -109,15 +109,15 @@ export type PrinterConfig = $Result.DefaultSelection<Prisma.$PrinterConfigPayloa
  */
 export type SyncQueue = $Result.DefaultSelection<Prisma.$SyncQueuePayload>
 /**
- * Model CashTransaction
+ * Model CashRegister
  * 
  */
-export type CashTransaction = $Result.DefaultSelection<Prisma.$CashTransactionPayload>
+export type CashRegister = $Result.DefaultSelection<Prisma.$CashRegisterPayload>
 /**
- * Model CashRegisterSession
+ * Model CashDrawerTx
  * 
  */
-export type CashRegisterSession = $Result.DefaultSelection<Prisma.$CashRegisterSessionPayload>
+export type CashDrawerTx = $Result.DefaultSelection<Prisma.$CashDrawerTxPayload>
 
 /**
  * ##  Prisma Client ʲˢ
@@ -433,24 +433,24 @@ export class PrismaClient<
   get syncQueue(): Prisma.SyncQueueDelegate<ExtArgs>;
 
   /**
-   * `prisma.cashTransaction`: Exposes CRUD operations for the **CashTransaction** model.
+   * `prisma.cashRegister`: Exposes CRUD operations for the **CashRegister** model.
     * Example usage:
     * ```ts
-    * // Fetch zero or more CashTransactions
-    * const cashTransactions = await prisma.cashTransaction.findMany()
+    * // Fetch zero or more CashRegisters
+    * const cashRegisters = await prisma.cashRegister.findMany()
     * ```
     */
-  get cashTransaction(): Prisma.CashTransactionDelegate<ExtArgs>;
+  get cashRegister(): Prisma.CashRegisterDelegate<ExtArgs>;
 
   /**
-   * `prisma.cashRegisterSession`: Exposes CRUD operations for the **CashRegisterSession** model.
+   * `prisma.cashDrawerTx`: Exposes CRUD operations for the **CashDrawerTx** model.
     * Example usage:
     * ```ts
-    * // Fetch zero or more CashRegisterSessions
-    * const cashRegisterSessions = await prisma.cashRegisterSession.findMany()
+    * // Fetch zero or more CashDrawerTxes
+    * const cashDrawerTxes = await prisma.cashDrawerTx.findMany()
     * ```
     */
-  get cashRegisterSession(): Prisma.CashRegisterSessionDelegate<ExtArgs>;
+  get cashDrawerTx(): Prisma.CashDrawerTxDelegate<ExtArgs>;
 }
 
 export namespace Prisma {
@@ -911,8 +911,8 @@ export namespace Prisma {
     Setting: 'Setting',
     PrinterConfig: 'PrinterConfig',
     SyncQueue: 'SyncQueue',
-    CashTransaction: 'CashTransaction',
-    CashRegisterSession: 'CashRegisterSession'
+    CashRegister: 'CashRegister',
+    CashDrawerTx: 'CashDrawerTx'
   };
 
   export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -928,7 +928,7 @@ export namespace Prisma {
 
   export type TypeMap<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs, ClientOptions = {}> = {
     meta: {
-      modelProps: "user" | "category" | "product" | "productVariant" | "customer" | "sale" | "invoicePayment" | "exchange" | "exchangeItem" | "exchangePayment" | "refund" | "refundItem" | "refundPayment" | "saleItem" | "auditLog" | "inventoryMovement" | "setting" | "printerConfig" | "syncQueue" | "cashTransaction" | "cashRegisterSession"
+      modelProps: "user" | "category" | "product" | "productVariant" | "customer" | "sale" | "invoicePayment" | "exchange" | "exchangeItem" | "exchangePayment" | "refund" | "refundItem" | "refundPayment" | "saleItem" | "auditLog" | "inventoryMovement" | "setting" | "printerConfig" | "syncQueue" | "cashRegister" | "cashDrawerTx"
       txIsolationLevel: Prisma.TransactionIsolationLevel
     }
     model: {
@@ -2262,143 +2262,143 @@ export namespace Prisma {
           }
         }
       }
-      CashTransaction: {
-        payload: Prisma.$CashTransactionPayload<ExtArgs>
-        fields: Prisma.CashTransactionFieldRefs
+      CashRegister: {
+        payload: Prisma.$CashRegisterPayload<ExtArgs>
+        fields: Prisma.CashRegisterFieldRefs
         operations: {
           findUnique: {
-            args: Prisma.CashTransactionFindUniqueArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashTransactionPayload> | null
+            args: Prisma.CashRegisterFindUniqueArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashRegisterPayload> | null
           }
           findUniqueOrThrow: {
-            args: Prisma.CashTransactionFindUniqueOrThrowArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashTransactionPayload>
+            args: Prisma.CashRegisterFindUniqueOrThrowArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashRegisterPayload>
           }
           findFirst: {
-            args: Prisma.CashTransactionFindFirstArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashTransactionPayload> | null
+            args: Prisma.CashRegisterFindFirstArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashRegisterPayload> | null
           }
           findFirstOrThrow: {
-            args: Prisma.CashTransactionFindFirstOrThrowArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashTransactionPayload>
+            args: Prisma.CashRegisterFindFirstOrThrowArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashRegisterPayload>
           }
           findMany: {
-            args: Prisma.CashTransactionFindManyArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashTransactionPayload>[]
+            args: Prisma.CashRegisterFindManyArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashRegisterPayload>[]
           }
           create: {
-            args: Prisma.CashTransactionCreateArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashTransactionPayload>
+            args: Prisma.CashRegisterCreateArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashRegisterPayload>
           }
           createMany: {
-            args: Prisma.CashTransactionCreateManyArgs<ExtArgs>
+            args: Prisma.CashRegisterCreateManyArgs<ExtArgs>
             result: BatchPayload
           }
           createManyAndReturn: {
-            args: Prisma.CashTransactionCreateManyAndReturnArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashTransactionPayload>[]
+            args: Prisma.CashRegisterCreateManyAndReturnArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashRegisterPayload>[]
           }
           delete: {
-            args: Prisma.CashTransactionDeleteArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashTransactionPayload>
+            args: Prisma.CashRegisterDeleteArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashRegisterPayload>
           }
           update: {
-            args: Prisma.CashTransactionUpdateArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashTransactionPayload>
+            args: Prisma.CashRegisterUpdateArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashRegisterPayload>
           }
           deleteMany: {
-            args: Prisma.CashTransactionDeleteManyArgs<ExtArgs>
+            args: Prisma.CashRegisterDeleteManyArgs<ExtArgs>
             result: BatchPayload
           }
           updateMany: {
-            args: Prisma.CashTransactionUpdateManyArgs<ExtArgs>
+            args: Prisma.CashRegisterUpdateManyArgs<ExtArgs>
             result: BatchPayload
           }
           upsert: {
-            args: Prisma.CashTransactionUpsertArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashTransactionPayload>
+            args: Prisma.CashRegisterUpsertArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashRegisterPayload>
           }
           aggregate: {
-            args: Prisma.CashTransactionAggregateArgs<ExtArgs>
-            result: $Utils.Optional<AggregateCashTransaction>
+            args: Prisma.CashRegisterAggregateArgs<ExtArgs>
+            result: $Utils.Optional<AggregateCashRegister>
           }
           groupBy: {
-            args: Prisma.CashTransactionGroupByArgs<ExtArgs>
-            result: $Utils.Optional<CashTransactionGroupByOutputType>[]
+            args: Prisma.CashRegisterGroupByArgs<ExtArgs>
+            result: $Utils.Optional<CashRegisterGroupByOutputType>[]
           }
           count: {
-            args: Prisma.CashTransactionCountArgs<ExtArgs>
-            result: $Utils.Optional<CashTransactionCountAggregateOutputType> | number
+            args: Prisma.CashRegisterCountArgs<ExtArgs>
+            result: $Utils.Optional<CashRegisterCountAggregateOutputType> | number
           }
         }
       }
-      CashRegisterSession: {
-        payload: Prisma.$CashRegisterSessionPayload<ExtArgs>
-        fields: Prisma.CashRegisterSessionFieldRefs
+      CashDrawerTx: {
+        payload: Prisma.$CashDrawerTxPayload<ExtArgs>
+        fields: Prisma.CashDrawerTxFieldRefs
         operations: {
           findUnique: {
-            args: Prisma.CashRegisterSessionFindUniqueArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashRegisterSessionPayload> | null
+            args: Prisma.CashDrawerTxFindUniqueArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashDrawerTxPayload> | null
           }
           findUniqueOrThrow: {
-            args: Prisma.CashRegisterSessionFindUniqueOrThrowArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashRegisterSessionPayload>
+            args: Prisma.CashDrawerTxFindUniqueOrThrowArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashDrawerTxPayload>
           }
           findFirst: {
-            args: Prisma.CashRegisterSessionFindFirstArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashRegisterSessionPayload> | null
+            args: Prisma.CashDrawerTxFindFirstArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashDrawerTxPayload> | null
           }
           findFirstOrThrow: {
-            args: Prisma.CashRegisterSessionFindFirstOrThrowArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashRegisterSessionPayload>
+            args: Prisma.CashDrawerTxFindFirstOrThrowArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashDrawerTxPayload>
           }
           findMany: {
-            args: Prisma.CashRegisterSessionFindManyArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashRegisterSessionPayload>[]
+            args: Prisma.CashDrawerTxFindManyArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashDrawerTxPayload>[]
           }
           create: {
-            args: Prisma.CashRegisterSessionCreateArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashRegisterSessionPayload>
+            args: Prisma.CashDrawerTxCreateArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashDrawerTxPayload>
           }
           createMany: {
-            args: Prisma.CashRegisterSessionCreateManyArgs<ExtArgs>
+            args: Prisma.CashDrawerTxCreateManyArgs<ExtArgs>
             result: BatchPayload
           }
           createManyAndReturn: {
-            args: Prisma.CashRegisterSessionCreateManyAndReturnArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashRegisterSessionPayload>[]
+            args: Prisma.CashDrawerTxCreateManyAndReturnArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashDrawerTxPayload>[]
           }
           delete: {
-            args: Prisma.CashRegisterSessionDeleteArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashRegisterSessionPayload>
+            args: Prisma.CashDrawerTxDeleteArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashDrawerTxPayload>
           }
           update: {
-            args: Prisma.CashRegisterSessionUpdateArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashRegisterSessionPayload>
+            args: Prisma.CashDrawerTxUpdateArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashDrawerTxPayload>
           }
           deleteMany: {
-            args: Prisma.CashRegisterSessionDeleteManyArgs<ExtArgs>
+            args: Prisma.CashDrawerTxDeleteManyArgs<ExtArgs>
             result: BatchPayload
           }
           updateMany: {
-            args: Prisma.CashRegisterSessionUpdateManyArgs<ExtArgs>
+            args: Prisma.CashDrawerTxUpdateManyArgs<ExtArgs>
             result: BatchPayload
           }
           upsert: {
-            args: Prisma.CashRegisterSessionUpsertArgs<ExtArgs>
-            result: $Utils.PayloadToResult<Prisma.$CashRegisterSessionPayload>
+            args: Prisma.CashDrawerTxUpsertArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$CashDrawerTxPayload>
           }
           aggregate: {
-            args: Prisma.CashRegisterSessionAggregateArgs<ExtArgs>
-            result: $Utils.Optional<AggregateCashRegisterSession>
+            args: Prisma.CashDrawerTxAggregateArgs<ExtArgs>
+            result: $Utils.Optional<AggregateCashDrawerTx>
           }
           groupBy: {
-            args: Prisma.CashRegisterSessionGroupByArgs<ExtArgs>
-            result: $Utils.Optional<CashRegisterSessionGroupByOutputType>[]
+            args: Prisma.CashDrawerTxGroupByArgs<ExtArgs>
+            result: $Utils.Optional<CashDrawerTxGroupByOutputType>[]
           }
           count: {
-            args: Prisma.CashRegisterSessionCountArgs<ExtArgs>
-            result: $Utils.Optional<CashRegisterSessionCountAggregateOutputType> | number
+            args: Prisma.CashDrawerTxCountArgs<ExtArgs>
+            result: $Utils.Optional<CashDrawerTxCountAggregateOutputType> | number
           }
         }
       }
@@ -2565,13 +2565,11 @@ export namespace Prisma {
   export type UserCountOutputType = {
     sales: number
     AuditLog: number
-    cashTransactions: number
   }
 
   export type UserCountOutputTypeSelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     sales?: boolean | UserCountOutputTypeCountSalesArgs
     AuditLog?: boolean | UserCountOutputTypeCountAuditLogArgs
-    cashTransactions?: boolean | UserCountOutputTypeCountCashTransactionsArgs
   }
 
   // Custom InputTypes
@@ -2597,13 +2595,6 @@ export namespace Prisma {
    */
   export type UserCountOutputTypeCountAuditLogArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     where?: AuditLogWhereInput
-  }
-
-  /**
-   * UserCountOutputType without action
-   */
-  export type UserCountOutputTypeCountCashTransactionsArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    where?: CashTransactionWhereInput
   }
 
 
@@ -2848,33 +2839,33 @@ export namespace Prisma {
 
 
   /**
-   * Count Type CashRegisterSessionCountOutputType
+   * Count Type CashRegisterCountOutputType
    */
 
-  export type CashRegisterSessionCountOutputType = {
+  export type CashRegisterCountOutputType = {
     transactions: number
   }
 
-  export type CashRegisterSessionCountOutputTypeSelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    transactions?: boolean | CashRegisterSessionCountOutputTypeCountTransactionsArgs
+  export type CashRegisterCountOutputTypeSelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    transactions?: boolean | CashRegisterCountOutputTypeCountTransactionsArgs
   }
 
   // Custom InputTypes
   /**
-   * CashRegisterSessionCountOutputType without action
+   * CashRegisterCountOutputType without action
    */
-  export type CashRegisterSessionCountOutputTypeDefaultArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashRegisterCountOutputTypeDefaultArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * Select specific fields to fetch from the CashRegisterSessionCountOutputType
+     * Select specific fields to fetch from the CashRegisterCountOutputType
      */
-    select?: CashRegisterSessionCountOutputTypeSelect<ExtArgs> | null
+    select?: CashRegisterCountOutputTypeSelect<ExtArgs> | null
   }
 
   /**
-   * CashRegisterSessionCountOutputType without action
+   * CashRegisterCountOutputType without action
    */
-  export type CashRegisterSessionCountOutputTypeCountTransactionsArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    where?: CashTransactionWhereInput
+  export type CashRegisterCountOutputTypeCountTransactionsArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    where?: CashDrawerTxWhereInput
   }
 
 
@@ -3266,7 +3257,6 @@ export namespace Prisma {
     updatedAt?: boolean
     sales?: boolean | User$salesArgs<ExtArgs>
     AuditLog?: boolean | User$AuditLogArgs<ExtArgs>
-    cashTransactions?: boolean | User$cashTransactionsArgs<ExtArgs>
     _count?: boolean | UserCountOutputTypeDefaultArgs<ExtArgs>
   }, ExtArgs["result"]["user"]>
 
@@ -3335,7 +3325,6 @@ export namespace Prisma {
   export type UserInclude<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     sales?: boolean | User$salesArgs<ExtArgs>
     AuditLog?: boolean | User$AuditLogArgs<ExtArgs>
-    cashTransactions?: boolean | User$cashTransactionsArgs<ExtArgs>
     _count?: boolean | UserCountOutputTypeDefaultArgs<ExtArgs>
   }
   export type UserIncludeCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {}
@@ -3345,7 +3334,6 @@ export namespace Prisma {
     objects: {
       sales: Prisma.$SalePayload<ExtArgs>[]
       AuditLog: Prisma.$AuditLogPayload<ExtArgs>[]
-      cashTransactions: Prisma.$CashTransactionPayload<ExtArgs>[]
     }
     scalars: $Extensions.GetPayloadResult<{
       id: string
@@ -3742,7 +3730,6 @@ export namespace Prisma {
     readonly [Symbol.toStringTag]: "PrismaPromise"
     sales<T extends User$salesArgs<ExtArgs> = {}>(args?: Subset<T, User$salesArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$SalePayload<ExtArgs>, T, "findMany"> | Null>
     AuditLog<T extends User$AuditLogArgs<ExtArgs> = {}>(args?: Subset<T, User$AuditLogArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$AuditLogPayload<ExtArgs>, T, "findMany"> | Null>
-    cashTransactions<T extends User$cashTransactionsArgs<ExtArgs> = {}>(args?: Subset<T, User$cashTransactionsArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$CashTransactionPayload<ExtArgs>, T, "findMany"> | Null>
     /**
      * Attaches callbacks for the resolution and/or rejection of the Promise.
      * @param onfulfilled The callback to execute when the Promise is resolved.
@@ -4149,26 +4136,6 @@ export namespace Prisma {
     take?: number
     skip?: number
     distinct?: AuditLogScalarFieldEnum | AuditLogScalarFieldEnum[]
-  }
-
-  /**
-   * User.cashTransactions
-   */
-  export type User$cashTransactionsArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Select specific fields to fetch from the CashTransaction
-     */
-    select?: CashTransactionSelect<ExtArgs> | null
-    /**
-     * Choose, which related nodes to fetch as well
-     */
-    include?: CashTransactionInclude<ExtArgs> | null
-    where?: CashTransactionWhereInput
-    orderBy?: CashTransactionOrderByWithRelationInput | CashTransactionOrderByWithRelationInput[]
-    cursor?: CashTransactionWhereUniqueInput
-    take?: number
-    skip?: number
-    distinct?: CashTransactionScalarFieldEnum | CashTransactionScalarFieldEnum[]
   }
 
   /**
@@ -22399,475 +22366,1445 @@ export namespace Prisma {
 
 
   /**
-   * Model CashTransaction
+   * Model CashRegister
    */
 
-  export type AggregateCashTransaction = {
-    _count: CashTransactionCountAggregateOutputType | null
-    _avg: CashTransactionAvgAggregateOutputType | null
-    _sum: CashTransactionSumAggregateOutputType | null
-    _min: CashTransactionMinAggregateOutputType | null
-    _max: CashTransactionMaxAggregateOutputType | null
+  export type AggregateCashRegister = {
+    _count: CashRegisterCountAggregateOutputType | null
+    _avg: CashRegisterAvgAggregateOutputType | null
+    _sum: CashRegisterSumAggregateOutputType | null
+    _min: CashRegisterMinAggregateOutputType | null
+    _max: CashRegisterMaxAggregateOutputType | null
   }
 
-  export type CashTransactionAvgAggregateOutputType = {
-    amount: number | null
+  export type CashRegisterAvgAggregateOutputType = {
+    openingFloat: number | null
+    closingExpected: number | null
+    closingActual: number | null
+    difference: number | null
   }
 
-  export type CashTransactionSumAggregateOutputType = {
-    amount: number | null
+  export type CashRegisterSumAggregateOutputType = {
+    openingFloat: number | null
+    closingExpected: number | null
+    closingActual: number | null
+    difference: number | null
   }
 
-  export type CashTransactionMinAggregateOutputType = {
+  export type CashRegisterMinAggregateOutputType = {
     id: string | null
-    type: string | null
-    category: string | null
-    amount: number | null
-    recipient: string | null
+    date: string | null
+    openedAt: Date | null
+    closedAt: Date | null
+    openingFloat: number | null
+    closingExpected: number | null
+    closingActual: number | null
+    difference: number | null
+    status: string | null
     notes: string | null
-    voucherNo: string | null
-    paymentMethod: string | null
-    userId: string | null
-    registerSessionId: string | null
-    createdAt: Date | null
-    updatedAt: Date | null
-    isSynced: boolean | null
-    lastSyncedAt: Date | null
   }
 
-  export type CashTransactionMaxAggregateOutputType = {
+  export type CashRegisterMaxAggregateOutputType = {
     id: string | null
-    type: string | null
-    category: string | null
-    amount: number | null
-    recipient: string | null
+    date: string | null
+    openedAt: Date | null
+    closedAt: Date | null
+    openingFloat: number | null
+    closingExpected: number | null
+    closingActual: number | null
+    difference: number | null
+    status: string | null
     notes: string | null
-    voucherNo: string | null
-    paymentMethod: string | null
-    userId: string | null
-    registerSessionId: string | null
-    createdAt: Date | null
-    updatedAt: Date | null
-    isSynced: boolean | null
-    lastSyncedAt: Date | null
   }
 
-  export type CashTransactionCountAggregateOutputType = {
+  export type CashRegisterCountAggregateOutputType = {
     id: number
+    date: number
+    openedAt: number
+    closedAt: number
+    openingFloat: number
+    closingExpected: number
+    closingActual: number
+    difference: number
+    status: number
+    notes: number
+    _all: number
+  }
+
+
+  export type CashRegisterAvgAggregateInputType = {
+    openingFloat?: true
+    closingExpected?: true
+    closingActual?: true
+    difference?: true
+  }
+
+  export type CashRegisterSumAggregateInputType = {
+    openingFloat?: true
+    closingExpected?: true
+    closingActual?: true
+    difference?: true
+  }
+
+  export type CashRegisterMinAggregateInputType = {
+    id?: true
+    date?: true
+    openedAt?: true
+    closedAt?: true
+    openingFloat?: true
+    closingExpected?: true
+    closingActual?: true
+    difference?: true
+    status?: true
+    notes?: true
+  }
+
+  export type CashRegisterMaxAggregateInputType = {
+    id?: true
+    date?: true
+    openedAt?: true
+    closedAt?: true
+    openingFloat?: true
+    closingExpected?: true
+    closingActual?: true
+    difference?: true
+    status?: true
+    notes?: true
+  }
+
+  export type CashRegisterCountAggregateInputType = {
+    id?: true
+    date?: true
+    openedAt?: true
+    closedAt?: true
+    openingFloat?: true
+    closingExpected?: true
+    closingActual?: true
+    difference?: true
+    status?: true
+    notes?: true
+    _all?: true
+  }
+
+  export type CashRegisterAggregateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Filter which CashRegister to aggregate.
+     */
+    where?: CashRegisterWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of CashRegisters to fetch.
+     */
+    orderBy?: CashRegisterOrderByWithRelationInput | CashRegisterOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the start position
+     */
+    cursor?: CashRegisterWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` CashRegisters from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` CashRegisters.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Count returned CashRegisters
+    **/
+    _count?: true | CashRegisterCountAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to average
+    **/
+    _avg?: CashRegisterAvgAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to sum
+    **/
+    _sum?: CashRegisterSumAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to find the minimum value
+    **/
+    _min?: CashRegisterMinAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to find the maximum value
+    **/
+    _max?: CashRegisterMaxAggregateInputType
+  }
+
+  export type GetCashRegisterAggregateType<T extends CashRegisterAggregateArgs> = {
+        [P in keyof T & keyof AggregateCashRegister]: P extends '_count' | 'count'
+      ? T[P] extends true
+        ? number
+        : GetScalarType<T[P], AggregateCashRegister[P]>
+      : GetScalarType<T[P], AggregateCashRegister[P]>
+  }
+
+
+
+
+  export type CashRegisterGroupByArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    where?: CashRegisterWhereInput
+    orderBy?: CashRegisterOrderByWithAggregationInput | CashRegisterOrderByWithAggregationInput[]
+    by: CashRegisterScalarFieldEnum[] | CashRegisterScalarFieldEnum
+    having?: CashRegisterScalarWhereWithAggregatesInput
+    take?: number
+    skip?: number
+    _count?: CashRegisterCountAggregateInputType | true
+    _avg?: CashRegisterAvgAggregateInputType
+    _sum?: CashRegisterSumAggregateInputType
+    _min?: CashRegisterMinAggregateInputType
+    _max?: CashRegisterMaxAggregateInputType
+  }
+
+  export type CashRegisterGroupByOutputType = {
+    id: string
+    date: string
+    openedAt: Date
+    closedAt: Date | null
+    openingFloat: number
+    closingExpected: number | null
+    closingActual: number | null
+    difference: number | null
+    status: string
+    notes: string | null
+    _count: CashRegisterCountAggregateOutputType | null
+    _avg: CashRegisterAvgAggregateOutputType | null
+    _sum: CashRegisterSumAggregateOutputType | null
+    _min: CashRegisterMinAggregateOutputType | null
+    _max: CashRegisterMaxAggregateOutputType | null
+  }
+
+  type GetCashRegisterGroupByPayload<T extends CashRegisterGroupByArgs> = Prisma.PrismaPromise<
+    Array<
+      PickEnumerable<CashRegisterGroupByOutputType, T['by']> &
+        {
+          [P in ((keyof T) & (keyof CashRegisterGroupByOutputType))]: P extends '_count'
+            ? T[P] extends boolean
+              ? number
+              : GetScalarType<T[P], CashRegisterGroupByOutputType[P]>
+            : GetScalarType<T[P], CashRegisterGroupByOutputType[P]>
+        }
+      >
+    >
+
+
+  export type CashRegisterSelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    id?: boolean
+    date?: boolean
+    openedAt?: boolean
+    closedAt?: boolean
+    openingFloat?: boolean
+    closingExpected?: boolean
+    closingActual?: boolean
+    difference?: boolean
+    status?: boolean
+    notes?: boolean
+    transactions?: boolean | CashRegister$transactionsArgs<ExtArgs>
+    _count?: boolean | CashRegisterCountOutputTypeDefaultArgs<ExtArgs>
+  }, ExtArgs["result"]["cashRegister"]>
+
+  export type CashRegisterSelectCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    id?: boolean
+    date?: boolean
+    openedAt?: boolean
+    closedAt?: boolean
+    openingFloat?: boolean
+    closingExpected?: boolean
+    closingActual?: boolean
+    difference?: boolean
+    status?: boolean
+    notes?: boolean
+  }, ExtArgs["result"]["cashRegister"]>
+
+  export type CashRegisterSelectScalar = {
+    id?: boolean
+    date?: boolean
+    openedAt?: boolean
+    closedAt?: boolean
+    openingFloat?: boolean
+    closingExpected?: boolean
+    closingActual?: boolean
+    difference?: boolean
+    status?: boolean
+    notes?: boolean
+  }
+
+  export type CashRegisterInclude<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    transactions?: boolean | CashRegister$transactionsArgs<ExtArgs>
+    _count?: boolean | CashRegisterCountOutputTypeDefaultArgs<ExtArgs>
+  }
+  export type CashRegisterIncludeCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {}
+
+  export type $CashRegisterPayload<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    name: "CashRegister"
+    objects: {
+      transactions: Prisma.$CashDrawerTxPayload<ExtArgs>[]
+    }
+    scalars: $Extensions.GetPayloadResult<{
+      id: string
+      date: string
+      openedAt: Date
+      closedAt: Date | null
+      openingFloat: number
+      closingExpected: number | null
+      closingActual: number | null
+      difference: number | null
+      status: string
+      notes: string | null
+    }, ExtArgs["result"]["cashRegister"]>
+    composites: {}
+  }
+
+  type CashRegisterGetPayload<S extends boolean | null | undefined | CashRegisterDefaultArgs> = $Result.GetResult<Prisma.$CashRegisterPayload, S>
+
+  type CashRegisterCountArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = 
+    Omit<CashRegisterFindManyArgs, 'select' | 'include' | 'distinct'> & {
+      select?: CashRegisterCountAggregateInputType | true
+    }
+
+  export interface CashRegisterDelegate<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> {
+    [K: symbol]: { types: Prisma.TypeMap<ExtArgs>['model']['CashRegister'], meta: { name: 'CashRegister' } }
+    /**
+     * Find zero or one CashRegister that matches the filter.
+     * @param {CashRegisterFindUniqueArgs} args - Arguments to find a CashRegister
+     * @example
+     * // Get one CashRegister
+     * const cashRegister = await prisma.cashRegister.findUnique({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findUnique<T extends CashRegisterFindUniqueArgs>(args: SelectSubset<T, CashRegisterFindUniqueArgs<ExtArgs>>): Prisma__CashRegisterClient<$Result.GetResult<Prisma.$CashRegisterPayload<ExtArgs>, T, "findUnique"> | null, null, ExtArgs>
+
+    /**
+     * Find one CashRegister that matches the filter or throw an error with `error.code='P2025'` 
+     * if no matches were found.
+     * @param {CashRegisterFindUniqueOrThrowArgs} args - Arguments to find a CashRegister
+     * @example
+     * // Get one CashRegister
+     * const cashRegister = await prisma.cashRegister.findUniqueOrThrow({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findUniqueOrThrow<T extends CashRegisterFindUniqueOrThrowArgs>(args: SelectSubset<T, CashRegisterFindUniqueOrThrowArgs<ExtArgs>>): Prisma__CashRegisterClient<$Result.GetResult<Prisma.$CashRegisterPayload<ExtArgs>, T, "findUniqueOrThrow">, never, ExtArgs>
+
+    /**
+     * Find the first CashRegister that matches the filter.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {CashRegisterFindFirstArgs} args - Arguments to find a CashRegister
+     * @example
+     * // Get one CashRegister
+     * const cashRegister = await prisma.cashRegister.findFirst({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findFirst<T extends CashRegisterFindFirstArgs>(args?: SelectSubset<T, CashRegisterFindFirstArgs<ExtArgs>>): Prisma__CashRegisterClient<$Result.GetResult<Prisma.$CashRegisterPayload<ExtArgs>, T, "findFirst"> | null, null, ExtArgs>
+
+    /**
+     * Find the first CashRegister that matches the filter or
+     * throw `PrismaKnownClientError` with `P2025` code if no matches were found.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {CashRegisterFindFirstOrThrowArgs} args - Arguments to find a CashRegister
+     * @example
+     * // Get one CashRegister
+     * const cashRegister = await prisma.cashRegister.findFirstOrThrow({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findFirstOrThrow<T extends CashRegisterFindFirstOrThrowArgs>(args?: SelectSubset<T, CashRegisterFindFirstOrThrowArgs<ExtArgs>>): Prisma__CashRegisterClient<$Result.GetResult<Prisma.$CashRegisterPayload<ExtArgs>, T, "findFirstOrThrow">, never, ExtArgs>
+
+    /**
+     * Find zero or more CashRegisters that matches the filter.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {CashRegisterFindManyArgs} args - Arguments to filter and select certain fields only.
+     * @example
+     * // Get all CashRegisters
+     * const cashRegisters = await prisma.cashRegister.findMany()
+     * 
+     * // Get first 10 CashRegisters
+     * const cashRegisters = await prisma.cashRegister.findMany({ take: 10 })
+     * 
+     * // Only select the `id`
+     * const cashRegisterWithIdOnly = await prisma.cashRegister.findMany({ select: { id: true } })
+     * 
+     */
+    findMany<T extends CashRegisterFindManyArgs>(args?: SelectSubset<T, CashRegisterFindManyArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$CashRegisterPayload<ExtArgs>, T, "findMany">>
+
+    /**
+     * Create a CashRegister.
+     * @param {CashRegisterCreateArgs} args - Arguments to create a CashRegister.
+     * @example
+     * // Create one CashRegister
+     * const CashRegister = await prisma.cashRegister.create({
+     *   data: {
+     *     // ... data to create a CashRegister
+     *   }
+     * })
+     * 
+     */
+    create<T extends CashRegisterCreateArgs>(args: SelectSubset<T, CashRegisterCreateArgs<ExtArgs>>): Prisma__CashRegisterClient<$Result.GetResult<Prisma.$CashRegisterPayload<ExtArgs>, T, "create">, never, ExtArgs>
+
+    /**
+     * Create many CashRegisters.
+     * @param {CashRegisterCreateManyArgs} args - Arguments to create many CashRegisters.
+     * @example
+     * // Create many CashRegisters
+     * const cashRegister = await prisma.cashRegister.createMany({
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     *     
+     */
+    createMany<T extends CashRegisterCreateManyArgs>(args?: SelectSubset<T, CashRegisterCreateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Create many CashRegisters and returns the data saved in the database.
+     * @param {CashRegisterCreateManyAndReturnArgs} args - Arguments to create many CashRegisters.
+     * @example
+     * // Create many CashRegisters
+     * const cashRegister = await prisma.cashRegister.createManyAndReturn({
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * 
+     * // Create many CashRegisters and only return the `id`
+     * const cashRegisterWithIdOnly = await prisma.cashRegister.createManyAndReturn({ 
+     *   select: { id: true },
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * 
+     */
+    createManyAndReturn<T extends CashRegisterCreateManyAndReturnArgs>(args?: SelectSubset<T, CashRegisterCreateManyAndReturnArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$CashRegisterPayload<ExtArgs>, T, "createManyAndReturn">>
+
+    /**
+     * Delete a CashRegister.
+     * @param {CashRegisterDeleteArgs} args - Arguments to delete one CashRegister.
+     * @example
+     * // Delete one CashRegister
+     * const CashRegister = await prisma.cashRegister.delete({
+     *   where: {
+     *     // ... filter to delete one CashRegister
+     *   }
+     * })
+     * 
+     */
+    delete<T extends CashRegisterDeleteArgs>(args: SelectSubset<T, CashRegisterDeleteArgs<ExtArgs>>): Prisma__CashRegisterClient<$Result.GetResult<Prisma.$CashRegisterPayload<ExtArgs>, T, "delete">, never, ExtArgs>
+
+    /**
+     * Update one CashRegister.
+     * @param {CashRegisterUpdateArgs} args - Arguments to update one CashRegister.
+     * @example
+     * // Update one CashRegister
+     * const cashRegister = await prisma.cashRegister.update({
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: {
+     *     // ... provide data here
+     *   }
+     * })
+     * 
+     */
+    update<T extends CashRegisterUpdateArgs>(args: SelectSubset<T, CashRegisterUpdateArgs<ExtArgs>>): Prisma__CashRegisterClient<$Result.GetResult<Prisma.$CashRegisterPayload<ExtArgs>, T, "update">, never, ExtArgs>
+
+    /**
+     * Delete zero or more CashRegisters.
+     * @param {CashRegisterDeleteManyArgs} args - Arguments to filter CashRegisters to delete.
+     * @example
+     * // Delete a few CashRegisters
+     * const { count } = await prisma.cashRegister.deleteMany({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     * 
+     */
+    deleteMany<T extends CashRegisterDeleteManyArgs>(args?: SelectSubset<T, CashRegisterDeleteManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Update zero or more CashRegisters.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {CashRegisterUpdateManyArgs} args - Arguments to update one or more rows.
+     * @example
+     * // Update many CashRegisters
+     * const cashRegister = await prisma.cashRegister.updateMany({
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: {
+     *     // ... provide data here
+     *   }
+     * })
+     * 
+     */
+    updateMany<T extends CashRegisterUpdateManyArgs>(args: SelectSubset<T, CashRegisterUpdateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Create or update one CashRegister.
+     * @param {CashRegisterUpsertArgs} args - Arguments to update or create a CashRegister.
+     * @example
+     * // Update or create a CashRegister
+     * const cashRegister = await prisma.cashRegister.upsert({
+     *   create: {
+     *     // ... data to create a CashRegister
+     *   },
+     *   update: {
+     *     // ... in case it already exists, update
+     *   },
+     *   where: {
+     *     // ... the filter for the CashRegister we want to update
+     *   }
+     * })
+     */
+    upsert<T extends CashRegisterUpsertArgs>(args: SelectSubset<T, CashRegisterUpsertArgs<ExtArgs>>): Prisma__CashRegisterClient<$Result.GetResult<Prisma.$CashRegisterPayload<ExtArgs>, T, "upsert">, never, ExtArgs>
+
+
+    /**
+     * Count the number of CashRegisters.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {CashRegisterCountArgs} args - Arguments to filter CashRegisters to count.
+     * @example
+     * // Count the number of CashRegisters
+     * const count = await prisma.cashRegister.count({
+     *   where: {
+     *     // ... the filter for the CashRegisters we want to count
+     *   }
+     * })
+    **/
+    count<T extends CashRegisterCountArgs>(
+      args?: Subset<T, CashRegisterCountArgs>,
+    ): Prisma.PrismaPromise<
+      T extends $Utils.Record<'select', any>
+        ? T['select'] extends true
+          ? number
+          : GetScalarType<T['select'], CashRegisterCountAggregateOutputType>
+        : number
+    >
+
+    /**
+     * Allows you to perform aggregations operations on a CashRegister.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {CashRegisterAggregateArgs} args - Select which aggregations you would like to apply and on what fields.
+     * @example
+     * // Ordered by age ascending
+     * // Where email contains prisma.io
+     * // Limited to the 10 users
+     * const aggregations = await prisma.user.aggregate({
+     *   _avg: {
+     *     age: true,
+     *   },
+     *   where: {
+     *     email: {
+     *       contains: "prisma.io",
+     *     },
+     *   },
+     *   orderBy: {
+     *     age: "asc",
+     *   },
+     *   take: 10,
+     * })
+    **/
+    aggregate<T extends CashRegisterAggregateArgs>(args: Subset<T, CashRegisterAggregateArgs>): Prisma.PrismaPromise<GetCashRegisterAggregateType<T>>
+
+    /**
+     * Group by CashRegister.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {CashRegisterGroupByArgs} args - Group by arguments.
+     * @example
+     * // Group by city, order by createdAt, get count
+     * const result = await prisma.user.groupBy({
+     *   by: ['city', 'createdAt'],
+     *   orderBy: {
+     *     createdAt: true
+     *   },
+     *   _count: {
+     *     _all: true
+     *   },
+     * })
+     * 
+    **/
+    groupBy<
+      T extends CashRegisterGroupByArgs,
+      HasSelectOrTake extends Or<
+        Extends<'skip', Keys<T>>,
+        Extends<'take', Keys<T>>
+      >,
+      OrderByArg extends True extends HasSelectOrTake
+        ? { orderBy: CashRegisterGroupByArgs['orderBy'] }
+        : { orderBy?: CashRegisterGroupByArgs['orderBy'] },
+      OrderFields extends ExcludeUnderscoreKeys<Keys<MaybeTupleToUnion<T['orderBy']>>>,
+      ByFields extends MaybeTupleToUnion<T['by']>,
+      ByValid extends Has<ByFields, OrderFields>,
+      HavingFields extends GetHavingFields<T['having']>,
+      HavingValid extends Has<ByFields, HavingFields>,
+      ByEmpty extends T['by'] extends never[] ? True : False,
+      InputErrors extends ByEmpty extends True
+      ? `Error: "by" must not be empty.`
+      : HavingValid extends False
+      ? {
+          [P in HavingFields]: P extends ByFields
+            ? never
+            : P extends string
+            ? `Error: Field "${P}" used in "having" needs to be provided in "by".`
+            : [
+                Error,
+                'Field ',
+                P,
+                ` in "having" needs to be provided in "by"`,
+              ]
+        }[HavingFields]
+      : 'take' extends Keys<T>
+      ? 'orderBy' extends Keys<T>
+        ? ByValid extends True
+          ? {}
+          : {
+              [P in OrderFields]: P extends ByFields
+                ? never
+                : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+            }[OrderFields]
+        : 'Error: If you provide "take", you also need to provide "orderBy"'
+      : 'skip' extends Keys<T>
+      ? 'orderBy' extends Keys<T>
+        ? ByValid extends True
+          ? {}
+          : {
+              [P in OrderFields]: P extends ByFields
+                ? never
+                : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+            }[OrderFields]
+        : 'Error: If you provide "skip", you also need to provide "orderBy"'
+      : ByValid extends True
+      ? {}
+      : {
+          [P in OrderFields]: P extends ByFields
+            ? never
+            : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+        }[OrderFields]
+    >(args: SubsetIntersection<T, CashRegisterGroupByArgs, OrderByArg> & InputErrors): {} extends InputErrors ? GetCashRegisterGroupByPayload<T> : Prisma.PrismaPromise<InputErrors>
+  /**
+   * Fields of the CashRegister model
+   */
+  readonly fields: CashRegisterFieldRefs;
+  }
+
+  /**
+   * The delegate class that acts as a "Promise-like" for CashRegister.
+   * Why is this prefixed with `Prisma__`?
+   * Because we want to prevent naming conflicts as mentioned in
+   * https://github.com/prisma/prisma-client-js/issues/707
+   */
+  export interface Prisma__CashRegisterClient<T, Null = never, ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> extends Prisma.PrismaPromise<T> {
+    readonly [Symbol.toStringTag]: "PrismaPromise"
+    transactions<T extends CashRegister$transactionsArgs<ExtArgs> = {}>(args?: Subset<T, CashRegister$transactionsArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$CashDrawerTxPayload<ExtArgs>, T, "findMany"> | Null>
+    /**
+     * Attaches callbacks for the resolution and/or rejection of the Promise.
+     * @param onfulfilled The callback to execute when the Promise is resolved.
+     * @param onrejected The callback to execute when the Promise is rejected.
+     * @returns A Promise for the completion of which ever callback is executed.
+     */
+    then<TResult1 = T, TResult2 = never>(onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | undefined | null, onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | undefined | null): $Utils.JsPromise<TResult1 | TResult2>
+    /**
+     * Attaches a callback for only the rejection of the Promise.
+     * @param onrejected The callback to execute when the Promise is rejected.
+     * @returns A Promise for the completion of the callback.
+     */
+    catch<TResult = never>(onrejected?: ((reason: any) => TResult | PromiseLike<TResult>) | undefined | null): $Utils.JsPromise<T | TResult>
+    /**
+     * Attaches a callback that is invoked when the Promise is settled (fulfilled or rejected). The
+     * resolved value cannot be modified from the callback.
+     * @param onfinally The callback to execute when the Promise is settled (fulfilled or rejected).
+     * @returns A Promise for the completion of the callback.
+     */
+    finally(onfinally?: (() => void) | undefined | null): $Utils.JsPromise<T>
+  }
+
+
+
+
+  /**
+   * Fields of the CashRegister model
+   */ 
+  interface CashRegisterFieldRefs {
+    readonly id: FieldRef<"CashRegister", 'String'>
+    readonly date: FieldRef<"CashRegister", 'String'>
+    readonly openedAt: FieldRef<"CashRegister", 'DateTime'>
+    readonly closedAt: FieldRef<"CashRegister", 'DateTime'>
+    readonly openingFloat: FieldRef<"CashRegister", 'Float'>
+    readonly closingExpected: FieldRef<"CashRegister", 'Float'>
+    readonly closingActual: FieldRef<"CashRegister", 'Float'>
+    readonly difference: FieldRef<"CashRegister", 'Float'>
+    readonly status: FieldRef<"CashRegister", 'String'>
+    readonly notes: FieldRef<"CashRegister", 'String'>
+  }
+    
+
+  // Custom InputTypes
+  /**
+   * CashRegister findUnique
+   */
+  export type CashRegisterFindUniqueArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the CashRegister
+     */
+    select?: CashRegisterSelect<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: CashRegisterInclude<ExtArgs> | null
+    /**
+     * Filter, which CashRegister to fetch.
+     */
+    where: CashRegisterWhereUniqueInput
+  }
+
+  /**
+   * CashRegister findUniqueOrThrow
+   */
+  export type CashRegisterFindUniqueOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the CashRegister
+     */
+    select?: CashRegisterSelect<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: CashRegisterInclude<ExtArgs> | null
+    /**
+     * Filter, which CashRegister to fetch.
+     */
+    where: CashRegisterWhereUniqueInput
+  }
+
+  /**
+   * CashRegister findFirst
+   */
+  export type CashRegisterFindFirstArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the CashRegister
+     */
+    select?: CashRegisterSelect<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: CashRegisterInclude<ExtArgs> | null
+    /**
+     * Filter, which CashRegister to fetch.
+     */
+    where?: CashRegisterWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of CashRegisters to fetch.
+     */
+    orderBy?: CashRegisterOrderByWithRelationInput | CashRegisterOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for searching for CashRegisters.
+     */
+    cursor?: CashRegisterWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` CashRegisters from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` CashRegisters.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of CashRegisters.
+     */
+    distinct?: CashRegisterScalarFieldEnum | CashRegisterScalarFieldEnum[]
+  }
+
+  /**
+   * CashRegister findFirstOrThrow
+   */
+  export type CashRegisterFindFirstOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the CashRegister
+     */
+    select?: CashRegisterSelect<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: CashRegisterInclude<ExtArgs> | null
+    /**
+     * Filter, which CashRegister to fetch.
+     */
+    where?: CashRegisterWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of CashRegisters to fetch.
+     */
+    orderBy?: CashRegisterOrderByWithRelationInput | CashRegisterOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for searching for CashRegisters.
+     */
+    cursor?: CashRegisterWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` CashRegisters from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` CashRegisters.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of CashRegisters.
+     */
+    distinct?: CashRegisterScalarFieldEnum | CashRegisterScalarFieldEnum[]
+  }
+
+  /**
+   * CashRegister findMany
+   */
+  export type CashRegisterFindManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the CashRegister
+     */
+    select?: CashRegisterSelect<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: CashRegisterInclude<ExtArgs> | null
+    /**
+     * Filter, which CashRegisters to fetch.
+     */
+    where?: CashRegisterWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of CashRegisters to fetch.
+     */
+    orderBy?: CashRegisterOrderByWithRelationInput | CashRegisterOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for listing CashRegisters.
+     */
+    cursor?: CashRegisterWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` CashRegisters from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` CashRegisters.
+     */
+    skip?: number
+    distinct?: CashRegisterScalarFieldEnum | CashRegisterScalarFieldEnum[]
+  }
+
+  /**
+   * CashRegister create
+   */
+  export type CashRegisterCreateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the CashRegister
+     */
+    select?: CashRegisterSelect<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: CashRegisterInclude<ExtArgs> | null
+    /**
+     * The data needed to create a CashRegister.
+     */
+    data: XOR<CashRegisterCreateInput, CashRegisterUncheckedCreateInput>
+  }
+
+  /**
+   * CashRegister createMany
+   */
+  export type CashRegisterCreateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * The data used to create many CashRegisters.
+     */
+    data: CashRegisterCreateManyInput | CashRegisterCreateManyInput[]
+  }
+
+  /**
+   * CashRegister createManyAndReturn
+   */
+  export type CashRegisterCreateManyAndReturnArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the CashRegister
+     */
+    select?: CashRegisterSelectCreateManyAndReturn<ExtArgs> | null
+    /**
+     * The data used to create many CashRegisters.
+     */
+    data: CashRegisterCreateManyInput | CashRegisterCreateManyInput[]
+  }
+
+  /**
+   * CashRegister update
+   */
+  export type CashRegisterUpdateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the CashRegister
+     */
+    select?: CashRegisterSelect<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: CashRegisterInclude<ExtArgs> | null
+    /**
+     * The data needed to update a CashRegister.
+     */
+    data: XOR<CashRegisterUpdateInput, CashRegisterUncheckedUpdateInput>
+    /**
+     * Choose, which CashRegister to update.
+     */
+    where: CashRegisterWhereUniqueInput
+  }
+
+  /**
+   * CashRegister updateMany
+   */
+  export type CashRegisterUpdateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * The data used to update CashRegisters.
+     */
+    data: XOR<CashRegisterUpdateManyMutationInput, CashRegisterUncheckedUpdateManyInput>
+    /**
+     * Filter which CashRegisters to update
+     */
+    where?: CashRegisterWhereInput
+  }
+
+  /**
+   * CashRegister upsert
+   */
+  export type CashRegisterUpsertArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the CashRegister
+     */
+    select?: CashRegisterSelect<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: CashRegisterInclude<ExtArgs> | null
+    /**
+     * The filter to search for the CashRegister to update in case it exists.
+     */
+    where: CashRegisterWhereUniqueInput
+    /**
+     * In case the CashRegister found by the `where` argument doesn't exist, create a new CashRegister with this data.
+     */
+    create: XOR<CashRegisterCreateInput, CashRegisterUncheckedCreateInput>
+    /**
+     * In case the CashRegister was found with the provided `where` argument, update it with this data.
+     */
+    update: XOR<CashRegisterUpdateInput, CashRegisterUncheckedUpdateInput>
+  }
+
+  /**
+   * CashRegister delete
+   */
+  export type CashRegisterDeleteArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the CashRegister
+     */
+    select?: CashRegisterSelect<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: CashRegisterInclude<ExtArgs> | null
+    /**
+     * Filter which CashRegister to delete.
+     */
+    where: CashRegisterWhereUniqueInput
+  }
+
+  /**
+   * CashRegister deleteMany
+   */
+  export type CashRegisterDeleteManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Filter which CashRegisters to delete
+     */
+    where?: CashRegisterWhereInput
+  }
+
+  /**
+   * CashRegister.transactions
+   */
+  export type CashRegister$transactionsArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the CashDrawerTx
+     */
+    select?: CashDrawerTxSelect<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: CashDrawerTxInclude<ExtArgs> | null
+    where?: CashDrawerTxWhereInput
+    orderBy?: CashDrawerTxOrderByWithRelationInput | CashDrawerTxOrderByWithRelationInput[]
+    cursor?: CashDrawerTxWhereUniqueInput
+    take?: number
+    skip?: number
+    distinct?: CashDrawerTxScalarFieldEnum | CashDrawerTxScalarFieldEnum[]
+  }
+
+  /**
+   * CashRegister without action
+   */
+  export type CashRegisterDefaultArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the CashRegister
+     */
+    select?: CashRegisterSelect<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: CashRegisterInclude<ExtArgs> | null
+  }
+
+
+  /**
+   * Model CashDrawerTx
+   */
+
+  export type AggregateCashDrawerTx = {
+    _count: CashDrawerTxCountAggregateOutputType | null
+    _avg: CashDrawerTxAvgAggregateOutputType | null
+    _sum: CashDrawerTxSumAggregateOutputType | null
+    _min: CashDrawerTxMinAggregateOutputType | null
+    _max: CashDrawerTxMaxAggregateOutputType | null
+  }
+
+  export type CashDrawerTxAvgAggregateOutputType = {
+    amount: number | null
+  }
+
+  export type CashDrawerTxSumAggregateOutputType = {
+    amount: number | null
+  }
+
+  export type CashDrawerTxMinAggregateOutputType = {
+    id: string | null
+    registerId: string | null
+    type: string | null
+    category: string | null
+    amount: number | null
+    note: string | null
+    createdAt: Date | null
+  }
+
+  export type CashDrawerTxMaxAggregateOutputType = {
+    id: string | null
+    registerId: string | null
+    type: string | null
+    category: string | null
+    amount: number | null
+    note: string | null
+    createdAt: Date | null
+  }
+
+  export type CashDrawerTxCountAggregateOutputType = {
+    id: number
+    registerId: number
     type: number
     category: number
     amount: number
-    recipient: number
-    notes: number
-    voucherNo: number
-    paymentMethod: number
-    userId: number
-    registerSessionId: number
+    note: number
     createdAt: number
-    updatedAt: number
-    isSynced: number
-    lastSyncedAt: number
     _all: number
   }
 
 
-  export type CashTransactionAvgAggregateInputType = {
+  export type CashDrawerTxAvgAggregateInputType = {
     amount?: true
   }
 
-  export type CashTransactionSumAggregateInputType = {
+  export type CashDrawerTxSumAggregateInputType = {
     amount?: true
   }
 
-  export type CashTransactionMinAggregateInputType = {
+  export type CashDrawerTxMinAggregateInputType = {
     id?: true
+    registerId?: true
     type?: true
     category?: true
     amount?: true
-    recipient?: true
-    notes?: true
-    voucherNo?: true
-    paymentMethod?: true
-    userId?: true
-    registerSessionId?: true
+    note?: true
     createdAt?: true
-    updatedAt?: true
-    isSynced?: true
-    lastSyncedAt?: true
   }
 
-  export type CashTransactionMaxAggregateInputType = {
+  export type CashDrawerTxMaxAggregateInputType = {
     id?: true
+    registerId?: true
     type?: true
     category?: true
     amount?: true
-    recipient?: true
-    notes?: true
-    voucherNo?: true
-    paymentMethod?: true
-    userId?: true
-    registerSessionId?: true
+    note?: true
     createdAt?: true
-    updatedAt?: true
-    isSynced?: true
-    lastSyncedAt?: true
   }
 
-  export type CashTransactionCountAggregateInputType = {
+  export type CashDrawerTxCountAggregateInputType = {
     id?: true
+    registerId?: true
     type?: true
     category?: true
     amount?: true
-    recipient?: true
-    notes?: true
-    voucherNo?: true
-    paymentMethod?: true
-    userId?: true
-    registerSessionId?: true
+    note?: true
     createdAt?: true
-    updatedAt?: true
-    isSynced?: true
-    lastSyncedAt?: true
     _all?: true
   }
 
-  export type CashTransactionAggregateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashDrawerTxAggregateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * Filter which CashTransaction to aggregate.
+     * Filter which CashDrawerTx to aggregate.
      */
-    where?: CashTransactionWhereInput
+    where?: CashDrawerTxWhereInput
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
      * 
-     * Determine the order of CashTransactions to fetch.
+     * Determine the order of CashDrawerTxes to fetch.
      */
-    orderBy?: CashTransactionOrderByWithRelationInput | CashTransactionOrderByWithRelationInput[]
+    orderBy?: CashDrawerTxOrderByWithRelationInput | CashDrawerTxOrderByWithRelationInput[]
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
      * 
      * Sets the start position
      */
-    cursor?: CashTransactionWhereUniqueInput
+    cursor?: CashDrawerTxWhereUniqueInput
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
      * 
-     * Take `±n` CashTransactions from the position of the cursor.
+     * Take `±n` CashDrawerTxes from the position of the cursor.
      */
     take?: number
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
      * 
-     * Skip the first `n` CashTransactions.
+     * Skip the first `n` CashDrawerTxes.
      */
     skip?: number
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
      * 
-     * Count returned CashTransactions
+     * Count returned CashDrawerTxes
     **/
-    _count?: true | CashTransactionCountAggregateInputType
+    _count?: true | CashDrawerTxCountAggregateInputType
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
      * 
      * Select which fields to average
     **/
-    _avg?: CashTransactionAvgAggregateInputType
+    _avg?: CashDrawerTxAvgAggregateInputType
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
      * 
      * Select which fields to sum
     **/
-    _sum?: CashTransactionSumAggregateInputType
+    _sum?: CashDrawerTxSumAggregateInputType
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
      * 
      * Select which fields to find the minimum value
     **/
-    _min?: CashTransactionMinAggregateInputType
+    _min?: CashDrawerTxMinAggregateInputType
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
      * 
      * Select which fields to find the maximum value
     **/
-    _max?: CashTransactionMaxAggregateInputType
+    _max?: CashDrawerTxMaxAggregateInputType
   }
 
-  export type GetCashTransactionAggregateType<T extends CashTransactionAggregateArgs> = {
-        [P in keyof T & keyof AggregateCashTransaction]: P extends '_count' | 'count'
+  export type GetCashDrawerTxAggregateType<T extends CashDrawerTxAggregateArgs> = {
+        [P in keyof T & keyof AggregateCashDrawerTx]: P extends '_count' | 'count'
       ? T[P] extends true
         ? number
-        : GetScalarType<T[P], AggregateCashTransaction[P]>
-      : GetScalarType<T[P], AggregateCashTransaction[P]>
+        : GetScalarType<T[P], AggregateCashDrawerTx[P]>
+      : GetScalarType<T[P], AggregateCashDrawerTx[P]>
   }
 
 
 
 
-  export type CashTransactionGroupByArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    where?: CashTransactionWhereInput
-    orderBy?: CashTransactionOrderByWithAggregationInput | CashTransactionOrderByWithAggregationInput[]
-    by: CashTransactionScalarFieldEnum[] | CashTransactionScalarFieldEnum
-    having?: CashTransactionScalarWhereWithAggregatesInput
+  export type CashDrawerTxGroupByArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    where?: CashDrawerTxWhereInput
+    orderBy?: CashDrawerTxOrderByWithAggregationInput | CashDrawerTxOrderByWithAggregationInput[]
+    by: CashDrawerTxScalarFieldEnum[] | CashDrawerTxScalarFieldEnum
+    having?: CashDrawerTxScalarWhereWithAggregatesInput
     take?: number
     skip?: number
-    _count?: CashTransactionCountAggregateInputType | true
-    _avg?: CashTransactionAvgAggregateInputType
-    _sum?: CashTransactionSumAggregateInputType
-    _min?: CashTransactionMinAggregateInputType
-    _max?: CashTransactionMaxAggregateInputType
+    _count?: CashDrawerTxCountAggregateInputType | true
+    _avg?: CashDrawerTxAvgAggregateInputType
+    _sum?: CashDrawerTxSumAggregateInputType
+    _min?: CashDrawerTxMinAggregateInputType
+    _max?: CashDrawerTxMaxAggregateInputType
   }
 
-  export type CashTransactionGroupByOutputType = {
+  export type CashDrawerTxGroupByOutputType = {
     id: string
+    registerId: string
     type: string
     category: string
     amount: number
-    recipient: string | null
-    notes: string | null
-    voucherNo: string | null
-    paymentMethod: string
-    userId: string
-    registerSessionId: string | null
+    note: string
     createdAt: Date
-    updatedAt: Date
-    isSynced: boolean
-    lastSyncedAt: Date | null
-    _count: CashTransactionCountAggregateOutputType | null
-    _avg: CashTransactionAvgAggregateOutputType | null
-    _sum: CashTransactionSumAggregateOutputType | null
-    _min: CashTransactionMinAggregateOutputType | null
-    _max: CashTransactionMaxAggregateOutputType | null
+    _count: CashDrawerTxCountAggregateOutputType | null
+    _avg: CashDrawerTxAvgAggregateOutputType | null
+    _sum: CashDrawerTxSumAggregateOutputType | null
+    _min: CashDrawerTxMinAggregateOutputType | null
+    _max: CashDrawerTxMaxAggregateOutputType | null
   }
 
-  type GetCashTransactionGroupByPayload<T extends CashTransactionGroupByArgs> = Prisma.PrismaPromise<
+  type GetCashDrawerTxGroupByPayload<T extends CashDrawerTxGroupByArgs> = Prisma.PrismaPromise<
     Array<
-      PickEnumerable<CashTransactionGroupByOutputType, T['by']> &
+      PickEnumerable<CashDrawerTxGroupByOutputType, T['by']> &
         {
-          [P in ((keyof T) & (keyof CashTransactionGroupByOutputType))]: P extends '_count'
+          [P in ((keyof T) & (keyof CashDrawerTxGroupByOutputType))]: P extends '_count'
             ? T[P] extends boolean
               ? number
-              : GetScalarType<T[P], CashTransactionGroupByOutputType[P]>
-            : GetScalarType<T[P], CashTransactionGroupByOutputType[P]>
+              : GetScalarType<T[P], CashDrawerTxGroupByOutputType[P]>
+            : GetScalarType<T[P], CashDrawerTxGroupByOutputType[P]>
         }
       >
     >
 
 
-  export type CashTransactionSelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+  export type CashDrawerTxSelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
     id?: boolean
+    registerId?: boolean
     type?: boolean
     category?: boolean
     amount?: boolean
-    recipient?: boolean
-    notes?: boolean
-    voucherNo?: boolean
-    paymentMethod?: boolean
-    userId?: boolean
-    registerSessionId?: boolean
+    note?: boolean
     createdAt?: boolean
-    updatedAt?: boolean
-    isSynced?: boolean
-    lastSyncedAt?: boolean
-    user?: boolean | CashTransaction$userArgs<ExtArgs>
-    registerSession?: boolean | CashTransaction$registerSessionArgs<ExtArgs>
-  }, ExtArgs["result"]["cashTransaction"]>
+    register?: boolean | CashRegisterDefaultArgs<ExtArgs>
+  }, ExtArgs["result"]["cashDrawerTx"]>
 
-  export type CashTransactionSelectCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+  export type CashDrawerTxSelectCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
     id?: boolean
+    registerId?: boolean
     type?: boolean
     category?: boolean
     amount?: boolean
-    recipient?: boolean
-    notes?: boolean
-    voucherNo?: boolean
-    paymentMethod?: boolean
-    userId?: boolean
-    registerSessionId?: boolean
+    note?: boolean
     createdAt?: boolean
-    updatedAt?: boolean
-    isSynced?: boolean
-    lastSyncedAt?: boolean
-    user?: boolean | CashTransaction$userArgs<ExtArgs>
-    registerSession?: boolean | CashTransaction$registerSessionArgs<ExtArgs>
-  }, ExtArgs["result"]["cashTransaction"]>
+    register?: boolean | CashRegisterDefaultArgs<ExtArgs>
+  }, ExtArgs["result"]["cashDrawerTx"]>
 
-  export type CashTransactionSelectScalar = {
+  export type CashDrawerTxSelectScalar = {
     id?: boolean
+    registerId?: boolean
     type?: boolean
     category?: boolean
     amount?: boolean
-    recipient?: boolean
-    notes?: boolean
-    voucherNo?: boolean
-    paymentMethod?: boolean
-    userId?: boolean
-    registerSessionId?: boolean
+    note?: boolean
     createdAt?: boolean
-    updatedAt?: boolean
-    isSynced?: boolean
-    lastSyncedAt?: boolean
   }
 
-  export type CashTransactionInclude<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    user?: boolean | CashTransaction$userArgs<ExtArgs>
-    registerSession?: boolean | CashTransaction$registerSessionArgs<ExtArgs>
+  export type CashDrawerTxInclude<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    register?: boolean | CashRegisterDefaultArgs<ExtArgs>
   }
-  export type CashTransactionIncludeCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    user?: boolean | CashTransaction$userArgs<ExtArgs>
-    registerSession?: boolean | CashTransaction$registerSessionArgs<ExtArgs>
+  export type CashDrawerTxIncludeCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    register?: boolean | CashRegisterDefaultArgs<ExtArgs>
   }
 
-  export type $CashTransactionPayload<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    name: "CashTransaction"
+  export type $CashDrawerTxPayload<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    name: "CashDrawerTx"
     objects: {
-      user: Prisma.$UserPayload<ExtArgs> | null
-      registerSession: Prisma.$CashRegisterSessionPayload<ExtArgs> | null
+      register: Prisma.$CashRegisterPayload<ExtArgs>
     }
     scalars: $Extensions.GetPayloadResult<{
       id: string
+      registerId: string
       type: string
       category: string
       amount: number
-      recipient: string | null
-      notes: string | null
-      voucherNo: string | null
-      paymentMethod: string
-      userId: string
-      registerSessionId: string | null
+      note: string
       createdAt: Date
-      updatedAt: Date
-      isSynced: boolean
-      lastSyncedAt: Date | null
-    }, ExtArgs["result"]["cashTransaction"]>
+    }, ExtArgs["result"]["cashDrawerTx"]>
     composites: {}
   }
 
-  type CashTransactionGetPayload<S extends boolean | null | undefined | CashTransactionDefaultArgs> = $Result.GetResult<Prisma.$CashTransactionPayload, S>
+  type CashDrawerTxGetPayload<S extends boolean | null | undefined | CashDrawerTxDefaultArgs> = $Result.GetResult<Prisma.$CashDrawerTxPayload, S>
 
-  type CashTransactionCountArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = 
-    Omit<CashTransactionFindManyArgs, 'select' | 'include' | 'distinct'> & {
-      select?: CashTransactionCountAggregateInputType | true
+  type CashDrawerTxCountArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = 
+    Omit<CashDrawerTxFindManyArgs, 'select' | 'include' | 'distinct'> & {
+      select?: CashDrawerTxCountAggregateInputType | true
     }
 
-  export interface CashTransactionDelegate<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> {
-    [K: symbol]: { types: Prisma.TypeMap<ExtArgs>['model']['CashTransaction'], meta: { name: 'CashTransaction' } }
+  export interface CashDrawerTxDelegate<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> {
+    [K: symbol]: { types: Prisma.TypeMap<ExtArgs>['model']['CashDrawerTx'], meta: { name: 'CashDrawerTx' } }
     /**
-     * Find zero or one CashTransaction that matches the filter.
-     * @param {CashTransactionFindUniqueArgs} args - Arguments to find a CashTransaction
+     * Find zero or one CashDrawerTx that matches the filter.
+     * @param {CashDrawerTxFindUniqueArgs} args - Arguments to find a CashDrawerTx
      * @example
-     * // Get one CashTransaction
-     * const cashTransaction = await prisma.cashTransaction.findUnique({
+     * // Get one CashDrawerTx
+     * const cashDrawerTx = await prisma.cashDrawerTx.findUnique({
      *   where: {
      *     // ... provide filter here
      *   }
      * })
      */
-    findUnique<T extends CashTransactionFindUniqueArgs>(args: SelectSubset<T, CashTransactionFindUniqueArgs<ExtArgs>>): Prisma__CashTransactionClient<$Result.GetResult<Prisma.$CashTransactionPayload<ExtArgs>, T, "findUnique"> | null, null, ExtArgs>
+    findUnique<T extends CashDrawerTxFindUniqueArgs>(args: SelectSubset<T, CashDrawerTxFindUniqueArgs<ExtArgs>>): Prisma__CashDrawerTxClient<$Result.GetResult<Prisma.$CashDrawerTxPayload<ExtArgs>, T, "findUnique"> | null, null, ExtArgs>
 
     /**
-     * Find one CashTransaction that matches the filter or throw an error with `error.code='P2025'` 
+     * Find one CashDrawerTx that matches the filter or throw an error with `error.code='P2025'` 
      * if no matches were found.
-     * @param {CashTransactionFindUniqueOrThrowArgs} args - Arguments to find a CashTransaction
+     * @param {CashDrawerTxFindUniqueOrThrowArgs} args - Arguments to find a CashDrawerTx
      * @example
-     * // Get one CashTransaction
-     * const cashTransaction = await prisma.cashTransaction.findUniqueOrThrow({
+     * // Get one CashDrawerTx
+     * const cashDrawerTx = await prisma.cashDrawerTx.findUniqueOrThrow({
      *   where: {
      *     // ... provide filter here
      *   }
      * })
      */
-    findUniqueOrThrow<T extends CashTransactionFindUniqueOrThrowArgs>(args: SelectSubset<T, CashTransactionFindUniqueOrThrowArgs<ExtArgs>>): Prisma__CashTransactionClient<$Result.GetResult<Prisma.$CashTransactionPayload<ExtArgs>, T, "findUniqueOrThrow">, never, ExtArgs>
+    findUniqueOrThrow<T extends CashDrawerTxFindUniqueOrThrowArgs>(args: SelectSubset<T, CashDrawerTxFindUniqueOrThrowArgs<ExtArgs>>): Prisma__CashDrawerTxClient<$Result.GetResult<Prisma.$CashDrawerTxPayload<ExtArgs>, T, "findUniqueOrThrow">, never, ExtArgs>
 
     /**
-     * Find the first CashTransaction that matches the filter.
+     * Find the first CashDrawerTx that matches the filter.
      * Note, that providing `undefined` is treated as the value not being there.
      * Read more here: https://pris.ly/d/null-undefined
-     * @param {CashTransactionFindFirstArgs} args - Arguments to find a CashTransaction
+     * @param {CashDrawerTxFindFirstArgs} args - Arguments to find a CashDrawerTx
      * @example
-     * // Get one CashTransaction
-     * const cashTransaction = await prisma.cashTransaction.findFirst({
+     * // Get one CashDrawerTx
+     * const cashDrawerTx = await prisma.cashDrawerTx.findFirst({
      *   where: {
      *     // ... provide filter here
      *   }
      * })
      */
-    findFirst<T extends CashTransactionFindFirstArgs>(args?: SelectSubset<T, CashTransactionFindFirstArgs<ExtArgs>>): Prisma__CashTransactionClient<$Result.GetResult<Prisma.$CashTransactionPayload<ExtArgs>, T, "findFirst"> | null, null, ExtArgs>
+    findFirst<T extends CashDrawerTxFindFirstArgs>(args?: SelectSubset<T, CashDrawerTxFindFirstArgs<ExtArgs>>): Prisma__CashDrawerTxClient<$Result.GetResult<Prisma.$CashDrawerTxPayload<ExtArgs>, T, "findFirst"> | null, null, ExtArgs>
 
     /**
-     * Find the first CashTransaction that matches the filter or
+     * Find the first CashDrawerTx that matches the filter or
      * throw `PrismaKnownClientError` with `P2025` code if no matches were found.
      * Note, that providing `undefined` is treated as the value not being there.
      * Read more here: https://pris.ly/d/null-undefined
-     * @param {CashTransactionFindFirstOrThrowArgs} args - Arguments to find a CashTransaction
+     * @param {CashDrawerTxFindFirstOrThrowArgs} args - Arguments to find a CashDrawerTx
      * @example
-     * // Get one CashTransaction
-     * const cashTransaction = await prisma.cashTransaction.findFirstOrThrow({
+     * // Get one CashDrawerTx
+     * const cashDrawerTx = await prisma.cashDrawerTx.findFirstOrThrow({
      *   where: {
      *     // ... provide filter here
      *   }
      * })
      */
-    findFirstOrThrow<T extends CashTransactionFindFirstOrThrowArgs>(args?: SelectSubset<T, CashTransactionFindFirstOrThrowArgs<ExtArgs>>): Prisma__CashTransactionClient<$Result.GetResult<Prisma.$CashTransactionPayload<ExtArgs>, T, "findFirstOrThrow">, never, ExtArgs>
+    findFirstOrThrow<T extends CashDrawerTxFindFirstOrThrowArgs>(args?: SelectSubset<T, CashDrawerTxFindFirstOrThrowArgs<ExtArgs>>): Prisma__CashDrawerTxClient<$Result.GetResult<Prisma.$CashDrawerTxPayload<ExtArgs>, T, "findFirstOrThrow">, never, ExtArgs>
 
     /**
-     * Find zero or more CashTransactions that matches the filter.
+     * Find zero or more CashDrawerTxes that matches the filter.
      * Note, that providing `undefined` is treated as the value not being there.
      * Read more here: https://pris.ly/d/null-undefined
-     * @param {CashTransactionFindManyArgs} args - Arguments to filter and select certain fields only.
+     * @param {CashDrawerTxFindManyArgs} args - Arguments to filter and select certain fields only.
      * @example
-     * // Get all CashTransactions
-     * const cashTransactions = await prisma.cashTransaction.findMany()
+     * // Get all CashDrawerTxes
+     * const cashDrawerTxes = await prisma.cashDrawerTx.findMany()
      * 
-     * // Get first 10 CashTransactions
-     * const cashTransactions = await prisma.cashTransaction.findMany({ take: 10 })
+     * // Get first 10 CashDrawerTxes
+     * const cashDrawerTxes = await prisma.cashDrawerTx.findMany({ take: 10 })
      * 
      * // Only select the `id`
-     * const cashTransactionWithIdOnly = await prisma.cashTransaction.findMany({ select: { id: true } })
+     * const cashDrawerTxWithIdOnly = await prisma.cashDrawerTx.findMany({ select: { id: true } })
      * 
      */
-    findMany<T extends CashTransactionFindManyArgs>(args?: SelectSubset<T, CashTransactionFindManyArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$CashTransactionPayload<ExtArgs>, T, "findMany">>
+    findMany<T extends CashDrawerTxFindManyArgs>(args?: SelectSubset<T, CashDrawerTxFindManyArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$CashDrawerTxPayload<ExtArgs>, T, "findMany">>
 
     /**
-     * Create a CashTransaction.
-     * @param {CashTransactionCreateArgs} args - Arguments to create a CashTransaction.
+     * Create a CashDrawerTx.
+     * @param {CashDrawerTxCreateArgs} args - Arguments to create a CashDrawerTx.
      * @example
-     * // Create one CashTransaction
-     * const CashTransaction = await prisma.cashTransaction.create({
+     * // Create one CashDrawerTx
+     * const CashDrawerTx = await prisma.cashDrawerTx.create({
      *   data: {
-     *     // ... data to create a CashTransaction
+     *     // ... data to create a CashDrawerTx
      *   }
      * })
      * 
      */
-    create<T extends CashTransactionCreateArgs>(args: SelectSubset<T, CashTransactionCreateArgs<ExtArgs>>): Prisma__CashTransactionClient<$Result.GetResult<Prisma.$CashTransactionPayload<ExtArgs>, T, "create">, never, ExtArgs>
+    create<T extends CashDrawerTxCreateArgs>(args: SelectSubset<T, CashDrawerTxCreateArgs<ExtArgs>>): Prisma__CashDrawerTxClient<$Result.GetResult<Prisma.$CashDrawerTxPayload<ExtArgs>, T, "create">, never, ExtArgs>
 
     /**
-     * Create many CashTransactions.
-     * @param {CashTransactionCreateManyArgs} args - Arguments to create many CashTransactions.
+     * Create many CashDrawerTxes.
+     * @param {CashDrawerTxCreateManyArgs} args - Arguments to create many CashDrawerTxes.
      * @example
-     * // Create many CashTransactions
-     * const cashTransaction = await prisma.cashTransaction.createMany({
+     * // Create many CashDrawerTxes
+     * const cashDrawerTx = await prisma.cashDrawerTx.createMany({
      *   data: [
      *     // ... provide data here
      *   ]
      * })
      *     
      */
-    createMany<T extends CashTransactionCreateManyArgs>(args?: SelectSubset<T, CashTransactionCreateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+    createMany<T extends CashDrawerTxCreateManyArgs>(args?: SelectSubset<T, CashDrawerTxCreateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
 
     /**
-     * Create many CashTransactions and returns the data saved in the database.
-     * @param {CashTransactionCreateManyAndReturnArgs} args - Arguments to create many CashTransactions.
+     * Create many CashDrawerTxes and returns the data saved in the database.
+     * @param {CashDrawerTxCreateManyAndReturnArgs} args - Arguments to create many CashDrawerTxes.
      * @example
-     * // Create many CashTransactions
-     * const cashTransaction = await prisma.cashTransaction.createManyAndReturn({
+     * // Create many CashDrawerTxes
+     * const cashDrawerTx = await prisma.cashDrawerTx.createManyAndReturn({
      *   data: [
      *     // ... provide data here
      *   ]
      * })
      * 
-     * // Create many CashTransactions and only return the `id`
-     * const cashTransactionWithIdOnly = await prisma.cashTransaction.createManyAndReturn({ 
+     * // Create many CashDrawerTxes and only return the `id`
+     * const cashDrawerTxWithIdOnly = await prisma.cashDrawerTx.createManyAndReturn({ 
      *   select: { id: true },
      *   data: [
      *     // ... provide data here
@@ -22877,28 +23814,28 @@ export namespace Prisma {
      * Read more here: https://pris.ly/d/null-undefined
      * 
      */
-    createManyAndReturn<T extends CashTransactionCreateManyAndReturnArgs>(args?: SelectSubset<T, CashTransactionCreateManyAndReturnArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$CashTransactionPayload<ExtArgs>, T, "createManyAndReturn">>
+    createManyAndReturn<T extends CashDrawerTxCreateManyAndReturnArgs>(args?: SelectSubset<T, CashDrawerTxCreateManyAndReturnArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$CashDrawerTxPayload<ExtArgs>, T, "createManyAndReturn">>
 
     /**
-     * Delete a CashTransaction.
-     * @param {CashTransactionDeleteArgs} args - Arguments to delete one CashTransaction.
+     * Delete a CashDrawerTx.
+     * @param {CashDrawerTxDeleteArgs} args - Arguments to delete one CashDrawerTx.
      * @example
-     * // Delete one CashTransaction
-     * const CashTransaction = await prisma.cashTransaction.delete({
+     * // Delete one CashDrawerTx
+     * const CashDrawerTx = await prisma.cashDrawerTx.delete({
      *   where: {
-     *     // ... filter to delete one CashTransaction
+     *     // ... filter to delete one CashDrawerTx
      *   }
      * })
      * 
      */
-    delete<T extends CashTransactionDeleteArgs>(args: SelectSubset<T, CashTransactionDeleteArgs<ExtArgs>>): Prisma__CashTransactionClient<$Result.GetResult<Prisma.$CashTransactionPayload<ExtArgs>, T, "delete">, never, ExtArgs>
+    delete<T extends CashDrawerTxDeleteArgs>(args: SelectSubset<T, CashDrawerTxDeleteArgs<ExtArgs>>): Prisma__CashDrawerTxClient<$Result.GetResult<Prisma.$CashDrawerTxPayload<ExtArgs>, T, "delete">, never, ExtArgs>
 
     /**
-     * Update one CashTransaction.
-     * @param {CashTransactionUpdateArgs} args - Arguments to update one CashTransaction.
+     * Update one CashDrawerTx.
+     * @param {CashDrawerTxUpdateArgs} args - Arguments to update one CashDrawerTx.
      * @example
-     * // Update one CashTransaction
-     * const cashTransaction = await prisma.cashTransaction.update({
+     * // Update one CashDrawerTx
+     * const cashDrawerTx = await prisma.cashDrawerTx.update({
      *   where: {
      *     // ... provide filter here
      *   },
@@ -22908,30 +23845,30 @@ export namespace Prisma {
      * })
      * 
      */
-    update<T extends CashTransactionUpdateArgs>(args: SelectSubset<T, CashTransactionUpdateArgs<ExtArgs>>): Prisma__CashTransactionClient<$Result.GetResult<Prisma.$CashTransactionPayload<ExtArgs>, T, "update">, never, ExtArgs>
+    update<T extends CashDrawerTxUpdateArgs>(args: SelectSubset<T, CashDrawerTxUpdateArgs<ExtArgs>>): Prisma__CashDrawerTxClient<$Result.GetResult<Prisma.$CashDrawerTxPayload<ExtArgs>, T, "update">, never, ExtArgs>
 
     /**
-     * Delete zero or more CashTransactions.
-     * @param {CashTransactionDeleteManyArgs} args - Arguments to filter CashTransactions to delete.
+     * Delete zero or more CashDrawerTxes.
+     * @param {CashDrawerTxDeleteManyArgs} args - Arguments to filter CashDrawerTxes to delete.
      * @example
-     * // Delete a few CashTransactions
-     * const { count } = await prisma.cashTransaction.deleteMany({
+     * // Delete a few CashDrawerTxes
+     * const { count } = await prisma.cashDrawerTx.deleteMany({
      *   where: {
      *     // ... provide filter here
      *   }
      * })
      * 
      */
-    deleteMany<T extends CashTransactionDeleteManyArgs>(args?: SelectSubset<T, CashTransactionDeleteManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+    deleteMany<T extends CashDrawerTxDeleteManyArgs>(args?: SelectSubset<T, CashDrawerTxDeleteManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
 
     /**
-     * Update zero or more CashTransactions.
+     * Update zero or more CashDrawerTxes.
      * Note, that providing `undefined` is treated as the value not being there.
      * Read more here: https://pris.ly/d/null-undefined
-     * @param {CashTransactionUpdateManyArgs} args - Arguments to update one or more rows.
+     * @param {CashDrawerTxUpdateManyArgs} args - Arguments to update one or more rows.
      * @example
-     * // Update many CashTransactions
-     * const cashTransaction = await prisma.cashTransaction.updateMany({
+     * // Update many CashDrawerTxes
+     * const cashDrawerTx = await prisma.cashDrawerTx.updateMany({
      *   where: {
      *     // ... provide filter here
      *   },
@@ -22941,56 +23878,56 @@ export namespace Prisma {
      * })
      * 
      */
-    updateMany<T extends CashTransactionUpdateManyArgs>(args: SelectSubset<T, CashTransactionUpdateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+    updateMany<T extends CashDrawerTxUpdateManyArgs>(args: SelectSubset<T, CashDrawerTxUpdateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
 
     /**
-     * Create or update one CashTransaction.
-     * @param {CashTransactionUpsertArgs} args - Arguments to update or create a CashTransaction.
+     * Create or update one CashDrawerTx.
+     * @param {CashDrawerTxUpsertArgs} args - Arguments to update or create a CashDrawerTx.
      * @example
-     * // Update or create a CashTransaction
-     * const cashTransaction = await prisma.cashTransaction.upsert({
+     * // Update or create a CashDrawerTx
+     * const cashDrawerTx = await prisma.cashDrawerTx.upsert({
      *   create: {
-     *     // ... data to create a CashTransaction
+     *     // ... data to create a CashDrawerTx
      *   },
      *   update: {
      *     // ... in case it already exists, update
      *   },
      *   where: {
-     *     // ... the filter for the CashTransaction we want to update
+     *     // ... the filter for the CashDrawerTx we want to update
      *   }
      * })
      */
-    upsert<T extends CashTransactionUpsertArgs>(args: SelectSubset<T, CashTransactionUpsertArgs<ExtArgs>>): Prisma__CashTransactionClient<$Result.GetResult<Prisma.$CashTransactionPayload<ExtArgs>, T, "upsert">, never, ExtArgs>
+    upsert<T extends CashDrawerTxUpsertArgs>(args: SelectSubset<T, CashDrawerTxUpsertArgs<ExtArgs>>): Prisma__CashDrawerTxClient<$Result.GetResult<Prisma.$CashDrawerTxPayload<ExtArgs>, T, "upsert">, never, ExtArgs>
 
 
     /**
-     * Count the number of CashTransactions.
+     * Count the number of CashDrawerTxes.
      * Note, that providing `undefined` is treated as the value not being there.
      * Read more here: https://pris.ly/d/null-undefined
-     * @param {CashTransactionCountArgs} args - Arguments to filter CashTransactions to count.
+     * @param {CashDrawerTxCountArgs} args - Arguments to filter CashDrawerTxes to count.
      * @example
-     * // Count the number of CashTransactions
-     * const count = await prisma.cashTransaction.count({
+     * // Count the number of CashDrawerTxes
+     * const count = await prisma.cashDrawerTx.count({
      *   where: {
-     *     // ... the filter for the CashTransactions we want to count
+     *     // ... the filter for the CashDrawerTxes we want to count
      *   }
      * })
     **/
-    count<T extends CashTransactionCountArgs>(
-      args?: Subset<T, CashTransactionCountArgs>,
+    count<T extends CashDrawerTxCountArgs>(
+      args?: Subset<T, CashDrawerTxCountArgs>,
     ): Prisma.PrismaPromise<
       T extends $Utils.Record<'select', any>
         ? T['select'] extends true
           ? number
-          : GetScalarType<T['select'], CashTransactionCountAggregateOutputType>
+          : GetScalarType<T['select'], CashDrawerTxCountAggregateOutputType>
         : number
     >
 
     /**
-     * Allows you to perform aggregations operations on a CashTransaction.
+     * Allows you to perform aggregations operations on a CashDrawerTx.
      * Note, that providing `undefined` is treated as the value not being there.
      * Read more here: https://pris.ly/d/null-undefined
-     * @param {CashTransactionAggregateArgs} args - Select which aggregations you would like to apply and on what fields.
+     * @param {CashDrawerTxAggregateArgs} args - Select which aggregations you would like to apply and on what fields.
      * @example
      * // Ordered by age ascending
      * // Where email contains prisma.io
@@ -23010,13 +23947,13 @@ export namespace Prisma {
      *   take: 10,
      * })
     **/
-    aggregate<T extends CashTransactionAggregateArgs>(args: Subset<T, CashTransactionAggregateArgs>): Prisma.PrismaPromise<GetCashTransactionAggregateType<T>>
+    aggregate<T extends CashDrawerTxAggregateArgs>(args: Subset<T, CashDrawerTxAggregateArgs>): Prisma.PrismaPromise<GetCashDrawerTxAggregateType<T>>
 
     /**
-     * Group by CashTransaction.
+     * Group by CashDrawerTx.
      * Note, that providing `undefined` is treated as the value not being there.
      * Read more here: https://pris.ly/d/null-undefined
-     * @param {CashTransactionGroupByArgs} args - Group by arguments.
+     * @param {CashDrawerTxGroupByArgs} args - Group by arguments.
      * @example
      * // Group by city, order by createdAt, get count
      * const result = await prisma.user.groupBy({
@@ -23031,14 +23968,14 @@ export namespace Prisma {
      * 
     **/
     groupBy<
-      T extends CashTransactionGroupByArgs,
+      T extends CashDrawerTxGroupByArgs,
       HasSelectOrTake extends Or<
         Extends<'skip', Keys<T>>,
         Extends<'take', Keys<T>>
       >,
       OrderByArg extends True extends HasSelectOrTake
-        ? { orderBy: CashTransactionGroupByArgs['orderBy'] }
-        : { orderBy?: CashTransactionGroupByArgs['orderBy'] },
+        ? { orderBy: CashDrawerTxGroupByArgs['orderBy'] }
+        : { orderBy?: CashDrawerTxGroupByArgs['orderBy'] },
       OrderFields extends ExcludeUnderscoreKeys<Keys<MaybeTupleToUnion<T['orderBy']>>>,
       ByFields extends MaybeTupleToUnion<T['by']>,
       ByValid extends Has<ByFields, OrderFields>,
@@ -23087,23 +24024,22 @@ export namespace Prisma {
             ? never
             : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
         }[OrderFields]
-    >(args: SubsetIntersection<T, CashTransactionGroupByArgs, OrderByArg> & InputErrors): {} extends InputErrors ? GetCashTransactionGroupByPayload<T> : Prisma.PrismaPromise<InputErrors>
+    >(args: SubsetIntersection<T, CashDrawerTxGroupByArgs, OrderByArg> & InputErrors): {} extends InputErrors ? GetCashDrawerTxGroupByPayload<T> : Prisma.PrismaPromise<InputErrors>
   /**
-   * Fields of the CashTransaction model
+   * Fields of the CashDrawerTx model
    */
-  readonly fields: CashTransactionFieldRefs;
+  readonly fields: CashDrawerTxFieldRefs;
   }
 
   /**
-   * The delegate class that acts as a "Promise-like" for CashTransaction.
+   * The delegate class that acts as a "Promise-like" for CashDrawerTx.
    * Why is this prefixed with `Prisma__`?
    * Because we want to prevent naming conflicts as mentioned in
    * https://github.com/prisma/prisma-client-js/issues/707
    */
-  export interface Prisma__CashTransactionClient<T, Null = never, ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> extends Prisma.PrismaPromise<T> {
+  export interface Prisma__CashDrawerTxClient<T, Null = never, ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> extends Prisma.PrismaPromise<T> {
     readonly [Symbol.toStringTag]: "PrismaPromise"
-    user<T extends CashTransaction$userArgs<ExtArgs> = {}>(args?: Subset<T, CashTransaction$userArgs<ExtArgs>>): Prisma__UserClient<$Result.GetResult<Prisma.$UserPayload<ExtArgs>, T, "findUniqueOrThrow"> | null, null, ExtArgs>
-    registerSession<T extends CashTransaction$registerSessionArgs<ExtArgs> = {}>(args?: Subset<T, CashTransaction$registerSessionArgs<ExtArgs>>): Prisma__CashRegisterSessionClient<$Result.GetResult<Prisma.$CashRegisterSessionPayload<ExtArgs>, T, "findUniqueOrThrow"> | null, null, ExtArgs>
+    register<T extends CashRegisterDefaultArgs<ExtArgs> = {}>(args?: Subset<T, CashRegisterDefaultArgs<ExtArgs>>): Prisma__CashRegisterClient<$Result.GetResult<Prisma.$CashRegisterPayload<ExtArgs>, T, "findUniqueOrThrow"> | Null, Null, ExtArgs>
     /**
      * Attaches callbacks for the resolution and/or rejection of the Promise.
      * @param onfulfilled The callback to execute when the Promise is resolved.
@@ -23130,1616 +24066,343 @@ export namespace Prisma {
 
 
   /**
-   * Fields of the CashTransaction model
+   * Fields of the CashDrawerTx model
    */ 
-  interface CashTransactionFieldRefs {
-    readonly id: FieldRef<"CashTransaction", 'String'>
-    readonly type: FieldRef<"CashTransaction", 'String'>
-    readonly category: FieldRef<"CashTransaction", 'String'>
-    readonly amount: FieldRef<"CashTransaction", 'Float'>
-    readonly recipient: FieldRef<"CashTransaction", 'String'>
-    readonly notes: FieldRef<"CashTransaction", 'String'>
-    readonly voucherNo: FieldRef<"CashTransaction", 'String'>
-    readonly paymentMethod: FieldRef<"CashTransaction", 'String'>
-    readonly userId: FieldRef<"CashTransaction", 'String'>
-    readonly registerSessionId: FieldRef<"CashTransaction", 'String'>
-    readonly createdAt: FieldRef<"CashTransaction", 'DateTime'>
-    readonly updatedAt: FieldRef<"CashTransaction", 'DateTime'>
-    readonly isSynced: FieldRef<"CashTransaction", 'Boolean'>
-    readonly lastSyncedAt: FieldRef<"CashTransaction", 'DateTime'>
+  interface CashDrawerTxFieldRefs {
+    readonly id: FieldRef<"CashDrawerTx", 'String'>
+    readonly registerId: FieldRef<"CashDrawerTx", 'String'>
+    readonly type: FieldRef<"CashDrawerTx", 'String'>
+    readonly category: FieldRef<"CashDrawerTx", 'String'>
+    readonly amount: FieldRef<"CashDrawerTx", 'Float'>
+    readonly note: FieldRef<"CashDrawerTx", 'String'>
+    readonly createdAt: FieldRef<"CashDrawerTx", 'DateTime'>
   }
     
 
   // Custom InputTypes
   /**
-   * CashTransaction findUnique
+   * CashDrawerTx findUnique
    */
-  export type CashTransactionFindUniqueArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashDrawerTxFindUniqueArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * Select specific fields to fetch from the CashTransaction
+     * Select specific fields to fetch from the CashDrawerTx
      */
-    select?: CashTransactionSelect<ExtArgs> | null
+    select?: CashDrawerTxSelect<ExtArgs> | null
     /**
      * Choose, which related nodes to fetch as well
      */
-    include?: CashTransactionInclude<ExtArgs> | null
+    include?: CashDrawerTxInclude<ExtArgs> | null
     /**
-     * Filter, which CashTransaction to fetch.
+     * Filter, which CashDrawerTx to fetch.
      */
-    where: CashTransactionWhereUniqueInput
+    where: CashDrawerTxWhereUniqueInput
   }
 
   /**
-   * CashTransaction findUniqueOrThrow
+   * CashDrawerTx findUniqueOrThrow
    */
-  export type CashTransactionFindUniqueOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashDrawerTxFindUniqueOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * Select specific fields to fetch from the CashTransaction
+     * Select specific fields to fetch from the CashDrawerTx
      */
-    select?: CashTransactionSelect<ExtArgs> | null
+    select?: CashDrawerTxSelect<ExtArgs> | null
     /**
      * Choose, which related nodes to fetch as well
      */
-    include?: CashTransactionInclude<ExtArgs> | null
+    include?: CashDrawerTxInclude<ExtArgs> | null
     /**
-     * Filter, which CashTransaction to fetch.
+     * Filter, which CashDrawerTx to fetch.
      */
-    where: CashTransactionWhereUniqueInput
+    where: CashDrawerTxWhereUniqueInput
   }
 
   /**
-   * CashTransaction findFirst
+   * CashDrawerTx findFirst
    */
-  export type CashTransactionFindFirstArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashDrawerTxFindFirstArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * Select specific fields to fetch from the CashTransaction
+     * Select specific fields to fetch from the CashDrawerTx
      */
-    select?: CashTransactionSelect<ExtArgs> | null
+    select?: CashDrawerTxSelect<ExtArgs> | null
     /**
      * Choose, which related nodes to fetch as well
      */
-    include?: CashTransactionInclude<ExtArgs> | null
+    include?: CashDrawerTxInclude<ExtArgs> | null
     /**
-     * Filter, which CashTransaction to fetch.
+     * Filter, which CashDrawerTx to fetch.
      */
-    where?: CashTransactionWhereInput
+    where?: CashDrawerTxWhereInput
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
      * 
-     * Determine the order of CashTransactions to fetch.
+     * Determine the order of CashDrawerTxes to fetch.
      */
-    orderBy?: CashTransactionOrderByWithRelationInput | CashTransactionOrderByWithRelationInput[]
+    orderBy?: CashDrawerTxOrderByWithRelationInput | CashDrawerTxOrderByWithRelationInput[]
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
      * 
-     * Sets the position for searching for CashTransactions.
+     * Sets the position for searching for CashDrawerTxes.
      */
-    cursor?: CashTransactionWhereUniqueInput
+    cursor?: CashDrawerTxWhereUniqueInput
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
      * 
-     * Take `±n` CashTransactions from the position of the cursor.
+     * Take `±n` CashDrawerTxes from the position of the cursor.
      */
     take?: number
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
      * 
-     * Skip the first `n` CashTransactions.
+     * Skip the first `n` CashDrawerTxes.
      */
     skip?: number
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
      * 
-     * Filter by unique combinations of CashTransactions.
+     * Filter by unique combinations of CashDrawerTxes.
      */
-    distinct?: CashTransactionScalarFieldEnum | CashTransactionScalarFieldEnum[]
+    distinct?: CashDrawerTxScalarFieldEnum | CashDrawerTxScalarFieldEnum[]
   }
 
   /**
-   * CashTransaction findFirstOrThrow
+   * CashDrawerTx findFirstOrThrow
    */
-  export type CashTransactionFindFirstOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashDrawerTxFindFirstOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * Select specific fields to fetch from the CashTransaction
+     * Select specific fields to fetch from the CashDrawerTx
      */
-    select?: CashTransactionSelect<ExtArgs> | null
+    select?: CashDrawerTxSelect<ExtArgs> | null
     /**
      * Choose, which related nodes to fetch as well
      */
-    include?: CashTransactionInclude<ExtArgs> | null
+    include?: CashDrawerTxInclude<ExtArgs> | null
     /**
-     * Filter, which CashTransaction to fetch.
+     * Filter, which CashDrawerTx to fetch.
      */
-    where?: CashTransactionWhereInput
+    where?: CashDrawerTxWhereInput
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
      * 
-     * Determine the order of CashTransactions to fetch.
+     * Determine the order of CashDrawerTxes to fetch.
      */
-    orderBy?: CashTransactionOrderByWithRelationInput | CashTransactionOrderByWithRelationInput[]
+    orderBy?: CashDrawerTxOrderByWithRelationInput | CashDrawerTxOrderByWithRelationInput[]
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
      * 
-     * Sets the position for searching for CashTransactions.
+     * Sets the position for searching for CashDrawerTxes.
      */
-    cursor?: CashTransactionWhereUniqueInput
+    cursor?: CashDrawerTxWhereUniqueInput
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
      * 
-     * Take `±n` CashTransactions from the position of the cursor.
+     * Take `±n` CashDrawerTxes from the position of the cursor.
      */
     take?: number
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
      * 
-     * Skip the first `n` CashTransactions.
+     * Skip the first `n` CashDrawerTxes.
      */
     skip?: number
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
      * 
-     * Filter by unique combinations of CashTransactions.
+     * Filter by unique combinations of CashDrawerTxes.
      */
-    distinct?: CashTransactionScalarFieldEnum | CashTransactionScalarFieldEnum[]
+    distinct?: CashDrawerTxScalarFieldEnum | CashDrawerTxScalarFieldEnum[]
   }
 
   /**
-   * CashTransaction findMany
+   * CashDrawerTx findMany
    */
-  export type CashTransactionFindManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashDrawerTxFindManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * Select specific fields to fetch from the CashTransaction
+     * Select specific fields to fetch from the CashDrawerTx
      */
-    select?: CashTransactionSelect<ExtArgs> | null
+    select?: CashDrawerTxSelect<ExtArgs> | null
     /**
      * Choose, which related nodes to fetch as well
      */
-    include?: CashTransactionInclude<ExtArgs> | null
+    include?: CashDrawerTxInclude<ExtArgs> | null
     /**
-     * Filter, which CashTransactions to fetch.
+     * Filter, which CashDrawerTxes to fetch.
      */
-    where?: CashTransactionWhereInput
+    where?: CashDrawerTxWhereInput
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
      * 
-     * Determine the order of CashTransactions to fetch.
+     * Determine the order of CashDrawerTxes to fetch.
      */
-    orderBy?: CashTransactionOrderByWithRelationInput | CashTransactionOrderByWithRelationInput[]
+    orderBy?: CashDrawerTxOrderByWithRelationInput | CashDrawerTxOrderByWithRelationInput[]
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
      * 
-     * Sets the position for listing CashTransactions.
+     * Sets the position for listing CashDrawerTxes.
      */
-    cursor?: CashTransactionWhereUniqueInput
+    cursor?: CashDrawerTxWhereUniqueInput
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
      * 
-     * Take `±n` CashTransactions from the position of the cursor.
+     * Take `±n` CashDrawerTxes from the position of the cursor.
      */
     take?: number
     /**
      * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
      * 
-     * Skip the first `n` CashTransactions.
+     * Skip the first `n` CashDrawerTxes.
      */
     skip?: number
-    distinct?: CashTransactionScalarFieldEnum | CashTransactionScalarFieldEnum[]
+    distinct?: CashDrawerTxScalarFieldEnum | CashDrawerTxScalarFieldEnum[]
   }
 
   /**
-   * CashTransaction create
+   * CashDrawerTx create
    */
-  export type CashTransactionCreateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashDrawerTxCreateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * Select specific fields to fetch from the CashTransaction
+     * Select specific fields to fetch from the CashDrawerTx
      */
-    select?: CashTransactionSelect<ExtArgs> | null
+    select?: CashDrawerTxSelect<ExtArgs> | null
     /**
      * Choose, which related nodes to fetch as well
      */
-    include?: CashTransactionInclude<ExtArgs> | null
+    include?: CashDrawerTxInclude<ExtArgs> | null
     /**
-     * The data needed to create a CashTransaction.
+     * The data needed to create a CashDrawerTx.
      */
-    data: XOR<CashTransactionCreateInput, CashTransactionUncheckedCreateInput>
+    data: XOR<CashDrawerTxCreateInput, CashDrawerTxUncheckedCreateInput>
   }
 
   /**
-   * CashTransaction createMany
+   * CashDrawerTx createMany
    */
-  export type CashTransactionCreateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashDrawerTxCreateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * The data used to create many CashTransactions.
+     * The data used to create many CashDrawerTxes.
      */
-    data: CashTransactionCreateManyInput | CashTransactionCreateManyInput[]
+    data: CashDrawerTxCreateManyInput | CashDrawerTxCreateManyInput[]
   }
 
   /**
-   * CashTransaction createManyAndReturn
+   * CashDrawerTx createManyAndReturn
    */
-  export type CashTransactionCreateManyAndReturnArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashDrawerTxCreateManyAndReturnArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * Select specific fields to fetch from the CashTransaction
+     * Select specific fields to fetch from the CashDrawerTx
      */
-    select?: CashTransactionSelectCreateManyAndReturn<ExtArgs> | null
+    select?: CashDrawerTxSelectCreateManyAndReturn<ExtArgs> | null
     /**
-     * The data used to create many CashTransactions.
+     * The data used to create many CashDrawerTxes.
      */
-    data: CashTransactionCreateManyInput | CashTransactionCreateManyInput[]
+    data: CashDrawerTxCreateManyInput | CashDrawerTxCreateManyInput[]
     /**
      * Choose, which related nodes to fetch as well
      */
-    include?: CashTransactionIncludeCreateManyAndReturn<ExtArgs> | null
+    include?: CashDrawerTxIncludeCreateManyAndReturn<ExtArgs> | null
   }
 
   /**
-   * CashTransaction update
+   * CashDrawerTx update
    */
-  export type CashTransactionUpdateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashDrawerTxUpdateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * Select specific fields to fetch from the CashTransaction
+     * Select specific fields to fetch from the CashDrawerTx
      */
-    select?: CashTransactionSelect<ExtArgs> | null
+    select?: CashDrawerTxSelect<ExtArgs> | null
     /**
      * Choose, which related nodes to fetch as well
      */
-    include?: CashTransactionInclude<ExtArgs> | null
+    include?: CashDrawerTxInclude<ExtArgs> | null
     /**
-     * The data needed to update a CashTransaction.
+     * The data needed to update a CashDrawerTx.
      */
-    data: XOR<CashTransactionUpdateInput, CashTransactionUncheckedUpdateInput>
+    data: XOR<CashDrawerTxUpdateInput, CashDrawerTxUncheckedUpdateInput>
     /**
-     * Choose, which CashTransaction to update.
+     * Choose, which CashDrawerTx to update.
      */
-    where: CashTransactionWhereUniqueInput
+    where: CashDrawerTxWhereUniqueInput
   }
 
   /**
-   * CashTransaction updateMany
+   * CashDrawerTx updateMany
    */
-  export type CashTransactionUpdateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashDrawerTxUpdateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * The data used to update CashTransactions.
+     * The data used to update CashDrawerTxes.
      */
-    data: XOR<CashTransactionUpdateManyMutationInput, CashTransactionUncheckedUpdateManyInput>
+    data: XOR<CashDrawerTxUpdateManyMutationInput, CashDrawerTxUncheckedUpdateManyInput>
     /**
-     * Filter which CashTransactions to update
+     * Filter which CashDrawerTxes to update
      */
-    where?: CashTransactionWhereInput
+    where?: CashDrawerTxWhereInput
   }
 
   /**
-   * CashTransaction upsert
+   * CashDrawerTx upsert
    */
-  export type CashTransactionUpsertArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashDrawerTxUpsertArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * Select specific fields to fetch from the CashTransaction
+     * Select specific fields to fetch from the CashDrawerTx
      */
-    select?: CashTransactionSelect<ExtArgs> | null
+    select?: CashDrawerTxSelect<ExtArgs> | null
     /**
      * Choose, which related nodes to fetch as well
      */
-    include?: CashTransactionInclude<ExtArgs> | null
+    include?: CashDrawerTxInclude<ExtArgs> | null
     /**
-     * The filter to search for the CashTransaction to update in case it exists.
+     * The filter to search for the CashDrawerTx to update in case it exists.
      */
-    where: CashTransactionWhereUniqueInput
+    where: CashDrawerTxWhereUniqueInput
     /**
-     * In case the CashTransaction found by the `where` argument doesn't exist, create a new CashTransaction with this data.
+     * In case the CashDrawerTx found by the `where` argument doesn't exist, create a new CashDrawerTx with this data.
      */
-    create: XOR<CashTransactionCreateInput, CashTransactionUncheckedCreateInput>
+    create: XOR<CashDrawerTxCreateInput, CashDrawerTxUncheckedCreateInput>
     /**
-     * In case the CashTransaction was found with the provided `where` argument, update it with this data.
+     * In case the CashDrawerTx was found with the provided `where` argument, update it with this data.
      */
-    update: XOR<CashTransactionUpdateInput, CashTransactionUncheckedUpdateInput>
+    update: XOR<CashDrawerTxUpdateInput, CashDrawerTxUncheckedUpdateInput>
   }
 
   /**
-   * CashTransaction delete
+   * CashDrawerTx delete
    */
-  export type CashTransactionDeleteArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashDrawerTxDeleteArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * Select specific fields to fetch from the CashTransaction
+     * Select specific fields to fetch from the CashDrawerTx
      */
-    select?: CashTransactionSelect<ExtArgs> | null
+    select?: CashDrawerTxSelect<ExtArgs> | null
     /**
      * Choose, which related nodes to fetch as well
      */
-    include?: CashTransactionInclude<ExtArgs> | null
+    include?: CashDrawerTxInclude<ExtArgs> | null
     /**
-     * Filter which CashTransaction to delete.
+     * Filter which CashDrawerTx to delete.
      */
-    where: CashTransactionWhereUniqueInput
+    where: CashDrawerTxWhereUniqueInput
   }
 
   /**
-   * CashTransaction deleteMany
+   * CashDrawerTx deleteMany
    */
-  export type CashTransactionDeleteManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashDrawerTxDeleteManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * Filter which CashTransactions to delete
+     * Filter which CashDrawerTxes to delete
      */
-    where?: CashTransactionWhereInput
+    where?: CashDrawerTxWhereInput
   }
 
   /**
-   * CashTransaction.user
+   * CashDrawerTx without action
    */
-  export type CashTransaction$userArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+  export type CashDrawerTxDefaultArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     /**
-     * Select specific fields to fetch from the User
+     * Select specific fields to fetch from the CashDrawerTx
      */
-    select?: UserSelect<ExtArgs> | null
+    select?: CashDrawerTxSelect<ExtArgs> | null
     /**
      * Choose, which related nodes to fetch as well
      */
-    include?: UserInclude<ExtArgs> | null
-    where?: UserWhereInput
-  }
-
-  /**
-   * CashTransaction.registerSession
-   */
-  export type CashTransaction$registerSessionArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Select specific fields to fetch from the CashRegisterSession
-     */
-    select?: CashRegisterSessionSelect<ExtArgs> | null
-    /**
-     * Choose, which related nodes to fetch as well
-     */
-    include?: CashRegisterSessionInclude<ExtArgs> | null
-    where?: CashRegisterSessionWhereInput
-  }
-
-  /**
-   * CashTransaction without action
-   */
-  export type CashTransactionDefaultArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Select specific fields to fetch from the CashTransaction
-     */
-    select?: CashTransactionSelect<ExtArgs> | null
-    /**
-     * Choose, which related nodes to fetch as well
-     */
-    include?: CashTransactionInclude<ExtArgs> | null
-  }
-
-
-  /**
-   * Model CashRegisterSession
-   */
-
-  export type AggregateCashRegisterSession = {
-    _count: CashRegisterSessionCountAggregateOutputType | null
-    _avg: CashRegisterSessionAvgAggregateOutputType | null
-    _sum: CashRegisterSessionSumAggregateOutputType | null
-    _min: CashRegisterSessionMinAggregateOutputType | null
-    _max: CashRegisterSessionMaxAggregateOutputType | null
-  }
-
-  export type CashRegisterSessionAvgAggregateOutputType = {
-    openingFloat: number | null
-    cashSales: number | null
-    cashIn: number | null
-    expenses: number | null
-    ownerWithdrawals: number | null
-    cashRefunds: number | null
-    expectedCash: number | null
-    actualCash: number | null
-    difference: number | null
-    carriedForwardCash: number | null
-    finalTakenHomeCash: number | null
-  }
-
-  export type CashRegisterSessionSumAggregateOutputType = {
-    openingFloat: number | null
-    cashSales: number | null
-    cashIn: number | null
-    expenses: number | null
-    ownerWithdrawals: number | null
-    cashRefunds: number | null
-    expectedCash: number | null
-    actualCash: number | null
-    difference: number | null
-    carriedForwardCash: number | null
-    finalTakenHomeCash: number | null
-  }
-
-  export type CashRegisterSessionMinAggregateOutputType = {
-    id: string | null
-    sessionDate: string | null
-    openedAt: Date | null
-    closedAt: Date | null
-    status: string | null
-    openingFloat: number | null
-    cashSales: number | null
-    cashIn: number | null
-    expenses: number | null
-    ownerWithdrawals: number | null
-    cashRefunds: number | null
-    expectedCash: number | null
-    actualCash: number | null
-    difference: number | null
-    closingNotes: string | null
-    carriedForwardCash: number | null
-    finalTakenHomeCash: number | null
-    openedBy: string | null
-    closedBy: string | null
-    createdAt: Date | null
-    updatedAt: Date | null
-    isSynced: boolean | null
-    lastSyncedAt: Date | null
-  }
-
-  export type CashRegisterSessionMaxAggregateOutputType = {
-    id: string | null
-    sessionDate: string | null
-    openedAt: Date | null
-    closedAt: Date | null
-    status: string | null
-    openingFloat: number | null
-    cashSales: number | null
-    cashIn: number | null
-    expenses: number | null
-    ownerWithdrawals: number | null
-    cashRefunds: number | null
-    expectedCash: number | null
-    actualCash: number | null
-    difference: number | null
-    closingNotes: string | null
-    carriedForwardCash: number | null
-    finalTakenHomeCash: number | null
-    openedBy: string | null
-    closedBy: string | null
-    createdAt: Date | null
-    updatedAt: Date | null
-    isSynced: boolean | null
-    lastSyncedAt: Date | null
-  }
-
-  export type CashRegisterSessionCountAggregateOutputType = {
-    id: number
-    sessionDate: number
-    openedAt: number
-    closedAt: number
-    status: number
-    openingFloat: number
-    cashSales: number
-    cashIn: number
-    expenses: number
-    ownerWithdrawals: number
-    cashRefunds: number
-    expectedCash: number
-    actualCash: number
-    difference: number
-    closingNotes: number
-    carriedForwardCash: number
-    finalTakenHomeCash: number
-    openedBy: number
-    closedBy: number
-    createdAt: number
-    updatedAt: number
-    isSynced: number
-    lastSyncedAt: number
-    _all: number
-  }
-
-
-  export type CashRegisterSessionAvgAggregateInputType = {
-    openingFloat?: true
-    cashSales?: true
-    cashIn?: true
-    expenses?: true
-    ownerWithdrawals?: true
-    cashRefunds?: true
-    expectedCash?: true
-    actualCash?: true
-    difference?: true
-    carriedForwardCash?: true
-    finalTakenHomeCash?: true
-  }
-
-  export type CashRegisterSessionSumAggregateInputType = {
-    openingFloat?: true
-    cashSales?: true
-    cashIn?: true
-    expenses?: true
-    ownerWithdrawals?: true
-    cashRefunds?: true
-    expectedCash?: true
-    actualCash?: true
-    difference?: true
-    carriedForwardCash?: true
-    finalTakenHomeCash?: true
-  }
-
-  export type CashRegisterSessionMinAggregateInputType = {
-    id?: true
-    sessionDate?: true
-    openedAt?: true
-    closedAt?: true
-    status?: true
-    openingFloat?: true
-    cashSales?: true
-    cashIn?: true
-    expenses?: true
-    ownerWithdrawals?: true
-    cashRefunds?: true
-    expectedCash?: true
-    actualCash?: true
-    difference?: true
-    closingNotes?: true
-    carriedForwardCash?: true
-    finalTakenHomeCash?: true
-    openedBy?: true
-    closedBy?: true
-    createdAt?: true
-    updatedAt?: true
-    isSynced?: true
-    lastSyncedAt?: true
-  }
-
-  export type CashRegisterSessionMaxAggregateInputType = {
-    id?: true
-    sessionDate?: true
-    openedAt?: true
-    closedAt?: true
-    status?: true
-    openingFloat?: true
-    cashSales?: true
-    cashIn?: true
-    expenses?: true
-    ownerWithdrawals?: true
-    cashRefunds?: true
-    expectedCash?: true
-    actualCash?: true
-    difference?: true
-    closingNotes?: true
-    carriedForwardCash?: true
-    finalTakenHomeCash?: true
-    openedBy?: true
-    closedBy?: true
-    createdAt?: true
-    updatedAt?: true
-    isSynced?: true
-    lastSyncedAt?: true
-  }
-
-  export type CashRegisterSessionCountAggregateInputType = {
-    id?: true
-    sessionDate?: true
-    openedAt?: true
-    closedAt?: true
-    status?: true
-    openingFloat?: true
-    cashSales?: true
-    cashIn?: true
-    expenses?: true
-    ownerWithdrawals?: true
-    cashRefunds?: true
-    expectedCash?: true
-    actualCash?: true
-    difference?: true
-    closingNotes?: true
-    carriedForwardCash?: true
-    finalTakenHomeCash?: true
-    openedBy?: true
-    closedBy?: true
-    createdAt?: true
-    updatedAt?: true
-    isSynced?: true
-    lastSyncedAt?: true
-    _all?: true
-  }
-
-  export type CashRegisterSessionAggregateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Filter which CashRegisterSession to aggregate.
-     */
-    where?: CashRegisterSessionWhereInput
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
-     * 
-     * Determine the order of CashRegisterSessions to fetch.
-     */
-    orderBy?: CashRegisterSessionOrderByWithRelationInput | CashRegisterSessionOrderByWithRelationInput[]
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
-     * 
-     * Sets the start position
-     */
-    cursor?: CashRegisterSessionWhereUniqueInput
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
-     * 
-     * Take `±n` CashRegisterSessions from the position of the cursor.
-     */
-    take?: number
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
-     * 
-     * Skip the first `n` CashRegisterSessions.
-     */
-    skip?: number
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
-     * 
-     * Count returned CashRegisterSessions
-    **/
-    _count?: true | CashRegisterSessionCountAggregateInputType
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
-     * 
-     * Select which fields to average
-    **/
-    _avg?: CashRegisterSessionAvgAggregateInputType
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
-     * 
-     * Select which fields to sum
-    **/
-    _sum?: CashRegisterSessionSumAggregateInputType
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
-     * 
-     * Select which fields to find the minimum value
-    **/
-    _min?: CashRegisterSessionMinAggregateInputType
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
-     * 
-     * Select which fields to find the maximum value
-    **/
-    _max?: CashRegisterSessionMaxAggregateInputType
-  }
-
-  export type GetCashRegisterSessionAggregateType<T extends CashRegisterSessionAggregateArgs> = {
-        [P in keyof T & keyof AggregateCashRegisterSession]: P extends '_count' | 'count'
-      ? T[P] extends true
-        ? number
-        : GetScalarType<T[P], AggregateCashRegisterSession[P]>
-      : GetScalarType<T[P], AggregateCashRegisterSession[P]>
-  }
-
-
-
-
-  export type CashRegisterSessionGroupByArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    where?: CashRegisterSessionWhereInput
-    orderBy?: CashRegisterSessionOrderByWithAggregationInput | CashRegisterSessionOrderByWithAggregationInput[]
-    by: CashRegisterSessionScalarFieldEnum[] | CashRegisterSessionScalarFieldEnum
-    having?: CashRegisterSessionScalarWhereWithAggregatesInput
-    take?: number
-    skip?: number
-    _count?: CashRegisterSessionCountAggregateInputType | true
-    _avg?: CashRegisterSessionAvgAggregateInputType
-    _sum?: CashRegisterSessionSumAggregateInputType
-    _min?: CashRegisterSessionMinAggregateInputType
-    _max?: CashRegisterSessionMaxAggregateInputType
-  }
-
-  export type CashRegisterSessionGroupByOutputType = {
-    id: string
-    sessionDate: string
-    openedAt: Date
-    closedAt: Date | null
-    status: string
-    openingFloat: number
-    cashSales: number
-    cashIn: number
-    expenses: number
-    ownerWithdrawals: number
-    cashRefunds: number
-    expectedCash: number
-    actualCash: number | null
-    difference: number | null
-    closingNotes: string | null
-    carriedForwardCash: number | null
-    finalTakenHomeCash: number | null
-    openedBy: string
-    closedBy: string | null
-    createdAt: Date
-    updatedAt: Date
-    isSynced: boolean
-    lastSyncedAt: Date | null
-    _count: CashRegisterSessionCountAggregateOutputType | null
-    _avg: CashRegisterSessionAvgAggregateOutputType | null
-    _sum: CashRegisterSessionSumAggregateOutputType | null
-    _min: CashRegisterSessionMinAggregateOutputType | null
-    _max: CashRegisterSessionMaxAggregateOutputType | null
-  }
-
-  type GetCashRegisterSessionGroupByPayload<T extends CashRegisterSessionGroupByArgs> = Prisma.PrismaPromise<
-    Array<
-      PickEnumerable<CashRegisterSessionGroupByOutputType, T['by']> &
-        {
-          [P in ((keyof T) & (keyof CashRegisterSessionGroupByOutputType))]: P extends '_count'
-            ? T[P] extends boolean
-              ? number
-              : GetScalarType<T[P], CashRegisterSessionGroupByOutputType[P]>
-            : GetScalarType<T[P], CashRegisterSessionGroupByOutputType[P]>
-        }
-      >
-    >
-
-
-  export type CashRegisterSessionSelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
-    id?: boolean
-    sessionDate?: boolean
-    openedAt?: boolean
-    closedAt?: boolean
-    status?: boolean
-    openingFloat?: boolean
-    cashSales?: boolean
-    cashIn?: boolean
-    expenses?: boolean
-    ownerWithdrawals?: boolean
-    cashRefunds?: boolean
-    expectedCash?: boolean
-    actualCash?: boolean
-    difference?: boolean
-    closingNotes?: boolean
-    carriedForwardCash?: boolean
-    finalTakenHomeCash?: boolean
-    openedBy?: boolean
-    closedBy?: boolean
-    createdAt?: boolean
-    updatedAt?: boolean
-    isSynced?: boolean
-    lastSyncedAt?: boolean
-    transactions?: boolean | CashRegisterSession$transactionsArgs<ExtArgs>
-    _count?: boolean | CashRegisterSessionCountOutputTypeDefaultArgs<ExtArgs>
-  }, ExtArgs["result"]["cashRegisterSession"]>
-
-  export type CashRegisterSessionSelectCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
-    id?: boolean
-    sessionDate?: boolean
-    openedAt?: boolean
-    closedAt?: boolean
-    status?: boolean
-    openingFloat?: boolean
-    cashSales?: boolean
-    cashIn?: boolean
-    expenses?: boolean
-    ownerWithdrawals?: boolean
-    cashRefunds?: boolean
-    expectedCash?: boolean
-    actualCash?: boolean
-    difference?: boolean
-    closingNotes?: boolean
-    carriedForwardCash?: boolean
-    finalTakenHomeCash?: boolean
-    openedBy?: boolean
-    closedBy?: boolean
-    createdAt?: boolean
-    updatedAt?: boolean
-    isSynced?: boolean
-    lastSyncedAt?: boolean
-  }, ExtArgs["result"]["cashRegisterSession"]>
-
-  export type CashRegisterSessionSelectScalar = {
-    id?: boolean
-    sessionDate?: boolean
-    openedAt?: boolean
-    closedAt?: boolean
-    status?: boolean
-    openingFloat?: boolean
-    cashSales?: boolean
-    cashIn?: boolean
-    expenses?: boolean
-    ownerWithdrawals?: boolean
-    cashRefunds?: boolean
-    expectedCash?: boolean
-    actualCash?: boolean
-    difference?: boolean
-    closingNotes?: boolean
-    carriedForwardCash?: boolean
-    finalTakenHomeCash?: boolean
-    openedBy?: boolean
-    closedBy?: boolean
-    createdAt?: boolean
-    updatedAt?: boolean
-    isSynced?: boolean
-    lastSyncedAt?: boolean
-  }
-
-  export type CashRegisterSessionInclude<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    transactions?: boolean | CashRegisterSession$transactionsArgs<ExtArgs>
-    _count?: boolean | CashRegisterSessionCountOutputTypeDefaultArgs<ExtArgs>
-  }
-  export type CashRegisterSessionIncludeCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {}
-
-  export type $CashRegisterSessionPayload<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    name: "CashRegisterSession"
-    objects: {
-      transactions: Prisma.$CashTransactionPayload<ExtArgs>[]
-    }
-    scalars: $Extensions.GetPayloadResult<{
-      id: string
-      sessionDate: string
-      openedAt: Date
-      closedAt: Date | null
-      status: string
-      openingFloat: number
-      cashSales: number
-      cashIn: number
-      expenses: number
-      ownerWithdrawals: number
-      cashRefunds: number
-      expectedCash: number
-      actualCash: number | null
-      difference: number | null
-      closingNotes: string | null
-      carriedForwardCash: number | null
-      finalTakenHomeCash: number | null
-      openedBy: string
-      closedBy: string | null
-      createdAt: Date
-      updatedAt: Date
-      isSynced: boolean
-      lastSyncedAt: Date | null
-    }, ExtArgs["result"]["cashRegisterSession"]>
-    composites: {}
-  }
-
-  type CashRegisterSessionGetPayload<S extends boolean | null | undefined | CashRegisterSessionDefaultArgs> = $Result.GetResult<Prisma.$CashRegisterSessionPayload, S>
-
-  type CashRegisterSessionCountArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = 
-    Omit<CashRegisterSessionFindManyArgs, 'select' | 'include' | 'distinct'> & {
-      select?: CashRegisterSessionCountAggregateInputType | true
-    }
-
-  export interface CashRegisterSessionDelegate<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> {
-    [K: symbol]: { types: Prisma.TypeMap<ExtArgs>['model']['CashRegisterSession'], meta: { name: 'CashRegisterSession' } }
-    /**
-     * Find zero or one CashRegisterSession that matches the filter.
-     * @param {CashRegisterSessionFindUniqueArgs} args - Arguments to find a CashRegisterSession
-     * @example
-     * // Get one CashRegisterSession
-     * const cashRegisterSession = await prisma.cashRegisterSession.findUnique({
-     *   where: {
-     *     // ... provide filter here
-     *   }
-     * })
-     */
-    findUnique<T extends CashRegisterSessionFindUniqueArgs>(args: SelectSubset<T, CashRegisterSessionFindUniqueArgs<ExtArgs>>): Prisma__CashRegisterSessionClient<$Result.GetResult<Prisma.$CashRegisterSessionPayload<ExtArgs>, T, "findUnique"> | null, null, ExtArgs>
-
-    /**
-     * Find one CashRegisterSession that matches the filter or throw an error with `error.code='P2025'` 
-     * if no matches were found.
-     * @param {CashRegisterSessionFindUniqueOrThrowArgs} args - Arguments to find a CashRegisterSession
-     * @example
-     * // Get one CashRegisterSession
-     * const cashRegisterSession = await prisma.cashRegisterSession.findUniqueOrThrow({
-     *   where: {
-     *     // ... provide filter here
-     *   }
-     * })
-     */
-    findUniqueOrThrow<T extends CashRegisterSessionFindUniqueOrThrowArgs>(args: SelectSubset<T, CashRegisterSessionFindUniqueOrThrowArgs<ExtArgs>>): Prisma__CashRegisterSessionClient<$Result.GetResult<Prisma.$CashRegisterSessionPayload<ExtArgs>, T, "findUniqueOrThrow">, never, ExtArgs>
-
-    /**
-     * Find the first CashRegisterSession that matches the filter.
-     * Note, that providing `undefined` is treated as the value not being there.
-     * Read more here: https://pris.ly/d/null-undefined
-     * @param {CashRegisterSessionFindFirstArgs} args - Arguments to find a CashRegisterSession
-     * @example
-     * // Get one CashRegisterSession
-     * const cashRegisterSession = await prisma.cashRegisterSession.findFirst({
-     *   where: {
-     *     // ... provide filter here
-     *   }
-     * })
-     */
-    findFirst<T extends CashRegisterSessionFindFirstArgs>(args?: SelectSubset<T, CashRegisterSessionFindFirstArgs<ExtArgs>>): Prisma__CashRegisterSessionClient<$Result.GetResult<Prisma.$CashRegisterSessionPayload<ExtArgs>, T, "findFirst"> | null, null, ExtArgs>
-
-    /**
-     * Find the first CashRegisterSession that matches the filter or
-     * throw `PrismaKnownClientError` with `P2025` code if no matches were found.
-     * Note, that providing `undefined` is treated as the value not being there.
-     * Read more here: https://pris.ly/d/null-undefined
-     * @param {CashRegisterSessionFindFirstOrThrowArgs} args - Arguments to find a CashRegisterSession
-     * @example
-     * // Get one CashRegisterSession
-     * const cashRegisterSession = await prisma.cashRegisterSession.findFirstOrThrow({
-     *   where: {
-     *     // ... provide filter here
-     *   }
-     * })
-     */
-    findFirstOrThrow<T extends CashRegisterSessionFindFirstOrThrowArgs>(args?: SelectSubset<T, CashRegisterSessionFindFirstOrThrowArgs<ExtArgs>>): Prisma__CashRegisterSessionClient<$Result.GetResult<Prisma.$CashRegisterSessionPayload<ExtArgs>, T, "findFirstOrThrow">, never, ExtArgs>
-
-    /**
-     * Find zero or more CashRegisterSessions that matches the filter.
-     * Note, that providing `undefined` is treated as the value not being there.
-     * Read more here: https://pris.ly/d/null-undefined
-     * @param {CashRegisterSessionFindManyArgs} args - Arguments to filter and select certain fields only.
-     * @example
-     * // Get all CashRegisterSessions
-     * const cashRegisterSessions = await prisma.cashRegisterSession.findMany()
-     * 
-     * // Get first 10 CashRegisterSessions
-     * const cashRegisterSessions = await prisma.cashRegisterSession.findMany({ take: 10 })
-     * 
-     * // Only select the `id`
-     * const cashRegisterSessionWithIdOnly = await prisma.cashRegisterSession.findMany({ select: { id: true } })
-     * 
-     */
-    findMany<T extends CashRegisterSessionFindManyArgs>(args?: SelectSubset<T, CashRegisterSessionFindManyArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$CashRegisterSessionPayload<ExtArgs>, T, "findMany">>
-
-    /**
-     * Create a CashRegisterSession.
-     * @param {CashRegisterSessionCreateArgs} args - Arguments to create a CashRegisterSession.
-     * @example
-     * // Create one CashRegisterSession
-     * const CashRegisterSession = await prisma.cashRegisterSession.create({
-     *   data: {
-     *     // ... data to create a CashRegisterSession
-     *   }
-     * })
-     * 
-     */
-    create<T extends CashRegisterSessionCreateArgs>(args: SelectSubset<T, CashRegisterSessionCreateArgs<ExtArgs>>): Prisma__CashRegisterSessionClient<$Result.GetResult<Prisma.$CashRegisterSessionPayload<ExtArgs>, T, "create">, never, ExtArgs>
-
-    /**
-     * Create many CashRegisterSessions.
-     * @param {CashRegisterSessionCreateManyArgs} args - Arguments to create many CashRegisterSessions.
-     * @example
-     * // Create many CashRegisterSessions
-     * const cashRegisterSession = await prisma.cashRegisterSession.createMany({
-     *   data: [
-     *     // ... provide data here
-     *   ]
-     * })
-     *     
-     */
-    createMany<T extends CashRegisterSessionCreateManyArgs>(args?: SelectSubset<T, CashRegisterSessionCreateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
-
-    /**
-     * Create many CashRegisterSessions and returns the data saved in the database.
-     * @param {CashRegisterSessionCreateManyAndReturnArgs} args - Arguments to create many CashRegisterSessions.
-     * @example
-     * // Create many CashRegisterSessions
-     * const cashRegisterSession = await prisma.cashRegisterSession.createManyAndReturn({
-     *   data: [
-     *     // ... provide data here
-     *   ]
-     * })
-     * 
-     * // Create many CashRegisterSessions and only return the `id`
-     * const cashRegisterSessionWithIdOnly = await prisma.cashRegisterSession.createManyAndReturn({ 
-     *   select: { id: true },
-     *   data: [
-     *     // ... provide data here
-     *   ]
-     * })
-     * Note, that providing `undefined` is treated as the value not being there.
-     * Read more here: https://pris.ly/d/null-undefined
-     * 
-     */
-    createManyAndReturn<T extends CashRegisterSessionCreateManyAndReturnArgs>(args?: SelectSubset<T, CashRegisterSessionCreateManyAndReturnArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$CashRegisterSessionPayload<ExtArgs>, T, "createManyAndReturn">>
-
-    /**
-     * Delete a CashRegisterSession.
-     * @param {CashRegisterSessionDeleteArgs} args - Arguments to delete one CashRegisterSession.
-     * @example
-     * // Delete one CashRegisterSession
-     * const CashRegisterSession = await prisma.cashRegisterSession.delete({
-     *   where: {
-     *     // ... filter to delete one CashRegisterSession
-     *   }
-     * })
-     * 
-     */
-    delete<T extends CashRegisterSessionDeleteArgs>(args: SelectSubset<T, CashRegisterSessionDeleteArgs<ExtArgs>>): Prisma__CashRegisterSessionClient<$Result.GetResult<Prisma.$CashRegisterSessionPayload<ExtArgs>, T, "delete">, never, ExtArgs>
-
-    /**
-     * Update one CashRegisterSession.
-     * @param {CashRegisterSessionUpdateArgs} args - Arguments to update one CashRegisterSession.
-     * @example
-     * // Update one CashRegisterSession
-     * const cashRegisterSession = await prisma.cashRegisterSession.update({
-     *   where: {
-     *     // ... provide filter here
-     *   },
-     *   data: {
-     *     // ... provide data here
-     *   }
-     * })
-     * 
-     */
-    update<T extends CashRegisterSessionUpdateArgs>(args: SelectSubset<T, CashRegisterSessionUpdateArgs<ExtArgs>>): Prisma__CashRegisterSessionClient<$Result.GetResult<Prisma.$CashRegisterSessionPayload<ExtArgs>, T, "update">, never, ExtArgs>
-
-    /**
-     * Delete zero or more CashRegisterSessions.
-     * @param {CashRegisterSessionDeleteManyArgs} args - Arguments to filter CashRegisterSessions to delete.
-     * @example
-     * // Delete a few CashRegisterSessions
-     * const { count } = await prisma.cashRegisterSession.deleteMany({
-     *   where: {
-     *     // ... provide filter here
-     *   }
-     * })
-     * 
-     */
-    deleteMany<T extends CashRegisterSessionDeleteManyArgs>(args?: SelectSubset<T, CashRegisterSessionDeleteManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
-
-    /**
-     * Update zero or more CashRegisterSessions.
-     * Note, that providing `undefined` is treated as the value not being there.
-     * Read more here: https://pris.ly/d/null-undefined
-     * @param {CashRegisterSessionUpdateManyArgs} args - Arguments to update one or more rows.
-     * @example
-     * // Update many CashRegisterSessions
-     * const cashRegisterSession = await prisma.cashRegisterSession.updateMany({
-     *   where: {
-     *     // ... provide filter here
-     *   },
-     *   data: {
-     *     // ... provide data here
-     *   }
-     * })
-     * 
-     */
-    updateMany<T extends CashRegisterSessionUpdateManyArgs>(args: SelectSubset<T, CashRegisterSessionUpdateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
-
-    /**
-     * Create or update one CashRegisterSession.
-     * @param {CashRegisterSessionUpsertArgs} args - Arguments to update or create a CashRegisterSession.
-     * @example
-     * // Update or create a CashRegisterSession
-     * const cashRegisterSession = await prisma.cashRegisterSession.upsert({
-     *   create: {
-     *     // ... data to create a CashRegisterSession
-     *   },
-     *   update: {
-     *     // ... in case it already exists, update
-     *   },
-     *   where: {
-     *     // ... the filter for the CashRegisterSession we want to update
-     *   }
-     * })
-     */
-    upsert<T extends CashRegisterSessionUpsertArgs>(args: SelectSubset<T, CashRegisterSessionUpsertArgs<ExtArgs>>): Prisma__CashRegisterSessionClient<$Result.GetResult<Prisma.$CashRegisterSessionPayload<ExtArgs>, T, "upsert">, never, ExtArgs>
-
-
-    /**
-     * Count the number of CashRegisterSessions.
-     * Note, that providing `undefined` is treated as the value not being there.
-     * Read more here: https://pris.ly/d/null-undefined
-     * @param {CashRegisterSessionCountArgs} args - Arguments to filter CashRegisterSessions to count.
-     * @example
-     * // Count the number of CashRegisterSessions
-     * const count = await prisma.cashRegisterSession.count({
-     *   where: {
-     *     // ... the filter for the CashRegisterSessions we want to count
-     *   }
-     * })
-    **/
-    count<T extends CashRegisterSessionCountArgs>(
-      args?: Subset<T, CashRegisterSessionCountArgs>,
-    ): Prisma.PrismaPromise<
-      T extends $Utils.Record<'select', any>
-        ? T['select'] extends true
-          ? number
-          : GetScalarType<T['select'], CashRegisterSessionCountAggregateOutputType>
-        : number
-    >
-
-    /**
-     * Allows you to perform aggregations operations on a CashRegisterSession.
-     * Note, that providing `undefined` is treated as the value not being there.
-     * Read more here: https://pris.ly/d/null-undefined
-     * @param {CashRegisterSessionAggregateArgs} args - Select which aggregations you would like to apply and on what fields.
-     * @example
-     * // Ordered by age ascending
-     * // Where email contains prisma.io
-     * // Limited to the 10 users
-     * const aggregations = await prisma.user.aggregate({
-     *   _avg: {
-     *     age: true,
-     *   },
-     *   where: {
-     *     email: {
-     *       contains: "prisma.io",
-     *     },
-     *   },
-     *   orderBy: {
-     *     age: "asc",
-     *   },
-     *   take: 10,
-     * })
-    **/
-    aggregate<T extends CashRegisterSessionAggregateArgs>(args: Subset<T, CashRegisterSessionAggregateArgs>): Prisma.PrismaPromise<GetCashRegisterSessionAggregateType<T>>
-
-    /**
-     * Group by CashRegisterSession.
-     * Note, that providing `undefined` is treated as the value not being there.
-     * Read more here: https://pris.ly/d/null-undefined
-     * @param {CashRegisterSessionGroupByArgs} args - Group by arguments.
-     * @example
-     * // Group by city, order by createdAt, get count
-     * const result = await prisma.user.groupBy({
-     *   by: ['city', 'createdAt'],
-     *   orderBy: {
-     *     createdAt: true
-     *   },
-     *   _count: {
-     *     _all: true
-     *   },
-     * })
-     * 
-    **/
-    groupBy<
-      T extends CashRegisterSessionGroupByArgs,
-      HasSelectOrTake extends Or<
-        Extends<'skip', Keys<T>>,
-        Extends<'take', Keys<T>>
-      >,
-      OrderByArg extends True extends HasSelectOrTake
-        ? { orderBy: CashRegisterSessionGroupByArgs['orderBy'] }
-        : { orderBy?: CashRegisterSessionGroupByArgs['orderBy'] },
-      OrderFields extends ExcludeUnderscoreKeys<Keys<MaybeTupleToUnion<T['orderBy']>>>,
-      ByFields extends MaybeTupleToUnion<T['by']>,
-      ByValid extends Has<ByFields, OrderFields>,
-      HavingFields extends GetHavingFields<T['having']>,
-      HavingValid extends Has<ByFields, HavingFields>,
-      ByEmpty extends T['by'] extends never[] ? True : False,
-      InputErrors extends ByEmpty extends True
-      ? `Error: "by" must not be empty.`
-      : HavingValid extends False
-      ? {
-          [P in HavingFields]: P extends ByFields
-            ? never
-            : P extends string
-            ? `Error: Field "${P}" used in "having" needs to be provided in "by".`
-            : [
-                Error,
-                'Field ',
-                P,
-                ` in "having" needs to be provided in "by"`,
-              ]
-        }[HavingFields]
-      : 'take' extends Keys<T>
-      ? 'orderBy' extends Keys<T>
-        ? ByValid extends True
-          ? {}
-          : {
-              [P in OrderFields]: P extends ByFields
-                ? never
-                : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
-            }[OrderFields]
-        : 'Error: If you provide "take", you also need to provide "orderBy"'
-      : 'skip' extends Keys<T>
-      ? 'orderBy' extends Keys<T>
-        ? ByValid extends True
-          ? {}
-          : {
-              [P in OrderFields]: P extends ByFields
-                ? never
-                : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
-            }[OrderFields]
-        : 'Error: If you provide "skip", you also need to provide "orderBy"'
-      : ByValid extends True
-      ? {}
-      : {
-          [P in OrderFields]: P extends ByFields
-            ? never
-            : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
-        }[OrderFields]
-    >(args: SubsetIntersection<T, CashRegisterSessionGroupByArgs, OrderByArg> & InputErrors): {} extends InputErrors ? GetCashRegisterSessionGroupByPayload<T> : Prisma.PrismaPromise<InputErrors>
-  /**
-   * Fields of the CashRegisterSession model
-   */
-  readonly fields: CashRegisterSessionFieldRefs;
-  }
-
-  /**
-   * The delegate class that acts as a "Promise-like" for CashRegisterSession.
-   * Why is this prefixed with `Prisma__`?
-   * Because we want to prevent naming conflicts as mentioned in
-   * https://github.com/prisma/prisma-client-js/issues/707
-   */
-  export interface Prisma__CashRegisterSessionClient<T, Null = never, ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> extends Prisma.PrismaPromise<T> {
-    readonly [Symbol.toStringTag]: "PrismaPromise"
-    transactions<T extends CashRegisterSession$transactionsArgs<ExtArgs> = {}>(args?: Subset<T, CashRegisterSession$transactionsArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$CashTransactionPayload<ExtArgs>, T, "findMany"> | Null>
-    /**
-     * Attaches callbacks for the resolution and/or rejection of the Promise.
-     * @param onfulfilled The callback to execute when the Promise is resolved.
-     * @param onrejected The callback to execute when the Promise is rejected.
-     * @returns A Promise for the completion of which ever callback is executed.
-     */
-    then<TResult1 = T, TResult2 = never>(onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | undefined | null, onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | undefined | null): $Utils.JsPromise<TResult1 | TResult2>
-    /**
-     * Attaches a callback for only the rejection of the Promise.
-     * @param onrejected The callback to execute when the Promise is rejected.
-     * @returns A Promise for the completion of the callback.
-     */
-    catch<TResult = never>(onrejected?: ((reason: any) => TResult | PromiseLike<TResult>) | undefined | null): $Utils.JsPromise<T | TResult>
-    /**
-     * Attaches a callback that is invoked when the Promise is settled (fulfilled or rejected). The
-     * resolved value cannot be modified from the callback.
-     * @param onfinally The callback to execute when the Promise is settled (fulfilled or rejected).
-     * @returns A Promise for the completion of the callback.
-     */
-    finally(onfinally?: (() => void) | undefined | null): $Utils.JsPromise<T>
-  }
-
-
-
-
-  /**
-   * Fields of the CashRegisterSession model
-   */ 
-  interface CashRegisterSessionFieldRefs {
-    readonly id: FieldRef<"CashRegisterSession", 'String'>
-    readonly sessionDate: FieldRef<"CashRegisterSession", 'String'>
-    readonly openedAt: FieldRef<"CashRegisterSession", 'DateTime'>
-    readonly closedAt: FieldRef<"CashRegisterSession", 'DateTime'>
-    readonly status: FieldRef<"CashRegisterSession", 'String'>
-    readonly openingFloat: FieldRef<"CashRegisterSession", 'Float'>
-    readonly cashSales: FieldRef<"CashRegisterSession", 'Float'>
-    readonly cashIn: FieldRef<"CashRegisterSession", 'Float'>
-    readonly expenses: FieldRef<"CashRegisterSession", 'Float'>
-    readonly ownerWithdrawals: FieldRef<"CashRegisterSession", 'Float'>
-    readonly cashRefunds: FieldRef<"CashRegisterSession", 'Float'>
-    readonly expectedCash: FieldRef<"CashRegisterSession", 'Float'>
-    readonly actualCash: FieldRef<"CashRegisterSession", 'Float'>
-    readonly difference: FieldRef<"CashRegisterSession", 'Float'>
-    readonly closingNotes: FieldRef<"CashRegisterSession", 'String'>
-    readonly carriedForwardCash: FieldRef<"CashRegisterSession", 'Float'>
-    readonly finalTakenHomeCash: FieldRef<"CashRegisterSession", 'Float'>
-    readonly openedBy: FieldRef<"CashRegisterSession", 'String'>
-    readonly closedBy: FieldRef<"CashRegisterSession", 'String'>
-    readonly createdAt: FieldRef<"CashRegisterSession", 'DateTime'>
-    readonly updatedAt: FieldRef<"CashRegisterSession", 'DateTime'>
-    readonly isSynced: FieldRef<"CashRegisterSession", 'Boolean'>
-    readonly lastSyncedAt: FieldRef<"CashRegisterSession", 'DateTime'>
-  }
-    
-
-  // Custom InputTypes
-  /**
-   * CashRegisterSession findUnique
-   */
-  export type CashRegisterSessionFindUniqueArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Select specific fields to fetch from the CashRegisterSession
-     */
-    select?: CashRegisterSessionSelect<ExtArgs> | null
-    /**
-     * Choose, which related nodes to fetch as well
-     */
-    include?: CashRegisterSessionInclude<ExtArgs> | null
-    /**
-     * Filter, which CashRegisterSession to fetch.
-     */
-    where: CashRegisterSessionWhereUniqueInput
-  }
-
-  /**
-   * CashRegisterSession findUniqueOrThrow
-   */
-  export type CashRegisterSessionFindUniqueOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Select specific fields to fetch from the CashRegisterSession
-     */
-    select?: CashRegisterSessionSelect<ExtArgs> | null
-    /**
-     * Choose, which related nodes to fetch as well
-     */
-    include?: CashRegisterSessionInclude<ExtArgs> | null
-    /**
-     * Filter, which CashRegisterSession to fetch.
-     */
-    where: CashRegisterSessionWhereUniqueInput
-  }
-
-  /**
-   * CashRegisterSession findFirst
-   */
-  export type CashRegisterSessionFindFirstArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Select specific fields to fetch from the CashRegisterSession
-     */
-    select?: CashRegisterSessionSelect<ExtArgs> | null
-    /**
-     * Choose, which related nodes to fetch as well
-     */
-    include?: CashRegisterSessionInclude<ExtArgs> | null
-    /**
-     * Filter, which CashRegisterSession to fetch.
-     */
-    where?: CashRegisterSessionWhereInput
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
-     * 
-     * Determine the order of CashRegisterSessions to fetch.
-     */
-    orderBy?: CashRegisterSessionOrderByWithRelationInput | CashRegisterSessionOrderByWithRelationInput[]
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
-     * 
-     * Sets the position for searching for CashRegisterSessions.
-     */
-    cursor?: CashRegisterSessionWhereUniqueInput
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
-     * 
-     * Take `±n` CashRegisterSessions from the position of the cursor.
-     */
-    take?: number
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
-     * 
-     * Skip the first `n` CashRegisterSessions.
-     */
-    skip?: number
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
-     * 
-     * Filter by unique combinations of CashRegisterSessions.
-     */
-    distinct?: CashRegisterSessionScalarFieldEnum | CashRegisterSessionScalarFieldEnum[]
-  }
-
-  /**
-   * CashRegisterSession findFirstOrThrow
-   */
-  export type CashRegisterSessionFindFirstOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Select specific fields to fetch from the CashRegisterSession
-     */
-    select?: CashRegisterSessionSelect<ExtArgs> | null
-    /**
-     * Choose, which related nodes to fetch as well
-     */
-    include?: CashRegisterSessionInclude<ExtArgs> | null
-    /**
-     * Filter, which CashRegisterSession to fetch.
-     */
-    where?: CashRegisterSessionWhereInput
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
-     * 
-     * Determine the order of CashRegisterSessions to fetch.
-     */
-    orderBy?: CashRegisterSessionOrderByWithRelationInput | CashRegisterSessionOrderByWithRelationInput[]
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
-     * 
-     * Sets the position for searching for CashRegisterSessions.
-     */
-    cursor?: CashRegisterSessionWhereUniqueInput
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
-     * 
-     * Take `±n` CashRegisterSessions from the position of the cursor.
-     */
-    take?: number
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
-     * 
-     * Skip the first `n` CashRegisterSessions.
-     */
-    skip?: number
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
-     * 
-     * Filter by unique combinations of CashRegisterSessions.
-     */
-    distinct?: CashRegisterSessionScalarFieldEnum | CashRegisterSessionScalarFieldEnum[]
-  }
-
-  /**
-   * CashRegisterSession findMany
-   */
-  export type CashRegisterSessionFindManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Select specific fields to fetch from the CashRegisterSession
-     */
-    select?: CashRegisterSessionSelect<ExtArgs> | null
-    /**
-     * Choose, which related nodes to fetch as well
-     */
-    include?: CashRegisterSessionInclude<ExtArgs> | null
-    /**
-     * Filter, which CashRegisterSessions to fetch.
-     */
-    where?: CashRegisterSessionWhereInput
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
-     * 
-     * Determine the order of CashRegisterSessions to fetch.
-     */
-    orderBy?: CashRegisterSessionOrderByWithRelationInput | CashRegisterSessionOrderByWithRelationInput[]
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
-     * 
-     * Sets the position for listing CashRegisterSessions.
-     */
-    cursor?: CashRegisterSessionWhereUniqueInput
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
-     * 
-     * Take `±n` CashRegisterSessions from the position of the cursor.
-     */
-    take?: number
-    /**
-     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
-     * 
-     * Skip the first `n` CashRegisterSessions.
-     */
-    skip?: number
-    distinct?: CashRegisterSessionScalarFieldEnum | CashRegisterSessionScalarFieldEnum[]
-  }
-
-  /**
-   * CashRegisterSession create
-   */
-  export type CashRegisterSessionCreateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Select specific fields to fetch from the CashRegisterSession
-     */
-    select?: CashRegisterSessionSelect<ExtArgs> | null
-    /**
-     * Choose, which related nodes to fetch as well
-     */
-    include?: CashRegisterSessionInclude<ExtArgs> | null
-    /**
-     * The data needed to create a CashRegisterSession.
-     */
-    data: XOR<CashRegisterSessionCreateInput, CashRegisterSessionUncheckedCreateInput>
-  }
-
-  /**
-   * CashRegisterSession createMany
-   */
-  export type CashRegisterSessionCreateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * The data used to create many CashRegisterSessions.
-     */
-    data: CashRegisterSessionCreateManyInput | CashRegisterSessionCreateManyInput[]
-  }
-
-  /**
-   * CashRegisterSession createManyAndReturn
-   */
-  export type CashRegisterSessionCreateManyAndReturnArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Select specific fields to fetch from the CashRegisterSession
-     */
-    select?: CashRegisterSessionSelectCreateManyAndReturn<ExtArgs> | null
-    /**
-     * The data used to create many CashRegisterSessions.
-     */
-    data: CashRegisterSessionCreateManyInput | CashRegisterSessionCreateManyInput[]
-  }
-
-  /**
-   * CashRegisterSession update
-   */
-  export type CashRegisterSessionUpdateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Select specific fields to fetch from the CashRegisterSession
-     */
-    select?: CashRegisterSessionSelect<ExtArgs> | null
-    /**
-     * Choose, which related nodes to fetch as well
-     */
-    include?: CashRegisterSessionInclude<ExtArgs> | null
-    /**
-     * The data needed to update a CashRegisterSession.
-     */
-    data: XOR<CashRegisterSessionUpdateInput, CashRegisterSessionUncheckedUpdateInput>
-    /**
-     * Choose, which CashRegisterSession to update.
-     */
-    where: CashRegisterSessionWhereUniqueInput
-  }
-
-  /**
-   * CashRegisterSession updateMany
-   */
-  export type CashRegisterSessionUpdateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * The data used to update CashRegisterSessions.
-     */
-    data: XOR<CashRegisterSessionUpdateManyMutationInput, CashRegisterSessionUncheckedUpdateManyInput>
-    /**
-     * Filter which CashRegisterSessions to update
-     */
-    where?: CashRegisterSessionWhereInput
-  }
-
-  /**
-   * CashRegisterSession upsert
-   */
-  export type CashRegisterSessionUpsertArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Select specific fields to fetch from the CashRegisterSession
-     */
-    select?: CashRegisterSessionSelect<ExtArgs> | null
-    /**
-     * Choose, which related nodes to fetch as well
-     */
-    include?: CashRegisterSessionInclude<ExtArgs> | null
-    /**
-     * The filter to search for the CashRegisterSession to update in case it exists.
-     */
-    where: CashRegisterSessionWhereUniqueInput
-    /**
-     * In case the CashRegisterSession found by the `where` argument doesn't exist, create a new CashRegisterSession with this data.
-     */
-    create: XOR<CashRegisterSessionCreateInput, CashRegisterSessionUncheckedCreateInput>
-    /**
-     * In case the CashRegisterSession was found with the provided `where` argument, update it with this data.
-     */
-    update: XOR<CashRegisterSessionUpdateInput, CashRegisterSessionUncheckedUpdateInput>
-  }
-
-  /**
-   * CashRegisterSession delete
-   */
-  export type CashRegisterSessionDeleteArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Select specific fields to fetch from the CashRegisterSession
-     */
-    select?: CashRegisterSessionSelect<ExtArgs> | null
-    /**
-     * Choose, which related nodes to fetch as well
-     */
-    include?: CashRegisterSessionInclude<ExtArgs> | null
-    /**
-     * Filter which CashRegisterSession to delete.
-     */
-    where: CashRegisterSessionWhereUniqueInput
-  }
-
-  /**
-   * CashRegisterSession deleteMany
-   */
-  export type CashRegisterSessionDeleteManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Filter which CashRegisterSessions to delete
-     */
-    where?: CashRegisterSessionWhereInput
-  }
-
-  /**
-   * CashRegisterSession.transactions
-   */
-  export type CashRegisterSession$transactionsArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Select specific fields to fetch from the CashTransaction
-     */
-    select?: CashTransactionSelect<ExtArgs> | null
-    /**
-     * Choose, which related nodes to fetch as well
-     */
-    include?: CashTransactionInclude<ExtArgs> | null
-    where?: CashTransactionWhereInput
-    orderBy?: CashTransactionOrderByWithRelationInput | CashTransactionOrderByWithRelationInput[]
-    cursor?: CashTransactionWhereUniqueInput
-    take?: number
-    skip?: number
-    distinct?: CashTransactionScalarFieldEnum | CashTransactionScalarFieldEnum[]
-  }
-
-  /**
-   * CashRegisterSession without action
-   */
-  export type CashRegisterSessionDefaultArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
-    /**
-     * Select specific fields to fetch from the CashRegisterSession
-     */
-    select?: CashRegisterSessionSelect<ExtArgs> | null
-    /**
-     * Choose, which related nodes to fetch as well
-     */
-    include?: CashRegisterSessionInclude<ExtArgs> | null
+    include?: CashDrawerTxInclude<ExtArgs> | null
   }
 
 
@@ -25053,53 +24716,33 @@ export namespace Prisma {
   export type SyncQueueScalarFieldEnum = (typeof SyncQueueScalarFieldEnum)[keyof typeof SyncQueueScalarFieldEnum]
 
 
-  export const CashTransactionScalarFieldEnum: {
+  export const CashRegisterScalarFieldEnum: {
     id: 'id',
+    date: 'date',
+    openedAt: 'openedAt',
+    closedAt: 'closedAt',
+    openingFloat: 'openingFloat',
+    closingExpected: 'closingExpected',
+    closingActual: 'closingActual',
+    difference: 'difference',
+    status: 'status',
+    notes: 'notes'
+  };
+
+  export type CashRegisterScalarFieldEnum = (typeof CashRegisterScalarFieldEnum)[keyof typeof CashRegisterScalarFieldEnum]
+
+
+  export const CashDrawerTxScalarFieldEnum: {
+    id: 'id',
+    registerId: 'registerId',
     type: 'type',
     category: 'category',
     amount: 'amount',
-    recipient: 'recipient',
-    notes: 'notes',
-    voucherNo: 'voucherNo',
-    paymentMethod: 'paymentMethod',
-    userId: 'userId',
-    registerSessionId: 'registerSessionId',
-    createdAt: 'createdAt',
-    updatedAt: 'updatedAt',
-    isSynced: 'isSynced',
-    lastSyncedAt: 'lastSyncedAt'
+    note: 'note',
+    createdAt: 'createdAt'
   };
 
-  export type CashTransactionScalarFieldEnum = (typeof CashTransactionScalarFieldEnum)[keyof typeof CashTransactionScalarFieldEnum]
-
-
-  export const CashRegisterSessionScalarFieldEnum: {
-    id: 'id',
-    sessionDate: 'sessionDate',
-    openedAt: 'openedAt',
-    closedAt: 'closedAt',
-    status: 'status',
-    openingFloat: 'openingFloat',
-    cashSales: 'cashSales',
-    cashIn: 'cashIn',
-    expenses: 'expenses',
-    ownerWithdrawals: 'ownerWithdrawals',
-    cashRefunds: 'cashRefunds',
-    expectedCash: 'expectedCash',
-    actualCash: 'actualCash',
-    difference: 'difference',
-    closingNotes: 'closingNotes',
-    carriedForwardCash: 'carriedForwardCash',
-    finalTakenHomeCash: 'finalTakenHomeCash',
-    openedBy: 'openedBy',
-    closedBy: 'closedBy',
-    createdAt: 'createdAt',
-    updatedAt: 'updatedAt',
-    isSynced: 'isSynced',
-    lastSyncedAt: 'lastSyncedAt'
-  };
-
-  export type CashRegisterSessionScalarFieldEnum = (typeof CashRegisterSessionScalarFieldEnum)[keyof typeof CashRegisterSessionScalarFieldEnum]
+  export type CashDrawerTxScalarFieldEnum = (typeof CashDrawerTxScalarFieldEnum)[keyof typeof CashDrawerTxScalarFieldEnum]
 
 
   export const SortOrder: {
@@ -25195,7 +24838,6 @@ export namespace Prisma {
     updatedAt?: DateTimeFilter<"User"> | Date | string
     sales?: SaleListRelationFilter
     AuditLog?: AuditLogListRelationFilter
-    cashTransactions?: CashTransactionListRelationFilter
   }
 
   export type UserOrderByWithRelationInput = {
@@ -25229,7 +24871,6 @@ export namespace Prisma {
     updatedAt?: SortOrder
     sales?: SaleOrderByRelationAggregateInput
     AuditLog?: AuditLogOrderByRelationAggregateInput
-    cashTransactions?: CashTransactionOrderByRelationAggregateInput
   }
 
   export type UserWhereUniqueInput = Prisma.AtLeast<{
@@ -25266,7 +24907,6 @@ export namespace Prisma {
     updatedAt?: DateTimeFilter<"User"> | Date | string
     sales?: SaleListRelationFilter
     AuditLog?: AuditLogListRelationFilter
-    cashTransactions?: CashTransactionListRelationFilter
   }, "id" | "username">
 
   export type UserOrderByWithAggregationInput = {
@@ -26716,256 +26356,153 @@ export namespace Prisma {
     updatedAt?: DateTimeWithAggregatesFilter<"SyncQueue"> | Date | string
   }
 
-  export type CashTransactionWhereInput = {
-    AND?: CashTransactionWhereInput | CashTransactionWhereInput[]
-    OR?: CashTransactionWhereInput[]
-    NOT?: CashTransactionWhereInput | CashTransactionWhereInput[]
-    id?: StringFilter<"CashTransaction"> | string
-    type?: StringFilter<"CashTransaction"> | string
-    category?: StringFilter<"CashTransaction"> | string
-    amount?: FloatFilter<"CashTransaction"> | number
-    recipient?: StringNullableFilter<"CashTransaction"> | string | null
-    notes?: StringNullableFilter<"CashTransaction"> | string | null
-    voucherNo?: StringNullableFilter<"CashTransaction"> | string | null
-    paymentMethod?: StringFilter<"CashTransaction"> | string
-    userId?: StringFilter<"CashTransaction"> | string
-    registerSessionId?: StringNullableFilter<"CashTransaction"> | string | null
-    createdAt?: DateTimeFilter<"CashTransaction"> | Date | string
-    updatedAt?: DateTimeFilter<"CashTransaction"> | Date | string
-    isSynced?: BoolFilter<"CashTransaction"> | boolean
-    lastSyncedAt?: DateTimeNullableFilter<"CashTransaction"> | Date | string | null
-    user?: XOR<UserNullableRelationFilter, UserWhereInput> | null
-    registerSession?: XOR<CashRegisterSessionNullableRelationFilter, CashRegisterSessionWhereInput> | null
+  export type CashRegisterWhereInput = {
+    AND?: CashRegisterWhereInput | CashRegisterWhereInput[]
+    OR?: CashRegisterWhereInput[]
+    NOT?: CashRegisterWhereInput | CashRegisterWhereInput[]
+    id?: StringFilter<"CashRegister"> | string
+    date?: StringFilter<"CashRegister"> | string
+    openedAt?: DateTimeFilter<"CashRegister"> | Date | string
+    closedAt?: DateTimeNullableFilter<"CashRegister"> | Date | string | null
+    openingFloat?: FloatFilter<"CashRegister"> | number
+    closingExpected?: FloatNullableFilter<"CashRegister"> | number | null
+    closingActual?: FloatNullableFilter<"CashRegister"> | number | null
+    difference?: FloatNullableFilter<"CashRegister"> | number | null
+    status?: StringFilter<"CashRegister"> | string
+    notes?: StringNullableFilter<"CashRegister"> | string | null
+    transactions?: CashDrawerTxListRelationFilter
   }
 
-  export type CashTransactionOrderByWithRelationInput = {
+  export type CashRegisterOrderByWithRelationInput = {
     id?: SortOrder
+    date?: SortOrder
+    openedAt?: SortOrder
+    closedAt?: SortOrderInput | SortOrder
+    openingFloat?: SortOrder
+    closingExpected?: SortOrderInput | SortOrder
+    closingActual?: SortOrderInput | SortOrder
+    difference?: SortOrderInput | SortOrder
+    status?: SortOrder
+    notes?: SortOrderInput | SortOrder
+    transactions?: CashDrawerTxOrderByRelationAggregateInput
+  }
+
+  export type CashRegisterWhereUniqueInput = Prisma.AtLeast<{
+    id?: string
+    AND?: CashRegisterWhereInput | CashRegisterWhereInput[]
+    OR?: CashRegisterWhereInput[]
+    NOT?: CashRegisterWhereInput | CashRegisterWhereInput[]
+    date?: StringFilter<"CashRegister"> | string
+    openedAt?: DateTimeFilter<"CashRegister"> | Date | string
+    closedAt?: DateTimeNullableFilter<"CashRegister"> | Date | string | null
+    openingFloat?: FloatFilter<"CashRegister"> | number
+    closingExpected?: FloatNullableFilter<"CashRegister"> | number | null
+    closingActual?: FloatNullableFilter<"CashRegister"> | number | null
+    difference?: FloatNullableFilter<"CashRegister"> | number | null
+    status?: StringFilter<"CashRegister"> | string
+    notes?: StringNullableFilter<"CashRegister"> | string | null
+    transactions?: CashDrawerTxListRelationFilter
+  }, "id">
+
+  export type CashRegisterOrderByWithAggregationInput = {
+    id?: SortOrder
+    date?: SortOrder
+    openedAt?: SortOrder
+    closedAt?: SortOrderInput | SortOrder
+    openingFloat?: SortOrder
+    closingExpected?: SortOrderInput | SortOrder
+    closingActual?: SortOrderInput | SortOrder
+    difference?: SortOrderInput | SortOrder
+    status?: SortOrder
+    notes?: SortOrderInput | SortOrder
+    _count?: CashRegisterCountOrderByAggregateInput
+    _avg?: CashRegisterAvgOrderByAggregateInput
+    _max?: CashRegisterMaxOrderByAggregateInput
+    _min?: CashRegisterMinOrderByAggregateInput
+    _sum?: CashRegisterSumOrderByAggregateInput
+  }
+
+  export type CashRegisterScalarWhereWithAggregatesInput = {
+    AND?: CashRegisterScalarWhereWithAggregatesInput | CashRegisterScalarWhereWithAggregatesInput[]
+    OR?: CashRegisterScalarWhereWithAggregatesInput[]
+    NOT?: CashRegisterScalarWhereWithAggregatesInput | CashRegisterScalarWhereWithAggregatesInput[]
+    id?: StringWithAggregatesFilter<"CashRegister"> | string
+    date?: StringWithAggregatesFilter<"CashRegister"> | string
+    openedAt?: DateTimeWithAggregatesFilter<"CashRegister"> | Date | string
+    closedAt?: DateTimeNullableWithAggregatesFilter<"CashRegister"> | Date | string | null
+    openingFloat?: FloatWithAggregatesFilter<"CashRegister"> | number
+    closingExpected?: FloatNullableWithAggregatesFilter<"CashRegister"> | number | null
+    closingActual?: FloatNullableWithAggregatesFilter<"CashRegister"> | number | null
+    difference?: FloatNullableWithAggregatesFilter<"CashRegister"> | number | null
+    status?: StringWithAggregatesFilter<"CashRegister"> | string
+    notes?: StringNullableWithAggregatesFilter<"CashRegister"> | string | null
+  }
+
+  export type CashDrawerTxWhereInput = {
+    AND?: CashDrawerTxWhereInput | CashDrawerTxWhereInput[]
+    OR?: CashDrawerTxWhereInput[]
+    NOT?: CashDrawerTxWhereInput | CashDrawerTxWhereInput[]
+    id?: StringFilter<"CashDrawerTx"> | string
+    registerId?: StringFilter<"CashDrawerTx"> | string
+    type?: StringFilter<"CashDrawerTx"> | string
+    category?: StringFilter<"CashDrawerTx"> | string
+    amount?: FloatFilter<"CashDrawerTx"> | number
+    note?: StringFilter<"CashDrawerTx"> | string
+    createdAt?: DateTimeFilter<"CashDrawerTx"> | Date | string
+    register?: XOR<CashRegisterRelationFilter, CashRegisterWhereInput>
+  }
+
+  export type CashDrawerTxOrderByWithRelationInput = {
+    id?: SortOrder
+    registerId?: SortOrder
     type?: SortOrder
     category?: SortOrder
     amount?: SortOrder
-    recipient?: SortOrderInput | SortOrder
-    notes?: SortOrderInput | SortOrder
-    voucherNo?: SortOrderInput | SortOrder
-    paymentMethod?: SortOrder
-    userId?: SortOrder
-    registerSessionId?: SortOrderInput | SortOrder
+    note?: SortOrder
     createdAt?: SortOrder
-    updatedAt?: SortOrder
-    isSynced?: SortOrder
-    lastSyncedAt?: SortOrderInput | SortOrder
-    user?: UserOrderByWithRelationInput
-    registerSession?: CashRegisterSessionOrderByWithRelationInput
+    register?: CashRegisterOrderByWithRelationInput
   }
 
-  export type CashTransactionWhereUniqueInput = Prisma.AtLeast<{
+  export type CashDrawerTxWhereUniqueInput = Prisma.AtLeast<{
     id?: string
-    AND?: CashTransactionWhereInput | CashTransactionWhereInput[]
-    OR?: CashTransactionWhereInput[]
-    NOT?: CashTransactionWhereInput | CashTransactionWhereInput[]
-    type?: StringFilter<"CashTransaction"> | string
-    category?: StringFilter<"CashTransaction"> | string
-    amount?: FloatFilter<"CashTransaction"> | number
-    recipient?: StringNullableFilter<"CashTransaction"> | string | null
-    notes?: StringNullableFilter<"CashTransaction"> | string | null
-    voucherNo?: StringNullableFilter<"CashTransaction"> | string | null
-    paymentMethod?: StringFilter<"CashTransaction"> | string
-    userId?: StringFilter<"CashTransaction"> | string
-    registerSessionId?: StringNullableFilter<"CashTransaction"> | string | null
-    createdAt?: DateTimeFilter<"CashTransaction"> | Date | string
-    updatedAt?: DateTimeFilter<"CashTransaction"> | Date | string
-    isSynced?: BoolFilter<"CashTransaction"> | boolean
-    lastSyncedAt?: DateTimeNullableFilter<"CashTransaction"> | Date | string | null
-    user?: XOR<UserNullableRelationFilter, UserWhereInput> | null
-    registerSession?: XOR<CashRegisterSessionNullableRelationFilter, CashRegisterSessionWhereInput> | null
+    AND?: CashDrawerTxWhereInput | CashDrawerTxWhereInput[]
+    OR?: CashDrawerTxWhereInput[]
+    NOT?: CashDrawerTxWhereInput | CashDrawerTxWhereInput[]
+    registerId?: StringFilter<"CashDrawerTx"> | string
+    type?: StringFilter<"CashDrawerTx"> | string
+    category?: StringFilter<"CashDrawerTx"> | string
+    amount?: FloatFilter<"CashDrawerTx"> | number
+    note?: StringFilter<"CashDrawerTx"> | string
+    createdAt?: DateTimeFilter<"CashDrawerTx"> | Date | string
+    register?: XOR<CashRegisterRelationFilter, CashRegisterWhereInput>
   }, "id">
 
-  export type CashTransactionOrderByWithAggregationInput = {
+  export type CashDrawerTxOrderByWithAggregationInput = {
     id?: SortOrder
+    registerId?: SortOrder
     type?: SortOrder
     category?: SortOrder
     amount?: SortOrder
-    recipient?: SortOrderInput | SortOrder
-    notes?: SortOrderInput | SortOrder
-    voucherNo?: SortOrderInput | SortOrder
-    paymentMethod?: SortOrder
-    userId?: SortOrder
-    registerSessionId?: SortOrderInput | SortOrder
+    note?: SortOrder
     createdAt?: SortOrder
-    updatedAt?: SortOrder
-    isSynced?: SortOrder
-    lastSyncedAt?: SortOrderInput | SortOrder
-    _count?: CashTransactionCountOrderByAggregateInput
-    _avg?: CashTransactionAvgOrderByAggregateInput
-    _max?: CashTransactionMaxOrderByAggregateInput
-    _min?: CashTransactionMinOrderByAggregateInput
-    _sum?: CashTransactionSumOrderByAggregateInput
+    _count?: CashDrawerTxCountOrderByAggregateInput
+    _avg?: CashDrawerTxAvgOrderByAggregateInput
+    _max?: CashDrawerTxMaxOrderByAggregateInput
+    _min?: CashDrawerTxMinOrderByAggregateInput
+    _sum?: CashDrawerTxSumOrderByAggregateInput
   }
 
-  export type CashTransactionScalarWhereWithAggregatesInput = {
-    AND?: CashTransactionScalarWhereWithAggregatesInput | CashTransactionScalarWhereWithAggregatesInput[]
-    OR?: CashTransactionScalarWhereWithAggregatesInput[]
-    NOT?: CashTransactionScalarWhereWithAggregatesInput | CashTransactionScalarWhereWithAggregatesInput[]
-    id?: StringWithAggregatesFilter<"CashTransaction"> | string
-    type?: StringWithAggregatesFilter<"CashTransaction"> | string
-    category?: StringWithAggregatesFilter<"CashTransaction"> | string
-    amount?: FloatWithAggregatesFilter<"CashTransaction"> | number
-    recipient?: StringNullableWithAggregatesFilter<"CashTransaction"> | string | null
-    notes?: StringNullableWithAggregatesFilter<"CashTransaction"> | string | null
-    voucherNo?: StringNullableWithAggregatesFilter<"CashTransaction"> | string | null
-    paymentMethod?: StringWithAggregatesFilter<"CashTransaction"> | string
-    userId?: StringWithAggregatesFilter<"CashTransaction"> | string
-    registerSessionId?: StringNullableWithAggregatesFilter<"CashTransaction"> | string | null
-    createdAt?: DateTimeWithAggregatesFilter<"CashTransaction"> | Date | string
-    updatedAt?: DateTimeWithAggregatesFilter<"CashTransaction"> | Date | string
-    isSynced?: BoolWithAggregatesFilter<"CashTransaction"> | boolean
-    lastSyncedAt?: DateTimeNullableWithAggregatesFilter<"CashTransaction"> | Date | string | null
-  }
-
-  export type CashRegisterSessionWhereInput = {
-    AND?: CashRegisterSessionWhereInput | CashRegisterSessionWhereInput[]
-    OR?: CashRegisterSessionWhereInput[]
-    NOT?: CashRegisterSessionWhereInput | CashRegisterSessionWhereInput[]
-    id?: StringFilter<"CashRegisterSession"> | string
-    sessionDate?: StringFilter<"CashRegisterSession"> | string
-    openedAt?: DateTimeFilter<"CashRegisterSession"> | Date | string
-    closedAt?: DateTimeNullableFilter<"CashRegisterSession"> | Date | string | null
-    status?: StringFilter<"CashRegisterSession"> | string
-    openingFloat?: FloatFilter<"CashRegisterSession"> | number
-    cashSales?: FloatFilter<"CashRegisterSession"> | number
-    cashIn?: FloatFilter<"CashRegisterSession"> | number
-    expenses?: FloatFilter<"CashRegisterSession"> | number
-    ownerWithdrawals?: FloatFilter<"CashRegisterSession"> | number
-    cashRefunds?: FloatFilter<"CashRegisterSession"> | number
-    expectedCash?: FloatFilter<"CashRegisterSession"> | number
-    actualCash?: FloatNullableFilter<"CashRegisterSession"> | number | null
-    difference?: FloatNullableFilter<"CashRegisterSession"> | number | null
-    closingNotes?: StringNullableFilter<"CashRegisterSession"> | string | null
-    carriedForwardCash?: FloatNullableFilter<"CashRegisterSession"> | number | null
-    finalTakenHomeCash?: FloatNullableFilter<"CashRegisterSession"> | number | null
-    openedBy?: StringFilter<"CashRegisterSession"> | string
-    closedBy?: StringNullableFilter<"CashRegisterSession"> | string | null
-    createdAt?: DateTimeFilter<"CashRegisterSession"> | Date | string
-    updatedAt?: DateTimeFilter<"CashRegisterSession"> | Date | string
-    isSynced?: BoolFilter<"CashRegisterSession"> | boolean
-    lastSyncedAt?: DateTimeNullableFilter<"CashRegisterSession"> | Date | string | null
-    transactions?: CashTransactionListRelationFilter
-  }
-
-  export type CashRegisterSessionOrderByWithRelationInput = {
-    id?: SortOrder
-    sessionDate?: SortOrder
-    openedAt?: SortOrder
-    closedAt?: SortOrderInput | SortOrder
-    status?: SortOrder
-    openingFloat?: SortOrder
-    cashSales?: SortOrder
-    cashIn?: SortOrder
-    expenses?: SortOrder
-    ownerWithdrawals?: SortOrder
-    cashRefunds?: SortOrder
-    expectedCash?: SortOrder
-    actualCash?: SortOrderInput | SortOrder
-    difference?: SortOrderInput | SortOrder
-    closingNotes?: SortOrderInput | SortOrder
-    carriedForwardCash?: SortOrderInput | SortOrder
-    finalTakenHomeCash?: SortOrderInput | SortOrder
-    openedBy?: SortOrder
-    closedBy?: SortOrderInput | SortOrder
-    createdAt?: SortOrder
-    updatedAt?: SortOrder
-    isSynced?: SortOrder
-    lastSyncedAt?: SortOrderInput | SortOrder
-    transactions?: CashTransactionOrderByRelationAggregateInput
-  }
-
-  export type CashRegisterSessionWhereUniqueInput = Prisma.AtLeast<{
-    id?: string
-    AND?: CashRegisterSessionWhereInput | CashRegisterSessionWhereInput[]
-    OR?: CashRegisterSessionWhereInput[]
-    NOT?: CashRegisterSessionWhereInput | CashRegisterSessionWhereInput[]
-    sessionDate?: StringFilter<"CashRegisterSession"> | string
-    openedAt?: DateTimeFilter<"CashRegisterSession"> | Date | string
-    closedAt?: DateTimeNullableFilter<"CashRegisterSession"> | Date | string | null
-    status?: StringFilter<"CashRegisterSession"> | string
-    openingFloat?: FloatFilter<"CashRegisterSession"> | number
-    cashSales?: FloatFilter<"CashRegisterSession"> | number
-    cashIn?: FloatFilter<"CashRegisterSession"> | number
-    expenses?: FloatFilter<"CashRegisterSession"> | number
-    ownerWithdrawals?: FloatFilter<"CashRegisterSession"> | number
-    cashRefunds?: FloatFilter<"CashRegisterSession"> | number
-    expectedCash?: FloatFilter<"CashRegisterSession"> | number
-    actualCash?: FloatNullableFilter<"CashRegisterSession"> | number | null
-    difference?: FloatNullableFilter<"CashRegisterSession"> | number | null
-    closingNotes?: StringNullableFilter<"CashRegisterSession"> | string | null
-    carriedForwardCash?: FloatNullableFilter<"CashRegisterSession"> | number | null
-    finalTakenHomeCash?: FloatNullableFilter<"CashRegisterSession"> | number | null
-    openedBy?: StringFilter<"CashRegisterSession"> | string
-    closedBy?: StringNullableFilter<"CashRegisterSession"> | string | null
-    createdAt?: DateTimeFilter<"CashRegisterSession"> | Date | string
-    updatedAt?: DateTimeFilter<"CashRegisterSession"> | Date | string
-    isSynced?: BoolFilter<"CashRegisterSession"> | boolean
-    lastSyncedAt?: DateTimeNullableFilter<"CashRegisterSession"> | Date | string | null
-    transactions?: CashTransactionListRelationFilter
-  }, "id">
-
-  export type CashRegisterSessionOrderByWithAggregationInput = {
-    id?: SortOrder
-    sessionDate?: SortOrder
-    openedAt?: SortOrder
-    closedAt?: SortOrderInput | SortOrder
-    status?: SortOrder
-    openingFloat?: SortOrder
-    cashSales?: SortOrder
-    cashIn?: SortOrder
-    expenses?: SortOrder
-    ownerWithdrawals?: SortOrder
-    cashRefunds?: SortOrder
-    expectedCash?: SortOrder
-    actualCash?: SortOrderInput | SortOrder
-    difference?: SortOrderInput | SortOrder
-    closingNotes?: SortOrderInput | SortOrder
-    carriedForwardCash?: SortOrderInput | SortOrder
-    finalTakenHomeCash?: SortOrderInput | SortOrder
-    openedBy?: SortOrder
-    closedBy?: SortOrderInput | SortOrder
-    createdAt?: SortOrder
-    updatedAt?: SortOrder
-    isSynced?: SortOrder
-    lastSyncedAt?: SortOrderInput | SortOrder
-    _count?: CashRegisterSessionCountOrderByAggregateInput
-    _avg?: CashRegisterSessionAvgOrderByAggregateInput
-    _max?: CashRegisterSessionMaxOrderByAggregateInput
-    _min?: CashRegisterSessionMinOrderByAggregateInput
-    _sum?: CashRegisterSessionSumOrderByAggregateInput
-  }
-
-  export type CashRegisterSessionScalarWhereWithAggregatesInput = {
-    AND?: CashRegisterSessionScalarWhereWithAggregatesInput | CashRegisterSessionScalarWhereWithAggregatesInput[]
-    OR?: CashRegisterSessionScalarWhereWithAggregatesInput[]
-    NOT?: CashRegisterSessionScalarWhereWithAggregatesInput | CashRegisterSessionScalarWhereWithAggregatesInput[]
-    id?: StringWithAggregatesFilter<"CashRegisterSession"> | string
-    sessionDate?: StringWithAggregatesFilter<"CashRegisterSession"> | string
-    openedAt?: DateTimeWithAggregatesFilter<"CashRegisterSession"> | Date | string
-    closedAt?: DateTimeNullableWithAggregatesFilter<"CashRegisterSession"> | Date | string | null
-    status?: StringWithAggregatesFilter<"CashRegisterSession"> | string
-    openingFloat?: FloatWithAggregatesFilter<"CashRegisterSession"> | number
-    cashSales?: FloatWithAggregatesFilter<"CashRegisterSession"> | number
-    cashIn?: FloatWithAggregatesFilter<"CashRegisterSession"> | number
-    expenses?: FloatWithAggregatesFilter<"CashRegisterSession"> | number
-    ownerWithdrawals?: FloatWithAggregatesFilter<"CashRegisterSession"> | number
-    cashRefunds?: FloatWithAggregatesFilter<"CashRegisterSession"> | number
-    expectedCash?: FloatWithAggregatesFilter<"CashRegisterSession"> | number
-    actualCash?: FloatNullableWithAggregatesFilter<"CashRegisterSession"> | number | null
-    difference?: FloatNullableWithAggregatesFilter<"CashRegisterSession"> | number | null
-    closingNotes?: StringNullableWithAggregatesFilter<"CashRegisterSession"> | string | null
-    carriedForwardCash?: FloatNullableWithAggregatesFilter<"CashRegisterSession"> | number | null
-    finalTakenHomeCash?: FloatNullableWithAggregatesFilter<"CashRegisterSession"> | number | null
-    openedBy?: StringWithAggregatesFilter<"CashRegisterSession"> | string
-    closedBy?: StringNullableWithAggregatesFilter<"CashRegisterSession"> | string | null
-    createdAt?: DateTimeWithAggregatesFilter<"CashRegisterSession"> | Date | string
-    updatedAt?: DateTimeWithAggregatesFilter<"CashRegisterSession"> | Date | string
-    isSynced?: BoolWithAggregatesFilter<"CashRegisterSession"> | boolean
-    lastSyncedAt?: DateTimeNullableWithAggregatesFilter<"CashRegisterSession"> | Date | string | null
+  export type CashDrawerTxScalarWhereWithAggregatesInput = {
+    AND?: CashDrawerTxScalarWhereWithAggregatesInput | CashDrawerTxScalarWhereWithAggregatesInput[]
+    OR?: CashDrawerTxScalarWhereWithAggregatesInput[]
+    NOT?: CashDrawerTxScalarWhereWithAggregatesInput | CashDrawerTxScalarWhereWithAggregatesInput[]
+    id?: StringWithAggregatesFilter<"CashDrawerTx"> | string
+    registerId?: StringWithAggregatesFilter<"CashDrawerTx"> | string
+    type?: StringWithAggregatesFilter<"CashDrawerTx"> | string
+    category?: StringWithAggregatesFilter<"CashDrawerTx"> | string
+    amount?: FloatWithAggregatesFilter<"CashDrawerTx"> | number
+    note?: StringWithAggregatesFilter<"CashDrawerTx"> | string
+    createdAt?: DateTimeWithAggregatesFilter<"CashDrawerTx"> | Date | string
   }
 
   export type UserCreateInput = {
@@ -26999,7 +26536,6 @@ export namespace Prisma {
     updatedAt?: Date | string
     sales?: SaleCreateNestedManyWithoutUserInput
     AuditLog?: AuditLogCreateNestedManyWithoutUserInput
-    cashTransactions?: CashTransactionCreateNestedManyWithoutUserInput
   }
 
   export type UserUncheckedCreateInput = {
@@ -27033,7 +26569,6 @@ export namespace Prisma {
     updatedAt?: Date | string
     sales?: SaleUncheckedCreateNestedManyWithoutUserInput
     AuditLog?: AuditLogUncheckedCreateNestedManyWithoutUserInput
-    cashTransactions?: CashTransactionUncheckedCreateNestedManyWithoutUserInput
   }
 
   export type UserUpdateInput = {
@@ -27067,7 +26602,6 @@ export namespace Prisma {
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     sales?: SaleUpdateManyWithoutUserNestedInput
     AuditLog?: AuditLogUpdateManyWithoutUserNestedInput
-    cashTransactions?: CashTransactionUpdateManyWithoutUserNestedInput
   }
 
   export type UserUncheckedUpdateInput = {
@@ -27101,7 +26635,6 @@ export namespace Prisma {
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     sales?: SaleUncheckedUpdateManyWithoutUserNestedInput
     AuditLog?: AuditLogUncheckedUpdateManyWithoutUserNestedInput
-    cashTransactions?: CashTransactionUncheckedUpdateManyWithoutUserNestedInput
   }
 
   export type UserCreateManyInput = {
@@ -28708,307 +28241,168 @@ export namespace Prisma {
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }
 
-  export type CashTransactionCreateInput = {
+  export type CashRegisterCreateInput = {
+    id?: string
+    date: string
+    openedAt?: Date | string
+    closedAt?: Date | string | null
+    openingFloat?: number
+    closingExpected?: number | null
+    closingActual?: number | null
+    difference?: number | null
+    status?: string
+    notes?: string | null
+    transactions?: CashDrawerTxCreateNestedManyWithoutRegisterInput
+  }
+
+  export type CashRegisterUncheckedCreateInput = {
+    id?: string
+    date: string
+    openedAt?: Date | string
+    closedAt?: Date | string | null
+    openingFloat?: number
+    closingExpected?: number | null
+    closingActual?: number | null
+    difference?: number | null
+    status?: string
+    notes?: string | null
+    transactions?: CashDrawerTxUncheckedCreateNestedManyWithoutRegisterInput
+  }
+
+  export type CashRegisterUpdateInput = {
+    id?: StringFieldUpdateOperationsInput | string
+    date?: StringFieldUpdateOperationsInput | string
+    openedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    closedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    openingFloat?: FloatFieldUpdateOperationsInput | number
+    closingExpected?: NullableFloatFieldUpdateOperationsInput | number | null
+    closingActual?: NullableFloatFieldUpdateOperationsInput | number | null
+    difference?: NullableFloatFieldUpdateOperationsInput | number | null
+    status?: StringFieldUpdateOperationsInput | string
+    notes?: NullableStringFieldUpdateOperationsInput | string | null
+    transactions?: CashDrawerTxUpdateManyWithoutRegisterNestedInput
+  }
+
+  export type CashRegisterUncheckedUpdateInput = {
+    id?: StringFieldUpdateOperationsInput | string
+    date?: StringFieldUpdateOperationsInput | string
+    openedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    closedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    openingFloat?: FloatFieldUpdateOperationsInput | number
+    closingExpected?: NullableFloatFieldUpdateOperationsInput | number | null
+    closingActual?: NullableFloatFieldUpdateOperationsInput | number | null
+    difference?: NullableFloatFieldUpdateOperationsInput | number | null
+    status?: StringFieldUpdateOperationsInput | string
+    notes?: NullableStringFieldUpdateOperationsInput | string | null
+    transactions?: CashDrawerTxUncheckedUpdateManyWithoutRegisterNestedInput
+  }
+
+  export type CashRegisterCreateManyInput = {
+    id?: string
+    date: string
+    openedAt?: Date | string
+    closedAt?: Date | string | null
+    openingFloat?: number
+    closingExpected?: number | null
+    closingActual?: number | null
+    difference?: number | null
+    status?: string
+    notes?: string | null
+  }
+
+  export type CashRegisterUpdateManyMutationInput = {
+    id?: StringFieldUpdateOperationsInput | string
+    date?: StringFieldUpdateOperationsInput | string
+    openedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    closedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    openingFloat?: FloatFieldUpdateOperationsInput | number
+    closingExpected?: NullableFloatFieldUpdateOperationsInput | number | null
+    closingActual?: NullableFloatFieldUpdateOperationsInput | number | null
+    difference?: NullableFloatFieldUpdateOperationsInput | number | null
+    status?: StringFieldUpdateOperationsInput | string
+    notes?: NullableStringFieldUpdateOperationsInput | string | null
+  }
+
+  export type CashRegisterUncheckedUpdateManyInput = {
+    id?: StringFieldUpdateOperationsInput | string
+    date?: StringFieldUpdateOperationsInput | string
+    openedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    closedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    openingFloat?: FloatFieldUpdateOperationsInput | number
+    closingExpected?: NullableFloatFieldUpdateOperationsInput | number | null
+    closingActual?: NullableFloatFieldUpdateOperationsInput | number | null
+    difference?: NullableFloatFieldUpdateOperationsInput | number | null
+    status?: StringFieldUpdateOperationsInput | string
+    notes?: NullableStringFieldUpdateOperationsInput | string | null
+  }
+
+  export type CashDrawerTxCreateInput = {
     id?: string
     type: string
     category: string
     amount: number
-    recipient?: string | null
-    notes?: string | null
-    voucherNo?: string | null
-    paymentMethod?: string
+    note: string
     createdAt?: Date | string
-    updatedAt?: Date | string
-    isSynced?: boolean
-    lastSyncedAt?: Date | string | null
-    user?: UserCreateNestedOneWithoutCashTransactionsInput
-    registerSession?: CashRegisterSessionCreateNestedOneWithoutTransactionsInput
+    register: CashRegisterCreateNestedOneWithoutTransactionsInput
   }
 
-  export type CashTransactionUncheckedCreateInput = {
+  export type CashDrawerTxUncheckedCreateInput = {
     id?: string
+    registerId: string
     type: string
     category: string
     amount: number
-    recipient?: string | null
-    notes?: string | null
-    voucherNo?: string | null
-    paymentMethod?: string
-    userId: string
-    registerSessionId?: string | null
+    note: string
     createdAt?: Date | string
-    updatedAt?: Date | string
-    isSynced?: boolean
-    lastSyncedAt?: Date | string | null
   }
 
-  export type CashTransactionUpdateInput = {
+  export type CashDrawerTxUpdateInput = {
     id?: StringFieldUpdateOperationsInput | string
     type?: StringFieldUpdateOperationsInput | string
     category?: StringFieldUpdateOperationsInput | string
     amount?: FloatFieldUpdateOperationsInput | number
-    recipient?: NullableStringFieldUpdateOperationsInput | string | null
-    notes?: NullableStringFieldUpdateOperationsInput | string | null
-    voucherNo?: NullableStringFieldUpdateOperationsInput | string | null
-    paymentMethod?: StringFieldUpdateOperationsInput | string
+    note?: StringFieldUpdateOperationsInput | string
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-    user?: UserUpdateOneWithoutCashTransactionsNestedInput
-    registerSession?: CashRegisterSessionUpdateOneWithoutTransactionsNestedInput
+    register?: CashRegisterUpdateOneRequiredWithoutTransactionsNestedInput
   }
 
-  export type CashTransactionUncheckedUpdateInput = {
+  export type CashDrawerTxUncheckedUpdateInput = {
     id?: StringFieldUpdateOperationsInput | string
+    registerId?: StringFieldUpdateOperationsInput | string
     type?: StringFieldUpdateOperationsInput | string
     category?: StringFieldUpdateOperationsInput | string
     amount?: FloatFieldUpdateOperationsInput | number
-    recipient?: NullableStringFieldUpdateOperationsInput | string | null
-    notes?: NullableStringFieldUpdateOperationsInput | string | null
-    voucherNo?: NullableStringFieldUpdateOperationsInput | string | null
-    paymentMethod?: StringFieldUpdateOperationsInput | string
-    userId?: StringFieldUpdateOperationsInput | string
-    registerSessionId?: NullableStringFieldUpdateOperationsInput | string | null
+    note?: StringFieldUpdateOperationsInput | string
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   }
 
-  export type CashTransactionCreateManyInput = {
+  export type CashDrawerTxCreateManyInput = {
     id?: string
+    registerId: string
     type: string
     category: string
     amount: number
-    recipient?: string | null
-    notes?: string | null
-    voucherNo?: string | null
-    paymentMethod?: string
-    userId: string
-    registerSessionId?: string | null
+    note: string
     createdAt?: Date | string
-    updatedAt?: Date | string
-    isSynced?: boolean
-    lastSyncedAt?: Date | string | null
   }
 
-  export type CashTransactionUpdateManyMutationInput = {
+  export type CashDrawerTxUpdateManyMutationInput = {
     id?: StringFieldUpdateOperationsInput | string
     type?: StringFieldUpdateOperationsInput | string
     category?: StringFieldUpdateOperationsInput | string
     amount?: FloatFieldUpdateOperationsInput | number
-    recipient?: NullableStringFieldUpdateOperationsInput | string | null
-    notes?: NullableStringFieldUpdateOperationsInput | string | null
-    voucherNo?: NullableStringFieldUpdateOperationsInput | string | null
-    paymentMethod?: StringFieldUpdateOperationsInput | string
+    note?: StringFieldUpdateOperationsInput | string
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   }
 
-  export type CashTransactionUncheckedUpdateManyInput = {
+  export type CashDrawerTxUncheckedUpdateManyInput = {
     id?: StringFieldUpdateOperationsInput | string
+    registerId?: StringFieldUpdateOperationsInput | string
     type?: StringFieldUpdateOperationsInput | string
     category?: StringFieldUpdateOperationsInput | string
     amount?: FloatFieldUpdateOperationsInput | number
-    recipient?: NullableStringFieldUpdateOperationsInput | string | null
-    notes?: NullableStringFieldUpdateOperationsInput | string | null
-    voucherNo?: NullableStringFieldUpdateOperationsInput | string | null
-    paymentMethod?: StringFieldUpdateOperationsInput | string
-    userId?: StringFieldUpdateOperationsInput | string
-    registerSessionId?: NullableStringFieldUpdateOperationsInput | string | null
+    note?: StringFieldUpdateOperationsInput | string
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-  }
-
-  export type CashRegisterSessionCreateInput = {
-    id?: string
-    sessionDate: string
-    openedAt?: Date | string
-    closedAt?: Date | string | null
-    status?: string
-    openingFloat?: number
-    cashSales?: number
-    cashIn?: number
-    expenses?: number
-    ownerWithdrawals?: number
-    cashRefunds?: number
-    expectedCash?: number
-    actualCash?: number | null
-    difference?: number | null
-    closingNotes?: string | null
-    carriedForwardCash?: number | null
-    finalTakenHomeCash?: number | null
-    openedBy: string
-    closedBy?: string | null
-    createdAt?: Date | string
-    updatedAt?: Date | string
-    isSynced?: boolean
-    lastSyncedAt?: Date | string | null
-    transactions?: CashTransactionCreateNestedManyWithoutRegisterSessionInput
-  }
-
-  export type CashRegisterSessionUncheckedCreateInput = {
-    id?: string
-    sessionDate: string
-    openedAt?: Date | string
-    closedAt?: Date | string | null
-    status?: string
-    openingFloat?: number
-    cashSales?: number
-    cashIn?: number
-    expenses?: number
-    ownerWithdrawals?: number
-    cashRefunds?: number
-    expectedCash?: number
-    actualCash?: number | null
-    difference?: number | null
-    closingNotes?: string | null
-    carriedForwardCash?: number | null
-    finalTakenHomeCash?: number | null
-    openedBy: string
-    closedBy?: string | null
-    createdAt?: Date | string
-    updatedAt?: Date | string
-    isSynced?: boolean
-    lastSyncedAt?: Date | string | null
-    transactions?: CashTransactionUncheckedCreateNestedManyWithoutRegisterSessionInput
-  }
-
-  export type CashRegisterSessionUpdateInput = {
-    id?: StringFieldUpdateOperationsInput | string
-    sessionDate?: StringFieldUpdateOperationsInput | string
-    openedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    closedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-    status?: StringFieldUpdateOperationsInput | string
-    openingFloat?: FloatFieldUpdateOperationsInput | number
-    cashSales?: FloatFieldUpdateOperationsInput | number
-    cashIn?: FloatFieldUpdateOperationsInput | number
-    expenses?: FloatFieldUpdateOperationsInput | number
-    ownerWithdrawals?: FloatFieldUpdateOperationsInput | number
-    cashRefunds?: FloatFieldUpdateOperationsInput | number
-    expectedCash?: FloatFieldUpdateOperationsInput | number
-    actualCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    difference?: NullableFloatFieldUpdateOperationsInput | number | null
-    closingNotes?: NullableStringFieldUpdateOperationsInput | string | null
-    carriedForwardCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    finalTakenHomeCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    openedBy?: StringFieldUpdateOperationsInput | string
-    closedBy?: NullableStringFieldUpdateOperationsInput | string | null
-    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-    transactions?: CashTransactionUpdateManyWithoutRegisterSessionNestedInput
-  }
-
-  export type CashRegisterSessionUncheckedUpdateInput = {
-    id?: StringFieldUpdateOperationsInput | string
-    sessionDate?: StringFieldUpdateOperationsInput | string
-    openedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    closedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-    status?: StringFieldUpdateOperationsInput | string
-    openingFloat?: FloatFieldUpdateOperationsInput | number
-    cashSales?: FloatFieldUpdateOperationsInput | number
-    cashIn?: FloatFieldUpdateOperationsInput | number
-    expenses?: FloatFieldUpdateOperationsInput | number
-    ownerWithdrawals?: FloatFieldUpdateOperationsInput | number
-    cashRefunds?: FloatFieldUpdateOperationsInput | number
-    expectedCash?: FloatFieldUpdateOperationsInput | number
-    actualCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    difference?: NullableFloatFieldUpdateOperationsInput | number | null
-    closingNotes?: NullableStringFieldUpdateOperationsInput | string | null
-    carriedForwardCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    finalTakenHomeCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    openedBy?: StringFieldUpdateOperationsInput | string
-    closedBy?: NullableStringFieldUpdateOperationsInput | string | null
-    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-    transactions?: CashTransactionUncheckedUpdateManyWithoutRegisterSessionNestedInput
-  }
-
-  export type CashRegisterSessionCreateManyInput = {
-    id?: string
-    sessionDate: string
-    openedAt?: Date | string
-    closedAt?: Date | string | null
-    status?: string
-    openingFloat?: number
-    cashSales?: number
-    cashIn?: number
-    expenses?: number
-    ownerWithdrawals?: number
-    cashRefunds?: number
-    expectedCash?: number
-    actualCash?: number | null
-    difference?: number | null
-    closingNotes?: string | null
-    carriedForwardCash?: number | null
-    finalTakenHomeCash?: number | null
-    openedBy: string
-    closedBy?: string | null
-    createdAt?: Date | string
-    updatedAt?: Date | string
-    isSynced?: boolean
-    lastSyncedAt?: Date | string | null
-  }
-
-  export type CashRegisterSessionUpdateManyMutationInput = {
-    id?: StringFieldUpdateOperationsInput | string
-    sessionDate?: StringFieldUpdateOperationsInput | string
-    openedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    closedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-    status?: StringFieldUpdateOperationsInput | string
-    openingFloat?: FloatFieldUpdateOperationsInput | number
-    cashSales?: FloatFieldUpdateOperationsInput | number
-    cashIn?: FloatFieldUpdateOperationsInput | number
-    expenses?: FloatFieldUpdateOperationsInput | number
-    ownerWithdrawals?: FloatFieldUpdateOperationsInput | number
-    cashRefunds?: FloatFieldUpdateOperationsInput | number
-    expectedCash?: FloatFieldUpdateOperationsInput | number
-    actualCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    difference?: NullableFloatFieldUpdateOperationsInput | number | null
-    closingNotes?: NullableStringFieldUpdateOperationsInput | string | null
-    carriedForwardCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    finalTakenHomeCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    openedBy?: StringFieldUpdateOperationsInput | string
-    closedBy?: NullableStringFieldUpdateOperationsInput | string | null
-    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-  }
-
-  export type CashRegisterSessionUncheckedUpdateManyInput = {
-    id?: StringFieldUpdateOperationsInput | string
-    sessionDate?: StringFieldUpdateOperationsInput | string
-    openedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    closedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-    status?: StringFieldUpdateOperationsInput | string
-    openingFloat?: FloatFieldUpdateOperationsInput | number
-    cashSales?: FloatFieldUpdateOperationsInput | number
-    cashIn?: FloatFieldUpdateOperationsInput | number
-    expenses?: FloatFieldUpdateOperationsInput | number
-    ownerWithdrawals?: FloatFieldUpdateOperationsInput | number
-    cashRefunds?: FloatFieldUpdateOperationsInput | number
-    expectedCash?: FloatFieldUpdateOperationsInput | number
-    actualCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    difference?: NullableFloatFieldUpdateOperationsInput | number | null
-    closingNotes?: NullableStringFieldUpdateOperationsInput | string | null
-    carriedForwardCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    finalTakenHomeCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    openedBy?: StringFieldUpdateOperationsInput | string
-    closedBy?: NullableStringFieldUpdateOperationsInput | string | null
-    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   }
 
   export type StringFilter<$PrismaModel = never> = {
@@ -29064,21 +28458,11 @@ export namespace Prisma {
     none?: AuditLogWhereInput
   }
 
-  export type CashTransactionListRelationFilter = {
-    every?: CashTransactionWhereInput
-    some?: CashTransactionWhereInput
-    none?: CashTransactionWhereInput
-  }
-
   export type SaleOrderByRelationAggregateInput = {
     _count?: SortOrder
   }
 
   export type AuditLogOrderByRelationAggregateInput = {
-    _count?: SortOrder
-  }
-
-  export type CashTransactionOrderByRelationAggregateInput = {
     _count?: SortOrder
   }
 
@@ -30263,70 +29647,6 @@ export namespace Prisma {
     retryCount?: SortOrder
   }
 
-  export type CashRegisterSessionNullableRelationFilter = {
-    is?: CashRegisterSessionWhereInput | null
-    isNot?: CashRegisterSessionWhereInput | null
-  }
-
-  export type CashTransactionCountOrderByAggregateInput = {
-    id?: SortOrder
-    type?: SortOrder
-    category?: SortOrder
-    amount?: SortOrder
-    recipient?: SortOrder
-    notes?: SortOrder
-    voucherNo?: SortOrder
-    paymentMethod?: SortOrder
-    userId?: SortOrder
-    registerSessionId?: SortOrder
-    createdAt?: SortOrder
-    updatedAt?: SortOrder
-    isSynced?: SortOrder
-    lastSyncedAt?: SortOrder
-  }
-
-  export type CashTransactionAvgOrderByAggregateInput = {
-    amount?: SortOrder
-  }
-
-  export type CashTransactionMaxOrderByAggregateInput = {
-    id?: SortOrder
-    type?: SortOrder
-    category?: SortOrder
-    amount?: SortOrder
-    recipient?: SortOrder
-    notes?: SortOrder
-    voucherNo?: SortOrder
-    paymentMethod?: SortOrder
-    userId?: SortOrder
-    registerSessionId?: SortOrder
-    createdAt?: SortOrder
-    updatedAt?: SortOrder
-    isSynced?: SortOrder
-    lastSyncedAt?: SortOrder
-  }
-
-  export type CashTransactionMinOrderByAggregateInput = {
-    id?: SortOrder
-    type?: SortOrder
-    category?: SortOrder
-    amount?: SortOrder
-    recipient?: SortOrder
-    notes?: SortOrder
-    voucherNo?: SortOrder
-    paymentMethod?: SortOrder
-    userId?: SortOrder
-    registerSessionId?: SortOrder
-    createdAt?: SortOrder
-    updatedAt?: SortOrder
-    isSynced?: SortOrder
-    lastSyncedAt?: SortOrder
-  }
-
-  export type CashTransactionSumOrderByAggregateInput = {
-    amount?: SortOrder
-  }
-
   export type FloatNullableFilter<$PrismaModel = never> = {
     equals?: number | FloatFieldRefInput<$PrismaModel> | null
     in?: number[] | null
@@ -30338,110 +29658,67 @@ export namespace Prisma {
     not?: NestedFloatNullableFilter<$PrismaModel> | number | null
   }
 
-  export type CashRegisterSessionCountOrderByAggregateInput = {
+  export type CashDrawerTxListRelationFilter = {
+    every?: CashDrawerTxWhereInput
+    some?: CashDrawerTxWhereInput
+    none?: CashDrawerTxWhereInput
+  }
+
+  export type CashDrawerTxOrderByRelationAggregateInput = {
+    _count?: SortOrder
+  }
+
+  export type CashRegisterCountOrderByAggregateInput = {
     id?: SortOrder
-    sessionDate?: SortOrder
+    date?: SortOrder
     openedAt?: SortOrder
     closedAt?: SortOrder
+    openingFloat?: SortOrder
+    closingExpected?: SortOrder
+    closingActual?: SortOrder
+    difference?: SortOrder
     status?: SortOrder
-    openingFloat?: SortOrder
-    cashSales?: SortOrder
-    cashIn?: SortOrder
-    expenses?: SortOrder
-    ownerWithdrawals?: SortOrder
-    cashRefunds?: SortOrder
-    expectedCash?: SortOrder
-    actualCash?: SortOrder
-    difference?: SortOrder
-    closingNotes?: SortOrder
-    carriedForwardCash?: SortOrder
-    finalTakenHomeCash?: SortOrder
-    openedBy?: SortOrder
-    closedBy?: SortOrder
-    createdAt?: SortOrder
-    updatedAt?: SortOrder
-    isSynced?: SortOrder
-    lastSyncedAt?: SortOrder
+    notes?: SortOrder
   }
 
-  export type CashRegisterSessionAvgOrderByAggregateInput = {
+  export type CashRegisterAvgOrderByAggregateInput = {
     openingFloat?: SortOrder
-    cashSales?: SortOrder
-    cashIn?: SortOrder
-    expenses?: SortOrder
-    ownerWithdrawals?: SortOrder
-    cashRefunds?: SortOrder
-    expectedCash?: SortOrder
-    actualCash?: SortOrder
+    closingExpected?: SortOrder
+    closingActual?: SortOrder
     difference?: SortOrder
-    carriedForwardCash?: SortOrder
-    finalTakenHomeCash?: SortOrder
   }
 
-  export type CashRegisterSessionMaxOrderByAggregateInput = {
+  export type CashRegisterMaxOrderByAggregateInput = {
     id?: SortOrder
-    sessionDate?: SortOrder
+    date?: SortOrder
     openedAt?: SortOrder
     closedAt?: SortOrder
-    status?: SortOrder
     openingFloat?: SortOrder
-    cashSales?: SortOrder
-    cashIn?: SortOrder
-    expenses?: SortOrder
-    ownerWithdrawals?: SortOrder
-    cashRefunds?: SortOrder
-    expectedCash?: SortOrder
-    actualCash?: SortOrder
+    closingExpected?: SortOrder
+    closingActual?: SortOrder
     difference?: SortOrder
-    closingNotes?: SortOrder
-    carriedForwardCash?: SortOrder
-    finalTakenHomeCash?: SortOrder
-    openedBy?: SortOrder
-    closedBy?: SortOrder
-    createdAt?: SortOrder
-    updatedAt?: SortOrder
-    isSynced?: SortOrder
-    lastSyncedAt?: SortOrder
+    status?: SortOrder
+    notes?: SortOrder
   }
 
-  export type CashRegisterSessionMinOrderByAggregateInput = {
+  export type CashRegisterMinOrderByAggregateInput = {
     id?: SortOrder
-    sessionDate?: SortOrder
+    date?: SortOrder
     openedAt?: SortOrder
     closedAt?: SortOrder
-    status?: SortOrder
     openingFloat?: SortOrder
-    cashSales?: SortOrder
-    cashIn?: SortOrder
-    expenses?: SortOrder
-    ownerWithdrawals?: SortOrder
-    cashRefunds?: SortOrder
-    expectedCash?: SortOrder
-    actualCash?: SortOrder
+    closingExpected?: SortOrder
+    closingActual?: SortOrder
     difference?: SortOrder
-    closingNotes?: SortOrder
-    carriedForwardCash?: SortOrder
-    finalTakenHomeCash?: SortOrder
-    openedBy?: SortOrder
-    closedBy?: SortOrder
-    createdAt?: SortOrder
-    updatedAt?: SortOrder
-    isSynced?: SortOrder
-    lastSyncedAt?: SortOrder
+    status?: SortOrder
+    notes?: SortOrder
   }
 
-  export type CashRegisterSessionSumOrderByAggregateInput = {
+  export type CashRegisterSumOrderByAggregateInput = {
     openingFloat?: SortOrder
-    cashSales?: SortOrder
-    cashIn?: SortOrder
-    expenses?: SortOrder
-    ownerWithdrawals?: SortOrder
-    cashRefunds?: SortOrder
-    expectedCash?: SortOrder
-    actualCash?: SortOrder
+    closingExpected?: SortOrder
+    closingActual?: SortOrder
     difference?: SortOrder
-    carriedForwardCash?: SortOrder
-    finalTakenHomeCash?: SortOrder
   }
 
   export type FloatNullableWithAggregatesFilter<$PrismaModel = never> = {
@@ -30460,6 +29737,49 @@ export namespace Prisma {
     _max?: NestedFloatNullableFilter<$PrismaModel>
   }
 
+  export type CashRegisterRelationFilter = {
+    is?: CashRegisterWhereInput
+    isNot?: CashRegisterWhereInput
+  }
+
+  export type CashDrawerTxCountOrderByAggregateInput = {
+    id?: SortOrder
+    registerId?: SortOrder
+    type?: SortOrder
+    category?: SortOrder
+    amount?: SortOrder
+    note?: SortOrder
+    createdAt?: SortOrder
+  }
+
+  export type CashDrawerTxAvgOrderByAggregateInput = {
+    amount?: SortOrder
+  }
+
+  export type CashDrawerTxMaxOrderByAggregateInput = {
+    id?: SortOrder
+    registerId?: SortOrder
+    type?: SortOrder
+    category?: SortOrder
+    amount?: SortOrder
+    note?: SortOrder
+    createdAt?: SortOrder
+  }
+
+  export type CashDrawerTxMinOrderByAggregateInput = {
+    id?: SortOrder
+    registerId?: SortOrder
+    type?: SortOrder
+    category?: SortOrder
+    amount?: SortOrder
+    note?: SortOrder
+    createdAt?: SortOrder
+  }
+
+  export type CashDrawerTxSumOrderByAggregateInput = {
+    amount?: SortOrder
+  }
+
   export type SaleCreateNestedManyWithoutUserInput = {
     create?: XOR<SaleCreateWithoutUserInput, SaleUncheckedCreateWithoutUserInput> | SaleCreateWithoutUserInput[] | SaleUncheckedCreateWithoutUserInput[]
     connectOrCreate?: SaleCreateOrConnectWithoutUserInput | SaleCreateOrConnectWithoutUserInput[]
@@ -30474,13 +29794,6 @@ export namespace Prisma {
     connect?: AuditLogWhereUniqueInput | AuditLogWhereUniqueInput[]
   }
 
-  export type CashTransactionCreateNestedManyWithoutUserInput = {
-    create?: XOR<CashTransactionCreateWithoutUserInput, CashTransactionUncheckedCreateWithoutUserInput> | CashTransactionCreateWithoutUserInput[] | CashTransactionUncheckedCreateWithoutUserInput[]
-    connectOrCreate?: CashTransactionCreateOrConnectWithoutUserInput | CashTransactionCreateOrConnectWithoutUserInput[]
-    createMany?: CashTransactionCreateManyUserInputEnvelope
-    connect?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-  }
-
   export type SaleUncheckedCreateNestedManyWithoutUserInput = {
     create?: XOR<SaleCreateWithoutUserInput, SaleUncheckedCreateWithoutUserInput> | SaleCreateWithoutUserInput[] | SaleUncheckedCreateWithoutUserInput[]
     connectOrCreate?: SaleCreateOrConnectWithoutUserInput | SaleCreateOrConnectWithoutUserInput[]
@@ -30493,13 +29806,6 @@ export namespace Prisma {
     connectOrCreate?: AuditLogCreateOrConnectWithoutUserInput | AuditLogCreateOrConnectWithoutUserInput[]
     createMany?: AuditLogCreateManyUserInputEnvelope
     connect?: AuditLogWhereUniqueInput | AuditLogWhereUniqueInput[]
-  }
-
-  export type CashTransactionUncheckedCreateNestedManyWithoutUserInput = {
-    create?: XOR<CashTransactionCreateWithoutUserInput, CashTransactionUncheckedCreateWithoutUserInput> | CashTransactionCreateWithoutUserInput[] | CashTransactionUncheckedCreateWithoutUserInput[]
-    connectOrCreate?: CashTransactionCreateOrConnectWithoutUserInput | CashTransactionCreateOrConnectWithoutUserInput[]
-    createMany?: CashTransactionCreateManyUserInputEnvelope
-    connect?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
   }
 
   export type StringFieldUpdateOperationsInput = {
@@ -30550,20 +29856,6 @@ export namespace Prisma {
     deleteMany?: AuditLogScalarWhereInput | AuditLogScalarWhereInput[]
   }
 
-  export type CashTransactionUpdateManyWithoutUserNestedInput = {
-    create?: XOR<CashTransactionCreateWithoutUserInput, CashTransactionUncheckedCreateWithoutUserInput> | CashTransactionCreateWithoutUserInput[] | CashTransactionUncheckedCreateWithoutUserInput[]
-    connectOrCreate?: CashTransactionCreateOrConnectWithoutUserInput | CashTransactionCreateOrConnectWithoutUserInput[]
-    upsert?: CashTransactionUpsertWithWhereUniqueWithoutUserInput | CashTransactionUpsertWithWhereUniqueWithoutUserInput[]
-    createMany?: CashTransactionCreateManyUserInputEnvelope
-    set?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    disconnect?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    delete?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    connect?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    update?: CashTransactionUpdateWithWhereUniqueWithoutUserInput | CashTransactionUpdateWithWhereUniqueWithoutUserInput[]
-    updateMany?: CashTransactionUpdateManyWithWhereWithoutUserInput | CashTransactionUpdateManyWithWhereWithoutUserInput[]
-    deleteMany?: CashTransactionScalarWhereInput | CashTransactionScalarWhereInput[]
-  }
-
   export type SaleUncheckedUpdateManyWithoutUserNestedInput = {
     create?: XOR<SaleCreateWithoutUserInput, SaleUncheckedCreateWithoutUserInput> | SaleCreateWithoutUserInput[] | SaleUncheckedCreateWithoutUserInput[]
     connectOrCreate?: SaleCreateOrConnectWithoutUserInput | SaleCreateOrConnectWithoutUserInput[]
@@ -30590,20 +29882,6 @@ export namespace Prisma {
     update?: AuditLogUpdateWithWhereUniqueWithoutUserInput | AuditLogUpdateWithWhereUniqueWithoutUserInput[]
     updateMany?: AuditLogUpdateManyWithWhereWithoutUserInput | AuditLogUpdateManyWithWhereWithoutUserInput[]
     deleteMany?: AuditLogScalarWhereInput | AuditLogScalarWhereInput[]
-  }
-
-  export type CashTransactionUncheckedUpdateManyWithoutUserNestedInput = {
-    create?: XOR<CashTransactionCreateWithoutUserInput, CashTransactionUncheckedCreateWithoutUserInput> | CashTransactionCreateWithoutUserInput[] | CashTransactionUncheckedCreateWithoutUserInput[]
-    connectOrCreate?: CashTransactionCreateOrConnectWithoutUserInput | CashTransactionCreateOrConnectWithoutUserInput[]
-    upsert?: CashTransactionUpsertWithWhereUniqueWithoutUserInput | CashTransactionUpsertWithWhereUniqueWithoutUserInput[]
-    createMany?: CashTransactionCreateManyUserInputEnvelope
-    set?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    disconnect?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    delete?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    connect?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    update?: CashTransactionUpdateWithWhereUniqueWithoutUserInput | CashTransactionUpdateWithWhereUniqueWithoutUserInput[]
-    updateMany?: CashTransactionUpdateManyWithWhereWithoutUserInput | CashTransactionUpdateManyWithWhereWithoutUserInput[]
-    deleteMany?: CashTransactionScalarWhereInput | CashTransactionScalarWhereInput[]
   }
 
   export type ProductCreateNestedManyWithoutCategoryInput = {
@@ -31324,50 +30602,18 @@ export namespace Prisma {
     update?: XOR<XOR<ProductVariantUpdateToOneWithWhereWithoutInventoryMovementsInput, ProductVariantUpdateWithoutInventoryMovementsInput>, ProductVariantUncheckedUpdateWithoutInventoryMovementsInput>
   }
 
-  export type UserCreateNestedOneWithoutCashTransactionsInput = {
-    create?: XOR<UserCreateWithoutCashTransactionsInput, UserUncheckedCreateWithoutCashTransactionsInput>
-    connectOrCreate?: UserCreateOrConnectWithoutCashTransactionsInput
-    connect?: UserWhereUniqueInput
+  export type CashDrawerTxCreateNestedManyWithoutRegisterInput = {
+    create?: XOR<CashDrawerTxCreateWithoutRegisterInput, CashDrawerTxUncheckedCreateWithoutRegisterInput> | CashDrawerTxCreateWithoutRegisterInput[] | CashDrawerTxUncheckedCreateWithoutRegisterInput[]
+    connectOrCreate?: CashDrawerTxCreateOrConnectWithoutRegisterInput | CashDrawerTxCreateOrConnectWithoutRegisterInput[]
+    createMany?: CashDrawerTxCreateManyRegisterInputEnvelope
+    connect?: CashDrawerTxWhereUniqueInput | CashDrawerTxWhereUniqueInput[]
   }
 
-  export type CashRegisterSessionCreateNestedOneWithoutTransactionsInput = {
-    create?: XOR<CashRegisterSessionCreateWithoutTransactionsInput, CashRegisterSessionUncheckedCreateWithoutTransactionsInput>
-    connectOrCreate?: CashRegisterSessionCreateOrConnectWithoutTransactionsInput
-    connect?: CashRegisterSessionWhereUniqueInput
-  }
-
-  export type UserUpdateOneWithoutCashTransactionsNestedInput = {
-    create?: XOR<UserCreateWithoutCashTransactionsInput, UserUncheckedCreateWithoutCashTransactionsInput>
-    connectOrCreate?: UserCreateOrConnectWithoutCashTransactionsInput
-    upsert?: UserUpsertWithoutCashTransactionsInput
-    disconnect?: UserWhereInput | boolean
-    delete?: UserWhereInput | boolean
-    connect?: UserWhereUniqueInput
-    update?: XOR<XOR<UserUpdateToOneWithWhereWithoutCashTransactionsInput, UserUpdateWithoutCashTransactionsInput>, UserUncheckedUpdateWithoutCashTransactionsInput>
-  }
-
-  export type CashRegisterSessionUpdateOneWithoutTransactionsNestedInput = {
-    create?: XOR<CashRegisterSessionCreateWithoutTransactionsInput, CashRegisterSessionUncheckedCreateWithoutTransactionsInput>
-    connectOrCreate?: CashRegisterSessionCreateOrConnectWithoutTransactionsInput
-    upsert?: CashRegisterSessionUpsertWithoutTransactionsInput
-    disconnect?: CashRegisterSessionWhereInput | boolean
-    delete?: CashRegisterSessionWhereInput | boolean
-    connect?: CashRegisterSessionWhereUniqueInput
-    update?: XOR<XOR<CashRegisterSessionUpdateToOneWithWhereWithoutTransactionsInput, CashRegisterSessionUpdateWithoutTransactionsInput>, CashRegisterSessionUncheckedUpdateWithoutTransactionsInput>
-  }
-
-  export type CashTransactionCreateNestedManyWithoutRegisterSessionInput = {
-    create?: XOR<CashTransactionCreateWithoutRegisterSessionInput, CashTransactionUncheckedCreateWithoutRegisterSessionInput> | CashTransactionCreateWithoutRegisterSessionInput[] | CashTransactionUncheckedCreateWithoutRegisterSessionInput[]
-    connectOrCreate?: CashTransactionCreateOrConnectWithoutRegisterSessionInput | CashTransactionCreateOrConnectWithoutRegisterSessionInput[]
-    createMany?: CashTransactionCreateManyRegisterSessionInputEnvelope
-    connect?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-  }
-
-  export type CashTransactionUncheckedCreateNestedManyWithoutRegisterSessionInput = {
-    create?: XOR<CashTransactionCreateWithoutRegisterSessionInput, CashTransactionUncheckedCreateWithoutRegisterSessionInput> | CashTransactionCreateWithoutRegisterSessionInput[] | CashTransactionUncheckedCreateWithoutRegisterSessionInput[]
-    connectOrCreate?: CashTransactionCreateOrConnectWithoutRegisterSessionInput | CashTransactionCreateOrConnectWithoutRegisterSessionInput[]
-    createMany?: CashTransactionCreateManyRegisterSessionInputEnvelope
-    connect?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
+  export type CashDrawerTxUncheckedCreateNestedManyWithoutRegisterInput = {
+    create?: XOR<CashDrawerTxCreateWithoutRegisterInput, CashDrawerTxUncheckedCreateWithoutRegisterInput> | CashDrawerTxCreateWithoutRegisterInput[] | CashDrawerTxUncheckedCreateWithoutRegisterInput[]
+    connectOrCreate?: CashDrawerTxCreateOrConnectWithoutRegisterInput | CashDrawerTxCreateOrConnectWithoutRegisterInput[]
+    createMany?: CashDrawerTxCreateManyRegisterInputEnvelope
+    connect?: CashDrawerTxWhereUniqueInput | CashDrawerTxWhereUniqueInput[]
   }
 
   export type NullableFloatFieldUpdateOperationsInput = {
@@ -31378,32 +30624,46 @@ export namespace Prisma {
     divide?: number
   }
 
-  export type CashTransactionUpdateManyWithoutRegisterSessionNestedInput = {
-    create?: XOR<CashTransactionCreateWithoutRegisterSessionInput, CashTransactionUncheckedCreateWithoutRegisterSessionInput> | CashTransactionCreateWithoutRegisterSessionInput[] | CashTransactionUncheckedCreateWithoutRegisterSessionInput[]
-    connectOrCreate?: CashTransactionCreateOrConnectWithoutRegisterSessionInput | CashTransactionCreateOrConnectWithoutRegisterSessionInput[]
-    upsert?: CashTransactionUpsertWithWhereUniqueWithoutRegisterSessionInput | CashTransactionUpsertWithWhereUniqueWithoutRegisterSessionInput[]
-    createMany?: CashTransactionCreateManyRegisterSessionInputEnvelope
-    set?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    disconnect?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    delete?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    connect?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    update?: CashTransactionUpdateWithWhereUniqueWithoutRegisterSessionInput | CashTransactionUpdateWithWhereUniqueWithoutRegisterSessionInput[]
-    updateMany?: CashTransactionUpdateManyWithWhereWithoutRegisterSessionInput | CashTransactionUpdateManyWithWhereWithoutRegisterSessionInput[]
-    deleteMany?: CashTransactionScalarWhereInput | CashTransactionScalarWhereInput[]
+  export type CashDrawerTxUpdateManyWithoutRegisterNestedInput = {
+    create?: XOR<CashDrawerTxCreateWithoutRegisterInput, CashDrawerTxUncheckedCreateWithoutRegisterInput> | CashDrawerTxCreateWithoutRegisterInput[] | CashDrawerTxUncheckedCreateWithoutRegisterInput[]
+    connectOrCreate?: CashDrawerTxCreateOrConnectWithoutRegisterInput | CashDrawerTxCreateOrConnectWithoutRegisterInput[]
+    upsert?: CashDrawerTxUpsertWithWhereUniqueWithoutRegisterInput | CashDrawerTxUpsertWithWhereUniqueWithoutRegisterInput[]
+    createMany?: CashDrawerTxCreateManyRegisterInputEnvelope
+    set?: CashDrawerTxWhereUniqueInput | CashDrawerTxWhereUniqueInput[]
+    disconnect?: CashDrawerTxWhereUniqueInput | CashDrawerTxWhereUniqueInput[]
+    delete?: CashDrawerTxWhereUniqueInput | CashDrawerTxWhereUniqueInput[]
+    connect?: CashDrawerTxWhereUniqueInput | CashDrawerTxWhereUniqueInput[]
+    update?: CashDrawerTxUpdateWithWhereUniqueWithoutRegisterInput | CashDrawerTxUpdateWithWhereUniqueWithoutRegisterInput[]
+    updateMany?: CashDrawerTxUpdateManyWithWhereWithoutRegisterInput | CashDrawerTxUpdateManyWithWhereWithoutRegisterInput[]
+    deleteMany?: CashDrawerTxScalarWhereInput | CashDrawerTxScalarWhereInput[]
   }
 
-  export type CashTransactionUncheckedUpdateManyWithoutRegisterSessionNestedInput = {
-    create?: XOR<CashTransactionCreateWithoutRegisterSessionInput, CashTransactionUncheckedCreateWithoutRegisterSessionInput> | CashTransactionCreateWithoutRegisterSessionInput[] | CashTransactionUncheckedCreateWithoutRegisterSessionInput[]
-    connectOrCreate?: CashTransactionCreateOrConnectWithoutRegisterSessionInput | CashTransactionCreateOrConnectWithoutRegisterSessionInput[]
-    upsert?: CashTransactionUpsertWithWhereUniqueWithoutRegisterSessionInput | CashTransactionUpsertWithWhereUniqueWithoutRegisterSessionInput[]
-    createMany?: CashTransactionCreateManyRegisterSessionInputEnvelope
-    set?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    disconnect?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    delete?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    connect?: CashTransactionWhereUniqueInput | CashTransactionWhereUniqueInput[]
-    update?: CashTransactionUpdateWithWhereUniqueWithoutRegisterSessionInput | CashTransactionUpdateWithWhereUniqueWithoutRegisterSessionInput[]
-    updateMany?: CashTransactionUpdateManyWithWhereWithoutRegisterSessionInput | CashTransactionUpdateManyWithWhereWithoutRegisterSessionInput[]
-    deleteMany?: CashTransactionScalarWhereInput | CashTransactionScalarWhereInput[]
+  export type CashDrawerTxUncheckedUpdateManyWithoutRegisterNestedInput = {
+    create?: XOR<CashDrawerTxCreateWithoutRegisterInput, CashDrawerTxUncheckedCreateWithoutRegisterInput> | CashDrawerTxCreateWithoutRegisterInput[] | CashDrawerTxUncheckedCreateWithoutRegisterInput[]
+    connectOrCreate?: CashDrawerTxCreateOrConnectWithoutRegisterInput | CashDrawerTxCreateOrConnectWithoutRegisterInput[]
+    upsert?: CashDrawerTxUpsertWithWhereUniqueWithoutRegisterInput | CashDrawerTxUpsertWithWhereUniqueWithoutRegisterInput[]
+    createMany?: CashDrawerTxCreateManyRegisterInputEnvelope
+    set?: CashDrawerTxWhereUniqueInput | CashDrawerTxWhereUniqueInput[]
+    disconnect?: CashDrawerTxWhereUniqueInput | CashDrawerTxWhereUniqueInput[]
+    delete?: CashDrawerTxWhereUniqueInput | CashDrawerTxWhereUniqueInput[]
+    connect?: CashDrawerTxWhereUniqueInput | CashDrawerTxWhereUniqueInput[]
+    update?: CashDrawerTxUpdateWithWhereUniqueWithoutRegisterInput | CashDrawerTxUpdateWithWhereUniqueWithoutRegisterInput[]
+    updateMany?: CashDrawerTxUpdateManyWithWhereWithoutRegisterInput | CashDrawerTxUpdateManyWithWhereWithoutRegisterInput[]
+    deleteMany?: CashDrawerTxScalarWhereInput | CashDrawerTxScalarWhereInput[]
+  }
+
+  export type CashRegisterCreateNestedOneWithoutTransactionsInput = {
+    create?: XOR<CashRegisterCreateWithoutTransactionsInput, CashRegisterUncheckedCreateWithoutTransactionsInput>
+    connectOrCreate?: CashRegisterCreateOrConnectWithoutTransactionsInput
+    connect?: CashRegisterWhereUniqueInput
+  }
+
+  export type CashRegisterUpdateOneRequiredWithoutTransactionsNestedInput = {
+    create?: XOR<CashRegisterCreateWithoutTransactionsInput, CashRegisterUncheckedCreateWithoutTransactionsInput>
+    connectOrCreate?: CashRegisterCreateOrConnectWithoutTransactionsInput
+    upsert?: CashRegisterUpsertWithoutTransactionsInput
+    connect?: CashRegisterWhereUniqueInput
+    update?: XOR<XOR<CashRegisterUpdateToOneWithWhereWithoutTransactionsInput, CashRegisterUpdateWithoutTransactionsInput>, CashRegisterUncheckedUpdateWithoutTransactionsInput>
   }
 
   export type NestedStringFilter<$PrismaModel = never> = {
@@ -31715,47 +30975,6 @@ export namespace Prisma {
     data: AuditLogCreateManyUserInput | AuditLogCreateManyUserInput[]
   }
 
-  export type CashTransactionCreateWithoutUserInput = {
-    id?: string
-    type: string
-    category: string
-    amount: number
-    recipient?: string | null
-    notes?: string | null
-    voucherNo?: string | null
-    paymentMethod?: string
-    createdAt?: Date | string
-    updatedAt?: Date | string
-    isSynced?: boolean
-    lastSyncedAt?: Date | string | null
-    registerSession?: CashRegisterSessionCreateNestedOneWithoutTransactionsInput
-  }
-
-  export type CashTransactionUncheckedCreateWithoutUserInput = {
-    id?: string
-    type: string
-    category: string
-    amount: number
-    recipient?: string | null
-    notes?: string | null
-    voucherNo?: string | null
-    paymentMethod?: string
-    registerSessionId?: string | null
-    createdAt?: Date | string
-    updatedAt?: Date | string
-    isSynced?: boolean
-    lastSyncedAt?: Date | string | null
-  }
-
-  export type CashTransactionCreateOrConnectWithoutUserInput = {
-    where: CashTransactionWhereUniqueInput
-    create: XOR<CashTransactionCreateWithoutUserInput, CashTransactionUncheckedCreateWithoutUserInput>
-  }
-
-  export type CashTransactionCreateManyUserInputEnvelope = {
-    data: CashTransactionCreateManyUserInput | CashTransactionCreateManyUserInput[]
-  }
-
   export type SaleUpsertWithWhereUniqueWithoutUserInput = {
     where: SaleWhereUniqueInput
     update: XOR<SaleUpdateWithoutUserInput, SaleUncheckedUpdateWithoutUserInput>
@@ -31827,42 +31046,6 @@ export namespace Prisma {
     details?: StringFilter<"AuditLog"> | string
     userId?: StringNullableFilter<"AuditLog"> | string | null
     createdAt?: DateTimeFilter<"AuditLog"> | Date | string
-  }
-
-  export type CashTransactionUpsertWithWhereUniqueWithoutUserInput = {
-    where: CashTransactionWhereUniqueInput
-    update: XOR<CashTransactionUpdateWithoutUserInput, CashTransactionUncheckedUpdateWithoutUserInput>
-    create: XOR<CashTransactionCreateWithoutUserInput, CashTransactionUncheckedCreateWithoutUserInput>
-  }
-
-  export type CashTransactionUpdateWithWhereUniqueWithoutUserInput = {
-    where: CashTransactionWhereUniqueInput
-    data: XOR<CashTransactionUpdateWithoutUserInput, CashTransactionUncheckedUpdateWithoutUserInput>
-  }
-
-  export type CashTransactionUpdateManyWithWhereWithoutUserInput = {
-    where: CashTransactionScalarWhereInput
-    data: XOR<CashTransactionUpdateManyMutationInput, CashTransactionUncheckedUpdateManyWithoutUserInput>
-  }
-
-  export type CashTransactionScalarWhereInput = {
-    AND?: CashTransactionScalarWhereInput | CashTransactionScalarWhereInput[]
-    OR?: CashTransactionScalarWhereInput[]
-    NOT?: CashTransactionScalarWhereInput | CashTransactionScalarWhereInput[]
-    id?: StringFilter<"CashTransaction"> | string
-    type?: StringFilter<"CashTransaction"> | string
-    category?: StringFilter<"CashTransaction"> | string
-    amount?: FloatFilter<"CashTransaction"> | number
-    recipient?: StringNullableFilter<"CashTransaction"> | string | null
-    notes?: StringNullableFilter<"CashTransaction"> | string | null
-    voucherNo?: StringNullableFilter<"CashTransaction"> | string | null
-    paymentMethod?: StringFilter<"CashTransaction"> | string
-    userId?: StringFilter<"CashTransaction"> | string
-    registerSessionId?: StringNullableFilter<"CashTransaction"> | string | null
-    createdAt?: DateTimeFilter<"CashTransaction"> | Date | string
-    updatedAt?: DateTimeFilter<"CashTransaction"> | Date | string
-    isSynced?: BoolFilter<"CashTransaction"> | boolean
-    lastSyncedAt?: DateTimeNullableFilter<"CashTransaction"> | Date | string | null
   }
 
   export type ProductCreateWithoutCategoryInput = {
@@ -32307,7 +31490,6 @@ export namespace Prisma {
     createdAt?: Date | string
     updatedAt?: Date | string
     AuditLog?: AuditLogCreateNestedManyWithoutUserInput
-    cashTransactions?: CashTransactionCreateNestedManyWithoutUserInput
   }
 
   export type UserUncheckedCreateWithoutSalesInput = {
@@ -32340,7 +31522,6 @@ export namespace Prisma {
     createdAt?: Date | string
     updatedAt?: Date | string
     AuditLog?: AuditLogUncheckedCreateNestedManyWithoutUserInput
-    cashTransactions?: CashTransactionUncheckedCreateNestedManyWithoutUserInput
   }
 
   export type UserCreateOrConnectWithoutSalesInput = {
@@ -32517,7 +31698,6 @@ export namespace Prisma {
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     AuditLog?: AuditLogUpdateManyWithoutUserNestedInput
-    cashTransactions?: CashTransactionUpdateManyWithoutUserNestedInput
   }
 
   export type UserUncheckedUpdateWithoutSalesInput = {
@@ -32550,7 +31730,6 @@ export namespace Prisma {
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     AuditLog?: AuditLogUncheckedUpdateManyWithoutUserNestedInput
-    cashTransactions?: CashTransactionUncheckedUpdateManyWithoutUserNestedInput
   }
 
   export type SaleItemUpsertWithWhereUniqueWithoutSaleInput = {
@@ -33788,7 +32967,6 @@ export namespace Prisma {
     createdAt?: Date | string
     updatedAt?: Date | string
     sales?: SaleCreateNestedManyWithoutUserInput
-    cashTransactions?: CashTransactionCreateNestedManyWithoutUserInput
   }
 
   export type UserUncheckedCreateWithoutAuditLogInput = {
@@ -33821,7 +32999,6 @@ export namespace Prisma {
     createdAt?: Date | string
     updatedAt?: Date | string
     sales?: SaleUncheckedCreateNestedManyWithoutUserInput
-    cashTransactions?: CashTransactionUncheckedCreateNestedManyWithoutUserInput
   }
 
   export type UserCreateOrConnectWithoutAuditLogInput = {
@@ -33870,7 +33047,6 @@ export namespace Prisma {
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     sales?: SaleUpdateManyWithoutUserNestedInput
-    cashTransactions?: CashTransactionUpdateManyWithoutUserNestedInput
   }
 
   export type UserUncheckedUpdateWithoutAuditLogInput = {
@@ -33903,7 +33079,6 @@ export namespace Prisma {
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     sales?: SaleUncheckedUpdateManyWithoutUserNestedInput
-    cashTransactions?: CashTransactionUncheckedUpdateManyWithoutUserNestedInput
   }
 
   export type ProductVariantCreateWithoutInventoryMovementsInput = {
@@ -34002,329 +33177,128 @@ export namespace Prisma {
     saleItems?: SaleItemUncheckedUpdateManyWithoutVariantNestedInput
   }
 
-  export type UserCreateWithoutCashTransactionsInput = {
-    id?: string
-    username: string
-    password: string
-    name: string
-    role: string
-    isActive?: boolean
-    permPrintSticker?: boolean
-    permAddItem?: boolean
-    permDeleteProduct?: boolean
-    permVoidSale?: boolean
-    permViewReports?: boolean
-    permEditSettings?: boolean
-    permManageProducts?: boolean
-    permViewSales?: boolean
-    permViewGstReports?: boolean
-    permEditSales?: boolean
-    permManageInventory?: boolean
-    permManageUsers?: boolean
-    permViewCostPrice?: boolean
-    permChangePayment?: boolean
-    permDeleteAudit?: boolean
-    permBulkUpdate?: boolean
-    permBackDateSale?: boolean
-    permViewInsights?: boolean
-    permManageCashDrawer?: boolean
-    maxDiscount?: number
-    createdAt?: Date | string
-    updatedAt?: Date | string
-    sales?: SaleCreateNestedManyWithoutUserInput
-    AuditLog?: AuditLogCreateNestedManyWithoutUserInput
-  }
-
-  export type UserUncheckedCreateWithoutCashTransactionsInput = {
-    id?: string
-    username: string
-    password: string
-    name: string
-    role: string
-    isActive?: boolean
-    permPrintSticker?: boolean
-    permAddItem?: boolean
-    permDeleteProduct?: boolean
-    permVoidSale?: boolean
-    permViewReports?: boolean
-    permEditSettings?: boolean
-    permManageProducts?: boolean
-    permViewSales?: boolean
-    permViewGstReports?: boolean
-    permEditSales?: boolean
-    permManageInventory?: boolean
-    permManageUsers?: boolean
-    permViewCostPrice?: boolean
-    permChangePayment?: boolean
-    permDeleteAudit?: boolean
-    permBulkUpdate?: boolean
-    permBackDateSale?: boolean
-    permViewInsights?: boolean
-    permManageCashDrawer?: boolean
-    maxDiscount?: number
-    createdAt?: Date | string
-    updatedAt?: Date | string
-    sales?: SaleUncheckedCreateNestedManyWithoutUserInput
-    AuditLog?: AuditLogUncheckedCreateNestedManyWithoutUserInput
-  }
-
-  export type UserCreateOrConnectWithoutCashTransactionsInput = {
-    where: UserWhereUniqueInput
-    create: XOR<UserCreateWithoutCashTransactionsInput, UserUncheckedCreateWithoutCashTransactionsInput>
-  }
-
-  export type CashRegisterSessionCreateWithoutTransactionsInput = {
-    id?: string
-    sessionDate: string
-    openedAt?: Date | string
-    closedAt?: Date | string | null
-    status?: string
-    openingFloat?: number
-    cashSales?: number
-    cashIn?: number
-    expenses?: number
-    ownerWithdrawals?: number
-    cashRefunds?: number
-    expectedCash?: number
-    actualCash?: number | null
-    difference?: number | null
-    closingNotes?: string | null
-    carriedForwardCash?: number | null
-    finalTakenHomeCash?: number | null
-    openedBy: string
-    closedBy?: string | null
-    createdAt?: Date | string
-    updatedAt?: Date | string
-    isSynced?: boolean
-    lastSyncedAt?: Date | string | null
-  }
-
-  export type CashRegisterSessionUncheckedCreateWithoutTransactionsInput = {
-    id?: string
-    sessionDate: string
-    openedAt?: Date | string
-    closedAt?: Date | string | null
-    status?: string
-    openingFloat?: number
-    cashSales?: number
-    cashIn?: number
-    expenses?: number
-    ownerWithdrawals?: number
-    cashRefunds?: number
-    expectedCash?: number
-    actualCash?: number | null
-    difference?: number | null
-    closingNotes?: string | null
-    carriedForwardCash?: number | null
-    finalTakenHomeCash?: number | null
-    openedBy: string
-    closedBy?: string | null
-    createdAt?: Date | string
-    updatedAt?: Date | string
-    isSynced?: boolean
-    lastSyncedAt?: Date | string | null
-  }
-
-  export type CashRegisterSessionCreateOrConnectWithoutTransactionsInput = {
-    where: CashRegisterSessionWhereUniqueInput
-    create: XOR<CashRegisterSessionCreateWithoutTransactionsInput, CashRegisterSessionUncheckedCreateWithoutTransactionsInput>
-  }
-
-  export type UserUpsertWithoutCashTransactionsInput = {
-    update: XOR<UserUpdateWithoutCashTransactionsInput, UserUncheckedUpdateWithoutCashTransactionsInput>
-    create: XOR<UserCreateWithoutCashTransactionsInput, UserUncheckedCreateWithoutCashTransactionsInput>
-    where?: UserWhereInput
-  }
-
-  export type UserUpdateToOneWithWhereWithoutCashTransactionsInput = {
-    where?: UserWhereInput
-    data: XOR<UserUpdateWithoutCashTransactionsInput, UserUncheckedUpdateWithoutCashTransactionsInput>
-  }
-
-  export type UserUpdateWithoutCashTransactionsInput = {
-    id?: StringFieldUpdateOperationsInput | string
-    username?: StringFieldUpdateOperationsInput | string
-    password?: StringFieldUpdateOperationsInput | string
-    name?: StringFieldUpdateOperationsInput | string
-    role?: StringFieldUpdateOperationsInput | string
-    isActive?: BoolFieldUpdateOperationsInput | boolean
-    permPrintSticker?: BoolFieldUpdateOperationsInput | boolean
-    permAddItem?: BoolFieldUpdateOperationsInput | boolean
-    permDeleteProduct?: BoolFieldUpdateOperationsInput | boolean
-    permVoidSale?: BoolFieldUpdateOperationsInput | boolean
-    permViewReports?: BoolFieldUpdateOperationsInput | boolean
-    permEditSettings?: BoolFieldUpdateOperationsInput | boolean
-    permManageProducts?: BoolFieldUpdateOperationsInput | boolean
-    permViewSales?: BoolFieldUpdateOperationsInput | boolean
-    permViewGstReports?: BoolFieldUpdateOperationsInput | boolean
-    permEditSales?: BoolFieldUpdateOperationsInput | boolean
-    permManageInventory?: BoolFieldUpdateOperationsInput | boolean
-    permManageUsers?: BoolFieldUpdateOperationsInput | boolean
-    permViewCostPrice?: BoolFieldUpdateOperationsInput | boolean
-    permChangePayment?: BoolFieldUpdateOperationsInput | boolean
-    permDeleteAudit?: BoolFieldUpdateOperationsInput | boolean
-    permBulkUpdate?: BoolFieldUpdateOperationsInput | boolean
-    permBackDateSale?: BoolFieldUpdateOperationsInput | boolean
-    permViewInsights?: BoolFieldUpdateOperationsInput | boolean
-    permManageCashDrawer?: BoolFieldUpdateOperationsInput | boolean
-    maxDiscount?: FloatFieldUpdateOperationsInput | number
-    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    sales?: SaleUpdateManyWithoutUserNestedInput
-    AuditLog?: AuditLogUpdateManyWithoutUserNestedInput
-  }
-
-  export type UserUncheckedUpdateWithoutCashTransactionsInput = {
-    id?: StringFieldUpdateOperationsInput | string
-    username?: StringFieldUpdateOperationsInput | string
-    password?: StringFieldUpdateOperationsInput | string
-    name?: StringFieldUpdateOperationsInput | string
-    role?: StringFieldUpdateOperationsInput | string
-    isActive?: BoolFieldUpdateOperationsInput | boolean
-    permPrintSticker?: BoolFieldUpdateOperationsInput | boolean
-    permAddItem?: BoolFieldUpdateOperationsInput | boolean
-    permDeleteProduct?: BoolFieldUpdateOperationsInput | boolean
-    permVoidSale?: BoolFieldUpdateOperationsInput | boolean
-    permViewReports?: BoolFieldUpdateOperationsInput | boolean
-    permEditSettings?: BoolFieldUpdateOperationsInput | boolean
-    permManageProducts?: BoolFieldUpdateOperationsInput | boolean
-    permViewSales?: BoolFieldUpdateOperationsInput | boolean
-    permViewGstReports?: BoolFieldUpdateOperationsInput | boolean
-    permEditSales?: BoolFieldUpdateOperationsInput | boolean
-    permManageInventory?: BoolFieldUpdateOperationsInput | boolean
-    permManageUsers?: BoolFieldUpdateOperationsInput | boolean
-    permViewCostPrice?: BoolFieldUpdateOperationsInput | boolean
-    permChangePayment?: BoolFieldUpdateOperationsInput | boolean
-    permDeleteAudit?: BoolFieldUpdateOperationsInput | boolean
-    permBulkUpdate?: BoolFieldUpdateOperationsInput | boolean
-    permBackDateSale?: BoolFieldUpdateOperationsInput | boolean
-    permViewInsights?: BoolFieldUpdateOperationsInput | boolean
-    permManageCashDrawer?: BoolFieldUpdateOperationsInput | boolean
-    maxDiscount?: FloatFieldUpdateOperationsInput | number
-    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    sales?: SaleUncheckedUpdateManyWithoutUserNestedInput
-    AuditLog?: AuditLogUncheckedUpdateManyWithoutUserNestedInput
-  }
-
-  export type CashRegisterSessionUpsertWithoutTransactionsInput = {
-    update: XOR<CashRegisterSessionUpdateWithoutTransactionsInput, CashRegisterSessionUncheckedUpdateWithoutTransactionsInput>
-    create: XOR<CashRegisterSessionCreateWithoutTransactionsInput, CashRegisterSessionUncheckedCreateWithoutTransactionsInput>
-    where?: CashRegisterSessionWhereInput
-  }
-
-  export type CashRegisterSessionUpdateToOneWithWhereWithoutTransactionsInput = {
-    where?: CashRegisterSessionWhereInput
-    data: XOR<CashRegisterSessionUpdateWithoutTransactionsInput, CashRegisterSessionUncheckedUpdateWithoutTransactionsInput>
-  }
-
-  export type CashRegisterSessionUpdateWithoutTransactionsInput = {
-    id?: StringFieldUpdateOperationsInput | string
-    sessionDate?: StringFieldUpdateOperationsInput | string
-    openedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    closedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-    status?: StringFieldUpdateOperationsInput | string
-    openingFloat?: FloatFieldUpdateOperationsInput | number
-    cashSales?: FloatFieldUpdateOperationsInput | number
-    cashIn?: FloatFieldUpdateOperationsInput | number
-    expenses?: FloatFieldUpdateOperationsInput | number
-    ownerWithdrawals?: FloatFieldUpdateOperationsInput | number
-    cashRefunds?: FloatFieldUpdateOperationsInput | number
-    expectedCash?: FloatFieldUpdateOperationsInput | number
-    actualCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    difference?: NullableFloatFieldUpdateOperationsInput | number | null
-    closingNotes?: NullableStringFieldUpdateOperationsInput | string | null
-    carriedForwardCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    finalTakenHomeCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    openedBy?: StringFieldUpdateOperationsInput | string
-    closedBy?: NullableStringFieldUpdateOperationsInput | string | null
-    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-  }
-
-  export type CashRegisterSessionUncheckedUpdateWithoutTransactionsInput = {
-    id?: StringFieldUpdateOperationsInput | string
-    sessionDate?: StringFieldUpdateOperationsInput | string
-    openedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    closedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-    status?: StringFieldUpdateOperationsInput | string
-    openingFloat?: FloatFieldUpdateOperationsInput | number
-    cashSales?: FloatFieldUpdateOperationsInput | number
-    cashIn?: FloatFieldUpdateOperationsInput | number
-    expenses?: FloatFieldUpdateOperationsInput | number
-    ownerWithdrawals?: FloatFieldUpdateOperationsInput | number
-    cashRefunds?: FloatFieldUpdateOperationsInput | number
-    expectedCash?: FloatFieldUpdateOperationsInput | number
-    actualCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    difference?: NullableFloatFieldUpdateOperationsInput | number | null
-    closingNotes?: NullableStringFieldUpdateOperationsInput | string | null
-    carriedForwardCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    finalTakenHomeCash?: NullableFloatFieldUpdateOperationsInput | number | null
-    openedBy?: StringFieldUpdateOperationsInput | string
-    closedBy?: NullableStringFieldUpdateOperationsInput | string | null
-    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-  }
-
-  export type CashTransactionCreateWithoutRegisterSessionInput = {
+  export type CashDrawerTxCreateWithoutRegisterInput = {
     id?: string
     type: string
     category: string
     amount: number
-    recipient?: string | null
-    notes?: string | null
-    voucherNo?: string | null
-    paymentMethod?: string
+    note: string
     createdAt?: Date | string
-    updatedAt?: Date | string
-    isSynced?: boolean
-    lastSyncedAt?: Date | string | null
-    user?: UserCreateNestedOneWithoutCashTransactionsInput
   }
 
-  export type CashTransactionUncheckedCreateWithoutRegisterSessionInput = {
+  export type CashDrawerTxUncheckedCreateWithoutRegisterInput = {
     id?: string
     type: string
     category: string
     amount: number
-    recipient?: string | null
-    notes?: string | null
-    voucherNo?: string | null
-    paymentMethod?: string
-    userId: string
+    note: string
     createdAt?: Date | string
-    updatedAt?: Date | string
-    isSynced?: boolean
-    lastSyncedAt?: Date | string | null
   }
 
-  export type CashTransactionCreateOrConnectWithoutRegisterSessionInput = {
-    where: CashTransactionWhereUniqueInput
-    create: XOR<CashTransactionCreateWithoutRegisterSessionInput, CashTransactionUncheckedCreateWithoutRegisterSessionInput>
+  export type CashDrawerTxCreateOrConnectWithoutRegisterInput = {
+    where: CashDrawerTxWhereUniqueInput
+    create: XOR<CashDrawerTxCreateWithoutRegisterInput, CashDrawerTxUncheckedCreateWithoutRegisterInput>
   }
 
-  export type CashTransactionCreateManyRegisterSessionInputEnvelope = {
-    data: CashTransactionCreateManyRegisterSessionInput | CashTransactionCreateManyRegisterSessionInput[]
+  export type CashDrawerTxCreateManyRegisterInputEnvelope = {
+    data: CashDrawerTxCreateManyRegisterInput | CashDrawerTxCreateManyRegisterInput[]
   }
 
-  export type CashTransactionUpsertWithWhereUniqueWithoutRegisterSessionInput = {
-    where: CashTransactionWhereUniqueInput
-    update: XOR<CashTransactionUpdateWithoutRegisterSessionInput, CashTransactionUncheckedUpdateWithoutRegisterSessionInput>
-    create: XOR<CashTransactionCreateWithoutRegisterSessionInput, CashTransactionUncheckedCreateWithoutRegisterSessionInput>
+  export type CashDrawerTxUpsertWithWhereUniqueWithoutRegisterInput = {
+    where: CashDrawerTxWhereUniqueInput
+    update: XOR<CashDrawerTxUpdateWithoutRegisterInput, CashDrawerTxUncheckedUpdateWithoutRegisterInput>
+    create: XOR<CashDrawerTxCreateWithoutRegisterInput, CashDrawerTxUncheckedCreateWithoutRegisterInput>
   }
 
-  export type CashTransactionUpdateWithWhereUniqueWithoutRegisterSessionInput = {
-    where: CashTransactionWhereUniqueInput
-    data: XOR<CashTransactionUpdateWithoutRegisterSessionInput, CashTransactionUncheckedUpdateWithoutRegisterSessionInput>
+  export type CashDrawerTxUpdateWithWhereUniqueWithoutRegisterInput = {
+    where: CashDrawerTxWhereUniqueInput
+    data: XOR<CashDrawerTxUpdateWithoutRegisterInput, CashDrawerTxUncheckedUpdateWithoutRegisterInput>
   }
 
-  export type CashTransactionUpdateManyWithWhereWithoutRegisterSessionInput = {
-    where: CashTransactionScalarWhereInput
-    data: XOR<CashTransactionUpdateManyMutationInput, CashTransactionUncheckedUpdateManyWithoutRegisterSessionInput>
+  export type CashDrawerTxUpdateManyWithWhereWithoutRegisterInput = {
+    where: CashDrawerTxScalarWhereInput
+    data: XOR<CashDrawerTxUpdateManyMutationInput, CashDrawerTxUncheckedUpdateManyWithoutRegisterInput>
+  }
+
+  export type CashDrawerTxScalarWhereInput = {
+    AND?: CashDrawerTxScalarWhereInput | CashDrawerTxScalarWhereInput[]
+    OR?: CashDrawerTxScalarWhereInput[]
+    NOT?: CashDrawerTxScalarWhereInput | CashDrawerTxScalarWhereInput[]
+    id?: StringFilter<"CashDrawerTx"> | string
+    registerId?: StringFilter<"CashDrawerTx"> | string
+    type?: StringFilter<"CashDrawerTx"> | string
+    category?: StringFilter<"CashDrawerTx"> | string
+    amount?: FloatFilter<"CashDrawerTx"> | number
+    note?: StringFilter<"CashDrawerTx"> | string
+    createdAt?: DateTimeFilter<"CashDrawerTx"> | Date | string
+  }
+
+  export type CashRegisterCreateWithoutTransactionsInput = {
+    id?: string
+    date: string
+    openedAt?: Date | string
+    closedAt?: Date | string | null
+    openingFloat?: number
+    closingExpected?: number | null
+    closingActual?: number | null
+    difference?: number | null
+    status?: string
+    notes?: string | null
+  }
+
+  export type CashRegisterUncheckedCreateWithoutTransactionsInput = {
+    id?: string
+    date: string
+    openedAt?: Date | string
+    closedAt?: Date | string | null
+    openingFloat?: number
+    closingExpected?: number | null
+    closingActual?: number | null
+    difference?: number | null
+    status?: string
+    notes?: string | null
+  }
+
+  export type CashRegisterCreateOrConnectWithoutTransactionsInput = {
+    where: CashRegisterWhereUniqueInput
+    create: XOR<CashRegisterCreateWithoutTransactionsInput, CashRegisterUncheckedCreateWithoutTransactionsInput>
+  }
+
+  export type CashRegisterUpsertWithoutTransactionsInput = {
+    update: XOR<CashRegisterUpdateWithoutTransactionsInput, CashRegisterUncheckedUpdateWithoutTransactionsInput>
+    create: XOR<CashRegisterCreateWithoutTransactionsInput, CashRegisterUncheckedCreateWithoutTransactionsInput>
+    where?: CashRegisterWhereInput
+  }
+
+  export type CashRegisterUpdateToOneWithWhereWithoutTransactionsInput = {
+    where?: CashRegisterWhereInput
+    data: XOR<CashRegisterUpdateWithoutTransactionsInput, CashRegisterUncheckedUpdateWithoutTransactionsInput>
+  }
+
+  export type CashRegisterUpdateWithoutTransactionsInput = {
+    id?: StringFieldUpdateOperationsInput | string
+    date?: StringFieldUpdateOperationsInput | string
+    openedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    closedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    openingFloat?: FloatFieldUpdateOperationsInput | number
+    closingExpected?: NullableFloatFieldUpdateOperationsInput | number | null
+    closingActual?: NullableFloatFieldUpdateOperationsInput | number | null
+    difference?: NullableFloatFieldUpdateOperationsInput | number | null
+    status?: StringFieldUpdateOperationsInput | string
+    notes?: NullableStringFieldUpdateOperationsInput | string | null
+  }
+
+  export type CashRegisterUncheckedUpdateWithoutTransactionsInput = {
+    id?: StringFieldUpdateOperationsInput | string
+    date?: StringFieldUpdateOperationsInput | string
+    openedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    closedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    openingFloat?: FloatFieldUpdateOperationsInput | number
+    closingExpected?: NullableFloatFieldUpdateOperationsInput | number | null
+    closingActual?: NullableFloatFieldUpdateOperationsInput | number | null
+    difference?: NullableFloatFieldUpdateOperationsInput | number | null
+    status?: StringFieldUpdateOperationsInput | string
+    notes?: NullableStringFieldUpdateOperationsInput | string | null
   }
 
   export type SaleCreateManyUserInput = {
@@ -34358,22 +33332,6 @@ export namespace Prisma {
     action: string
     details: string
     createdAt?: Date | string
-  }
-
-  export type CashTransactionCreateManyUserInput = {
-    id?: string
-    type: string
-    category: string
-    amount: number
-    recipient?: string | null
-    notes?: string | null
-    voucherNo?: string | null
-    paymentMethod?: string
-    registerSessionId?: string | null
-    createdAt?: Date | string
-    updatedAt?: Date | string
-    isSynced?: boolean
-    lastSyncedAt?: Date | string | null
   }
 
   export type SaleUpdateWithoutUserInput = {
@@ -34481,54 +33439,6 @@ export namespace Prisma {
     action?: StringFieldUpdateOperationsInput | string
     details?: StringFieldUpdateOperationsInput | string
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-  }
-
-  export type CashTransactionUpdateWithoutUserInput = {
-    id?: StringFieldUpdateOperationsInput | string
-    type?: StringFieldUpdateOperationsInput | string
-    category?: StringFieldUpdateOperationsInput | string
-    amount?: FloatFieldUpdateOperationsInput | number
-    recipient?: NullableStringFieldUpdateOperationsInput | string | null
-    notes?: NullableStringFieldUpdateOperationsInput | string | null
-    voucherNo?: NullableStringFieldUpdateOperationsInput | string | null
-    paymentMethod?: StringFieldUpdateOperationsInput | string
-    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-    registerSession?: CashRegisterSessionUpdateOneWithoutTransactionsNestedInput
-  }
-
-  export type CashTransactionUncheckedUpdateWithoutUserInput = {
-    id?: StringFieldUpdateOperationsInput | string
-    type?: StringFieldUpdateOperationsInput | string
-    category?: StringFieldUpdateOperationsInput | string
-    amount?: FloatFieldUpdateOperationsInput | number
-    recipient?: NullableStringFieldUpdateOperationsInput | string | null
-    notes?: NullableStringFieldUpdateOperationsInput | string | null
-    voucherNo?: NullableStringFieldUpdateOperationsInput | string | null
-    paymentMethod?: StringFieldUpdateOperationsInput | string
-    registerSessionId?: NullableStringFieldUpdateOperationsInput | string | null
-    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-  }
-
-  export type CashTransactionUncheckedUpdateManyWithoutUserInput = {
-    id?: StringFieldUpdateOperationsInput | string
-    type?: StringFieldUpdateOperationsInput | string
-    category?: StringFieldUpdateOperationsInput | string
-    amount?: FloatFieldUpdateOperationsInput | number
-    recipient?: NullableStringFieldUpdateOperationsInput | string | null
-    notes?: NullableStringFieldUpdateOperationsInput | string | null
-    voucherNo?: NullableStringFieldUpdateOperationsInput | string | null
-    paymentMethod?: StringFieldUpdateOperationsInput | string
-    registerSessionId?: NullableStringFieldUpdateOperationsInput | string | null
-    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   }
 
   export type ProductCreateManyCategoryInput = {
@@ -35065,68 +33975,40 @@ export namespace Prisma {
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }
 
-  export type CashTransactionCreateManyRegisterSessionInput = {
+  export type CashDrawerTxCreateManyRegisterInput = {
     id?: string
     type: string
     category: string
     amount: number
-    recipient?: string | null
-    notes?: string | null
-    voucherNo?: string | null
-    paymentMethod?: string
-    userId: string
+    note: string
     createdAt?: Date | string
-    updatedAt?: Date | string
-    isSynced?: boolean
-    lastSyncedAt?: Date | string | null
   }
 
-  export type CashTransactionUpdateWithoutRegisterSessionInput = {
+  export type CashDrawerTxUpdateWithoutRegisterInput = {
     id?: StringFieldUpdateOperationsInput | string
     type?: StringFieldUpdateOperationsInput | string
     category?: StringFieldUpdateOperationsInput | string
     amount?: FloatFieldUpdateOperationsInput | number
-    recipient?: NullableStringFieldUpdateOperationsInput | string | null
-    notes?: NullableStringFieldUpdateOperationsInput | string | null
-    voucherNo?: NullableStringFieldUpdateOperationsInput | string | null
-    paymentMethod?: StringFieldUpdateOperationsInput | string
+    note?: StringFieldUpdateOperationsInput | string
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
-    user?: UserUpdateOneWithoutCashTransactionsNestedInput
   }
 
-  export type CashTransactionUncheckedUpdateWithoutRegisterSessionInput = {
+  export type CashDrawerTxUncheckedUpdateWithoutRegisterInput = {
     id?: StringFieldUpdateOperationsInput | string
     type?: StringFieldUpdateOperationsInput | string
     category?: StringFieldUpdateOperationsInput | string
     amount?: FloatFieldUpdateOperationsInput | number
-    recipient?: NullableStringFieldUpdateOperationsInput | string | null
-    notes?: NullableStringFieldUpdateOperationsInput | string | null
-    voucherNo?: NullableStringFieldUpdateOperationsInput | string | null
-    paymentMethod?: StringFieldUpdateOperationsInput | string
-    userId?: StringFieldUpdateOperationsInput | string
+    note?: StringFieldUpdateOperationsInput | string
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   }
 
-  export type CashTransactionUncheckedUpdateManyWithoutRegisterSessionInput = {
+  export type CashDrawerTxUncheckedUpdateManyWithoutRegisterInput = {
     id?: StringFieldUpdateOperationsInput | string
     type?: StringFieldUpdateOperationsInput | string
     category?: StringFieldUpdateOperationsInput | string
     amount?: FloatFieldUpdateOperationsInput | number
-    recipient?: NullableStringFieldUpdateOperationsInput | string | null
-    notes?: NullableStringFieldUpdateOperationsInput | string | null
-    voucherNo?: NullableStringFieldUpdateOperationsInput | string | null
-    paymentMethod?: StringFieldUpdateOperationsInput | string
-    userId?: StringFieldUpdateOperationsInput | string
+    note?: StringFieldUpdateOperationsInput | string
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
-    isSynced?: BoolFieldUpdateOperationsInput | boolean
-    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   }
 
 
@@ -35163,9 +34045,9 @@ export namespace Prisma {
      */
     export type RefundCountOutputTypeArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = RefundCountOutputTypeDefaultArgs<ExtArgs>
     /**
-     * @deprecated Use CashRegisterSessionCountOutputTypeDefaultArgs instead
+     * @deprecated Use CashRegisterCountOutputTypeDefaultArgs instead
      */
-    export type CashRegisterSessionCountOutputTypeArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = CashRegisterSessionCountOutputTypeDefaultArgs<ExtArgs>
+    export type CashRegisterCountOutputTypeArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = CashRegisterCountOutputTypeDefaultArgs<ExtArgs>
     /**
      * @deprecated Use UserDefaultArgs instead
      */
@@ -35243,13 +34125,13 @@ export namespace Prisma {
      */
     export type SyncQueueArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = SyncQueueDefaultArgs<ExtArgs>
     /**
-     * @deprecated Use CashTransactionDefaultArgs instead
+     * @deprecated Use CashRegisterDefaultArgs instead
      */
-    export type CashTransactionArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = CashTransactionDefaultArgs<ExtArgs>
+    export type CashRegisterArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = CashRegisterDefaultArgs<ExtArgs>
     /**
-     * @deprecated Use CashRegisterSessionDefaultArgs instead
+     * @deprecated Use CashDrawerTxDefaultArgs instead
      */
-    export type CashRegisterSessionArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = CashRegisterSessionDefaultArgs<ExtArgs>
+    export type CashDrawerTxArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = CashDrawerTxDefaultArgs<ExtArgs>
 
   /**
    * Batch Payload for updateMany & deleteMany & createMany

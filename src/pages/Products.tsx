@@ -966,6 +966,8 @@ export const Products: React.FC = () => {
                                     const totalStock = getProductTotalStock(product);
                                     const minStock = getProductMinStock(product);
                                     const primaryBarcode = primaryVariant?.barcode || primaryVariant?.sku || '-';
+                                    const sellingPrice = primaryVariant?.sellingPrice || 0;
+                                    const mrp = primaryVariant?.mrp || 0;
                                     const attrs = primaryVariant ? getVariantAttributesSummary(product.name, primaryVariant) : '';
                                     const subtitle = catalogueTab === 'LEGACY'
                                         ? (!attrs || attrs === 'Standard' ? 'Old Item Chart' : `${attrs} • Old Item Chart`)
@@ -1001,17 +1003,17 @@ export const Products: React.FC = () => {
                                             </td>
                                             <td className="px-3 py-3 whitespace-nowrap">
                                                 <div className="text-xs font-bold font-mono text-gray-900 dark:text-white">
-                                                    ₹{primaryVariant?.sellingPrice || 0}
+                                                    ₹{sellingPrice}
                                                 </div>
-                                                <div className="text-[11px] text-gray-400 font-mono mt-0.5">
-                                                    {primaryVariant?.mrp && primaryVariant.mrp > (primaryVariant.sellingPrice || 0) ? (
-                                                        <span>MRP: <span className="line-through">₹{primaryVariant.mrp}</span></span>
-                                                    ) : primaryVariant?.mrp ? (
-                                                        <span>MRP: ₹{primaryVariant.mrp}</span>
-                                                    ) : (
-                                                        <span>MRP: ₹{primaryVariant?.sellingPrice || 0}</span>
-                                                    )}
-                                                </div>
+                                                {mrp > 0 && mrp !== sellingPrice && (
+                                                    <div className="text-[11px] text-gray-400 font-mono mt-0.5">
+                                                        {mrp > sellingPrice ? (
+                                                            <span>MRP: <span className="line-through">₹{mrp}</span></span>
+                                                        ) : (
+                                                            <span>MRP: ₹{mrp}</span>
+                                                        )}
+                                                    </div>
+                                                )}
                                             </td>
                                             <td className="px-3 py-3 text-center whitespace-nowrap">
                                                 {primaryVariant ? (

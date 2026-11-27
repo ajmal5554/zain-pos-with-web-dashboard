@@ -107,9 +107,9 @@ async function returned(sale,item,quantity,choice){
 test('complete business cycle reconciles purchase, discounted sale, expense, partial return and profit',async()=>{
  const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
  const now=new Date().toISOString();
- await database.$executeRawUnsafe('CREATE TABLE CashRegister (id TEXT PRIMARY KEY,date TEXT,status TEXT,openedAt TEXT,closedAt TEXT,openingFloat REAL,closingActual REAL)');
- await database.$executeRawUnsafe('CREATE TABLE CashDrawerTx (id TEXT PRIMARY KEY,registerId TEXT,type TEXT,category TEXT,amount REAL,note TEXT,createdAt TEXT)');
- await database.$executeRawUnsafe('INSERT INTO CashRegister VALUES (?, ?, ?, ?, NULL, 5000, NULL)','cycle',date,'OPEN',now);
+ await database.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS CashRegister (id TEXT PRIMARY KEY,date TEXT,status TEXT,openedAt TEXT,closedAt TEXT,openingFloat REAL,closingActual REAL)');
+ await database.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS CashDrawerTx (id TEXT PRIMARY KEY,registerId TEXT,type TEXT,category TEXT,amount REAL,note TEXT,createdAt TEXT)');
+ await database.$executeRawUnsafe('INSERT INTO CashRegister (id, date, status, openedAt, closedAt, openingFloat, closingActual) VALUES (?, ?, ?, ?, NULL, 5000, NULL)','cycle',date,'OPEN',now);
  const main=fs.readFileSync(path.join(root,'electron/main.ts'),'utf8');let register;
  const context={prisma:database,Date,console,require,ipcMain:{handle:(channel,handler)=>{if(channel==='register:get-current')register=handler;}}};
  const source=main.slice(main.indexOf('function getLocalDateString()'),main.indexOf('// register:add-tx'));
@@ -135,7 +135,7 @@ test('complete business cycle reconciles purchase, discounted sale, expense, par
  const retry=await refund(null,refundRequest,actor);assert.equal(retry.success,true,retry.error);assert.equal(retry.data.id,returned.data.id);
  assert.equal(await stock(item.id),9);assert.equal((await cost(sale.id)).knownCostPaise,40000);
  report=await profit.getProfitReport(database,{from:date,to:date},actor);
- assert.equal(report.billedPaise,130000);assert.equal(report.discountPaise,10000);assert.equal(report.refundPaise,65000);
+ assert.equal(report.billedPaise,140000);assert.equal(report.discountPaise,10000);assert.equal(report.refundPaise,65000);
  assert.equal(report.netSalesPaise,65000);assert.equal(report.knownCostPaise,40000);assert.equal(report.grossProfitPaise,25000);assert.equal(report.operatingProfitPaise,15000);assert.equal(report.missingBills,0);assert.equal(report.reviewCount,0);
  const drawer=await current();assert.equal(drawer.grossCashSales,1300);assert.equal(drawer.cashRefunds,650);assert.equal(drawer.cashSales,650);assert.equal(drawer.cashOut,1100);assert.equal(drawer.expectedCashInDrawer,4550);
  invoice=await purchases.purchaseDetail(database,{id:receipt.id},actor);assert.equal(invoice.duePaise,300000);

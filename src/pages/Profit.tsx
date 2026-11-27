@@ -162,7 +162,7 @@ export const Profit: React.FC = () => {
                 [],
                 ['METRIC SUMMARY', 'VALUE'],
                 ['Total Completed Bills', String(data.bills)],
-                ['Gross Billed (after bill item discounts)', ((data.billedPaise || 0) / 100).toFixed(2)],
+                ['Gross Billed Value', ((data.billedPaise || 0) / 100).toFixed(2)],
                 ['Bill-level Discounts', ((data.discountPaise || 0) / 100).toFixed(2)],
                 ['Refunds Processed', ((data.refundPaise || 0) / 100).toFixed(2)],
                 ['Exchange Credit Reversed', ((data.exchangeReversalPaise || 0) / 100).toFixed(2)],

@@ -29,6 +29,7 @@ function loadTsModule(filePath) {
 }
 
 const messagingService = loadTsModule(path.resolve(__dirname, '../electron/messaging.service.ts'));
+const invoicePdfService = loadTsModule(path.resolve(__dirname, '../electron/invoice-pdf.service.ts'));
 
 class MockDb {
     constructor() {
@@ -361,4 +362,282 @@ test('sendCampaignMessages sanitizes multi-line template params, records waMessa
         axios.post = origPost;
     }
 });
+
+test('WhatsApp invoice message includes Google Review link only when reviewUrl is provided', () => {
+    const basePayload = {
+        billNo: '1099',
+        date: new Date('2026-11-12T10:00:00Z'),
+        customerName: 'Ameen',
+        customerPhone: '9876543210',
+        items: [{ name: 'Cotton Shirt', quantity: 1, sellingPrice: 899, total: 899 }],
+        subtotal: 899,
+        discount: 0,
+        grandTotal: 899,
+        paymentMethod: 'UPI',
+    };
+
+    const withoutReview = messagingService.buildInvoiceMessageWhatsApp(basePayload);
+    assert.ok(!withoutReview.includes('Google review'));
+
+    const withReview = messagingService.buildInvoiceMessageWhatsApp({
+        ...basePayload,
+        reviewUrl: 'https://g.page/r/zain-gents-palace/review',
+    });
+    assert.ok(withReview.includes('Google review'));
+    assert.ok(withReview.includes('https://g.page/r/zain-gents-palace/review'));
+    assert.ok(withReview.includes('Hey Ameen (9876543210)! 👋'));
+    assert.ok(withReview.includes('• Cotton Shirt x 1 = ₹899.00'));
+});
+
+test('META_API sendInvoiceMessage correctly formats tax_invoice_v3 vs tax_invoice_v2 parameters with multi-line items', async () => {
+    const axios = require('axios');
+    const origPost = axios.post;
+    const postedBodies = [];
+    axios.post = async (_url, body) => {
+        postedBodies.push(body);
+        return { data: { messages: [{ id: `wamid.inv_${postedBodies.length}` }] } };
+    };
+
+    try {
+        const db = new MockDb();
+        const invoicePayload = {
+            saleId: 'sale-1',
+            billNo: '2255',
+            date: new Date('2026-11-12T10:00:00Z'),
+            customerName: 'Ameen',
+            customerPhone: '9876543210',
+            items: [
+                { name: 'Shirt 700', variantInfo: 'Size 40', quantity: 1, sellingPrice: 700, total: 700 },
+                { name: 'Chino Trouser', variantInfo: 'Size 32', quantity: 1, sellingPrice: 999, total: 999 },
+            ],
+            subtotal: 1699,
+            discount: 0,
+            grandTotal: 1699,
+            paymentMethod: 'CASH',
+            reviewUrl: 'https://g.page/r/CesLwGKNl9K4EBI/review',
+        };
+
+        const baseConfig = {
+            enabled: true,
+            autoSend: false,
+            defaultChannel: 'WHATSAPP_FIRST',
+            includeStoreCredit: false,
+            includeShopDetails: false,
+            includeReviewLink: true,
+            defaultCountryCode: '91',
+            whatsappProvider: 'META_API',
+            metaPhoneNumberId: '1446804745184600',
+            metaAccessToken: 'fake-token',
+            metaTemplateName: 'tax_invoice_v2',
+            metaLanguageCode: 'en_US',
+            smsProvider: 'DIRECT',
+        };
+
+        // 1) tax_invoice_v2 format: [billNo, date, customer, items, subtotal, discount, grandTotal, payment]
+        await messagingService.sendInvoiceMessage(db, invoicePayload, baseConfig);
+        let v2Params = postedBodies[0].template.components.find(c => c.type === 'body').parameters;
+        assert.equal(v2Params.length, 8);
+        assert.equal(v2Params[0].text, '2255');
+        assert.equal(v2Params[2].text, 'Ameen');
+        assert.ok(v2Params[3].text.includes('• Shirt 700 (Size 40) x 1 = ₹700.00'));
+        assert.ok(v2Params[3].text.includes('\u2028• Chino Trouser (Size 32) x 1 = ₹999.00'));
+
+        // 2) tax_invoice_v3 format: [customerGreeting, billNo, date, items, subtotal, discount, grandTotal, payment]
+        await messagingService.sendInvoiceMessage(db, invoicePayload, {
+            ...baseConfig,
+            metaTemplateName: 'tax_invoice_v3',
+        });
+        let v3Params = postedBodies[1].template.components.find(c => c.type === 'body').parameters;
+        assert.equal(v3Params.length, 8);
+        assert.equal(v3Params[0].text, 'Ameen (9876543210)');
+        assert.equal(v3Params[1].text, '2255');
+        assert.ok(v3Params[3].text.includes('• Shirt 700 (Size 40) x 1 = ₹700.00'));
+        assert.ok(v3Params[3].text.includes('\u2028• Chino Trouser (Size 32) x 1 = ₹999.00'));
+    } finally {
+        axios.post = origPost;
+    }
+});
+
+test('META_API sendInvoiceMessage sends 8 params by default and 9th reviewUrl param only when metaIncludeReviewParam is enabled', async () => {
+    const axios = require('axios');
+    const origPost = axios.post;
+    const postedBodies = [];
+    axios.post = async (_url, body) => {
+        postedBodies.push(body);
+        return { data: { messages: [{ id: `wamid.inv_${postedBodies.length}` }] } };
+    };
+
+    try {
+        const db = new MockDb();
+        const invoicePayload = {
+            saleId: 'sale-1',
+            billNo: '2255',
+            date: new Date('2026-11-12T10:00:00Z'),
+            customerName: 'Ameen',
+            customerPhone: '9876543210',
+            items: [{ name: 'Shirt 700', quantity: 1, sellingPrice: 700, total: 700 }],
+            subtotal: 700,
+            discount: 0,
+            grandTotal: 700,
+            paymentMethod: 'CASH',
+            reviewUrl: 'https://g.page/r/CesLwGKNl9K4EBI/review',
+        };
+
+        const baseConfig = {
+            enabled: true,
+            autoSend: false,
+            defaultChannel: 'WHATSAPP_FIRST',
+            includeStoreCredit: false,
+            includeShopDetails: false,
+            includeReviewLink: true,
+            defaultCountryCode: '91',
+            whatsappProvider: 'META_API',
+            metaPhoneNumberId: '1446804745184600',
+            metaAccessToken: 'fake-token',
+            metaTemplateName: 'tax_invoice',
+            metaLanguageCode: 'en_US',
+            smsProvider: 'DIRECT',
+        };
+
+        // 1) Default (metaIncludeReviewParam false/undefined): 8 parameters
+        await messagingService.sendInvoiceMessage(db, invoicePayload, baseConfig);
+        let bodyParams = postedBodies[0].template.components.find(c => c.type === 'body').parameters;
+        assert.equal(bodyParams.length, 8);
+
+        // 2) Enabled (metaIncludeReviewParam: true): 9 parameters with reviewUrl at index 8
+        await messagingService.sendInvoiceMessage(db, invoicePayload, {
+            ...baseConfig,
+            metaTemplateName: 'tax_invoice_v3',
+            metaIncludeReviewParam: true,
+        });
+        bodyParams = postedBodies[1].template.components.find(c => c.type === 'body').parameters;
+        assert.equal(bodyParams.length, 9);
+        assert.equal(bodyParams[8].text, 'https://g.page/r/CesLwGKNl9K4EBI/review');
+
+        // 3) Disabled master toggle (includeReviewLink: false): stays at 8 parameters
+        await messagingService.sendInvoiceMessage(db, invoicePayload, {
+            ...baseConfig,
+            includeReviewLink: false,
+            metaIncludeReviewParam: true,
+        });
+        bodyParams = postedBodies[2].template.components.find(c => c.type === 'body').parameters;
+        assert.equal(bodyParams.length, 8);
+    } finally {
+        axios.post = origPost;
+    }
+});
+
+test('buildInvoicePdfHtml renders itemized A4 invoice with QR code and escapes HTML', () => {
+    const html = invoicePdfService.buildInvoicePdfHtml({
+        billNo: '2256',
+        date: new Date('2026-11-26T14:00:00Z'),
+        shopName: 'ZAIN GENTS PALACE',
+        shopAddress: 'Chirammal Tower, Nileshwar',
+        shopPhone: '9037106449',
+        gstin: '32PVGPS0686J1ZV',
+        customerName: 'Rahul <VIP>',
+        customerPhone: '9847123456',
+        items: [
+            { name: 'Formal Shirt', variantInfo: 'Size 40', quantity: 1, sellingPrice: 1299, total: 1299 },
+            { name: 'Chino Trouser', variantInfo: 'Size 32', quantity: 1, sellingPrice: 1499, total: 1499 },
+        ],
+        subtotal: 2798,
+        discount: 200,
+        grandTotal: 2598,
+        paymentMethod: 'CASH',
+        activeStoreCreditBalance: 300,
+        activeStoreCreditCodes: ['CN-101'],
+        reviewUrl: 'https://g.page/r/CesLwGKNl9K4EBI/review',
+    });
+
+    assert.ok(html.includes('TAX INVOICE'));
+    assert.ok(html.includes('#2256'));
+    assert.ok(html.includes('Rahul &lt;VIP&gt;'));
+    assert.ok(!html.includes('Rahul <VIP>'));
+    assert.ok(html.includes('Formal Shirt'));
+    assert.ok(html.includes('Chino Trouser'));
+    assert.ok(html.includes('₹2598.00'));
+    assert.ok(html.includes('CN-101'));
+    assert.ok(html.includes('<svg '));
+});
+
+test('META_API sendInvoiceMessage uploads PDF document template and falls back cleanly on PDF error', async () => {
+    const axios = require('axios');
+    const origPost = axios.post;
+    const requests = [];
+    axios.post = async (url, body) => {
+        requests.push({ url, body });
+        if (String(url).endsWith('/media')) {
+            return { data: { id: 'media_pdf_999' } };
+        }
+        return { data: { messages: [{ id: `wamid.pdf_${requests.length}` }] } };
+    };
+
+    try {
+        const db = new MockDb();
+        const invoicePayload = {
+            saleId: 'sale-pdf-1',
+            billNo: '2256',
+            date: new Date('2026-11-26T14:00:00Z'),
+            customerName: 'Rahul',
+            customerPhone: '9847123456',
+            items: [{ name: 'Formal Shirt', quantity: 1, sellingPrice: 1299, total: 1299 }],
+            subtotal: 1299,
+            discount: 0,
+            grandTotal: 1299,
+            paymentMethod: 'CASH',
+        };
+
+        const pdfConfig = {
+            enabled: true,
+            autoSend: false,
+            defaultChannel: 'WHATSAPP_FIRST',
+            includeStoreCredit: false,
+            includeShopDetails: true,
+            includeReviewLink: true,
+            defaultCountryCode: '91',
+            whatsappProvider: 'META_API',
+            metaPhoneNumberId: '1446804745184600',
+            metaAccessToken: 'fake-token',
+            metaTemplateName: 'tax_invoice_v3',
+            metaLanguageCode: 'en_US',
+            metaSendInvoiceAsPdf: true,
+            metaPdfTemplateName: 'tax_invoice_pdf',
+            smsProvider: 'DIRECT',
+        };
+
+        // 1) Happy path: uploads PDF and sends document header + 5 body parameters
+        await messagingService.sendInvoiceMessage(db, invoicePayload, pdfConfig, {
+            generatePdf: async () => Buffer.from('%PDF-1.4 sample'),
+        });
+
+        assert.ok(requests[0].url.endsWith('/media'));
+        const metaMsg = requests[1].body;
+        assert.equal(metaMsg.template.name, 'tax_invoice_pdf');
+        const headerComp = metaMsg.template.components.find(c => c.type === 'header');
+        assert.equal(headerComp.parameters[0].type, 'document');
+        assert.equal(headerComp.parameters[0].document.id, 'media_pdf_999');
+        assert.equal(headerComp.parameters[0].document.filename, 'Zain_Gents_Palace_Invoice_2256.pdf');
+        const bodyParams = metaMsg.template.components.find(c => c.type === 'body').parameters;
+        assert.equal(bodyParams.length, 5);
+        assert.equal(bodyParams[0].text, 'Rahul (9847123456)');
+        assert.equal(bodyParams[1].text, '2256');
+        assert.equal(bodyParams[3].text, '1299.00');
+        assert.equal(bodyParams[4].text, 'CASH');
+
+        // 2) Failure path: generatePdf throws -> falls back to tax_invoice_v3 text template
+        await messagingService.sendInvoiceMessage(db, invoicePayload, pdfConfig, {
+            generatePdf: async () => {
+                throw new Error('Chromium printToPDF unavailable');
+            },
+        });
+        const fallbackMsg = requests[2].body;
+        assert.equal(fallbackMsg.template.name, 'tax_invoice_v3');
+        assert.equal(fallbackMsg.template.components.find(c => c.type === 'header'), undefined);
+        assert.equal(fallbackMsg.template.components.find(c => c.type === 'body').parameters.length, 8);
+    } finally {
+        axios.post = origPost;
+    }
+});
+
 

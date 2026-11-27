@@ -122,7 +122,7 @@ test('upgrade reverses full agreed credit once on a partial discounted bill',asy
  const request=payload([{variant:old,quantity:2}]);request.discount=100;request.grandTotal=1300;request.paidAmount=1300;request.payments[0].amount=1300;
  const result=await checkout(null,request);assert.equal(result.success,true,result.error);const original=result.data;
  const ex=await swap(original,old,fresh,{payment:100});await retime(1,[original,ex.replacementSale],[ex]);
- const totals=await report(1);assert.equal(totals.billedPaise,210000);assert.equal(totals.exchangeReversalPaise,70000);assert.equal(totals.netSalesPaise,140000);assert.equal(totals.knownCostPaise,90000);assert.equal(totals.grossProfitPaise,50000);assert.equal(totals.operatingProfitPaise,50000);assert.equal(totals.unresolvedExchangeBills,0);
+ const totals=await report(1);assert.equal(totals.billedPaise,220000);assert.equal(totals.exchangeReversalPaise,70000);assert.equal(totals.netSalesPaise,140000);assert.equal(totals.knownCostPaise,90000);assert.equal(totals.grossProfitPaise,50000);assert.equal(totals.operatingProfitPaise,50000);assert.equal(totals.unresolvedExchangeBills,0);
  assert.equal((await database.sale.findUnique({where:{id:original.id}})).grandTotal,1300);assert.equal(await stock(old.id),1);assert.equal(await stock(fresh.id),0);
  const rows=await database.$queryRawUnsafe('SELECT * FROM ExchangeRevenue WHERE exchangeId=?',ex.id);assert.equal(Number(rows[0].freshPaymentPaise),10000);assert.equal(Number(rows[0].returnedCreditPaise),70000);
  const insights=await load('electron/insights.service').getBusinessInsights(database,actor,new Date('2026-10-02T08:00:00Z'));assert.equal(insights.recentNetPaise,140000);assert.equal(insights.unresolvedExchangeBills,0);

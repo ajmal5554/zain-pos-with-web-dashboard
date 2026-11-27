@@ -31,10 +31,10 @@ test('expense renderer, preload, trusted IPC and drawer deletion guard use one c
         const owner=await db.user.create({data:{username:'expense-flow-owner',name:'Owner',password:'test-only',role:'ADMIN',isActive:true}});
         const cashier=await db.user.create({data:{username:'expense-flow-staff',name:'Staff',password:'test-only',role:'CASHIER',permManageCashDrawer:false,isActive:true}});
         const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),now=new Date().toISOString();
-        await db.$executeRawUnsafe('CREATE TABLE CashRegister (id TEXT PRIMARY KEY,date TEXT,status TEXT,openedAt TEXT)');
-        await db.$executeRawUnsafe('CREATE TABLE CashDrawerTx (id TEXT PRIMARY KEY,registerId TEXT,type TEXT,category TEXT,amount REAL,note TEXT,createdAt TEXT)');
-        await db.$executeRawUnsafe('INSERT INTO CashRegister VALUES (?, ?, ?, ?)', 'today',date,'OPEN',now);
-        await db.$executeRawUnsafe('INSERT INTO CashDrawerTx VALUES (?, ?, ?, ?, ?, ?, ?)', 'original','today','CASH_OUT','EXPENSE',100,'Tea',now);
+        await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS CashRegister (id TEXT PRIMARY KEY,date TEXT,status TEXT,openedAt TEXT)');
+        await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS CashDrawerTx (id TEXT PRIMARY KEY,registerId TEXT,type TEXT,category TEXT,amount REAL,note TEXT,createdAt TEXT)');
+        await db.$executeRawUnsafe('INSERT INTO CashRegister (id, date, status, openedAt) VALUES (?, ?, ?, ?)', 'today',date,'OPEN',now);
+        await db.$executeRawUnsafe('INSERT INTO CashDrawerTx (id, registerId, type, category, amount, note, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)', 'original','today','CASH_OUT','EXPENSE',100,'Tea',now);
         const handlers=new Map(),backend=load('electron/expenses.service');
         const context={...backend,prisma:db,resolveElectronSessionUser:auth.resolveElectronSessionUser,PermissionMiddleware:load('electron/permission.service').PermissionMiddleware,
             ipcMain:{handle:(name,handler)=>handlers.set(name,handler)},getUserPermissions:async()=>owner,validateIpcRequest:()=>{throw new Error('Untrusted identity path used');},logger:{warn(){},error(){}},Error,console,require,Date};

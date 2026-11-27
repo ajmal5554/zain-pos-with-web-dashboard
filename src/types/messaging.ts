@@ -9,6 +9,7 @@ export interface MessagingConfig {
     defaultChannel: MessagingStrategy;
     includeStoreCredit: boolean;
     includeShopDetails: boolean;
+    includeReviewLink?: boolean;
     defaultCountryCode: string; // e.g. "91"
 
     // WhatsApp
@@ -18,6 +19,9 @@ export interface MessagingConfig {
     metaAccessToken?: string;
     metaTemplateName?: string;
     metaLanguageCode?: string;
+    metaIncludeReviewParam?: boolean;
+    metaSendInvoiceAsPdf?: boolean;
+    metaPdfTemplateName?: string;
 
     // Auto-Reply & Cloud Webhook
     autoReplyEnabled?: boolean;
@@ -54,10 +58,14 @@ export const DEFAULT_MESSAGING_CONFIG: MessagingConfig = {
     defaultChannel: 'WHATSAPP_FIRST',
     includeStoreCredit: true,
     includeShopDetails: true,
+    includeReviewLink: true,
     defaultCountryCode: '91',
     whatsappProvider: 'DIRECT',
-    metaTemplateName: 'tax_invoice',
+    metaTemplateName: 'tax_invoice_v2',
     metaLanguageCode: 'en_US',
+    metaIncludeReviewParam: false,
+    metaSendInvoiceAsPdf: false,
+    metaPdfTemplateName: 'tax_invoice_pdf',
     autoReplyEnabled: true,
     autoReplyForwardPhone: '9037106449',
     autoReplyMessage:
@@ -99,6 +107,7 @@ export interface InvoiceMessagePayload {
     shopAddress?: string;
     shopPhone?: string;
     gstin?: string;
+    reviewUrl?: string;
 
     // Delivery controls
     forceChannel?: MessagingChannel;

@@ -69,30 +69,23 @@ export function buildInvoiceMessageWhatsApp(payload: InvoiceMessagePayload): str
     const shopName = payload.shopName || 'ZAIN GENTS PALACE';
     const lines: string[] = [];
 
-    lines.push(`*${shopName}*`);
-    if (payload.shopAddress) {
-        lines.push(payload.shopAddress.replace(/\n+/g, ', '));
-    }
-    const metaParts: string[] = [];
-    if (payload.shopPhone) metaParts.push(`Ph: ${payload.shopPhone}`);
-    if (payload.gstin) metaParts.push(`GSTIN: ${payload.gstin}`);
-    if (metaParts.length > 0) {
-        lines.push(metaParts.join(' | '));
-    }
-    lines.push('────────────────────────');
-    lines.push(`*TAX INVOICE #${payload.billNo}*`);
+    const customerName = payload.customerName?.trim();
+    const isWalkIn = !customerName || customerName.toLowerCase() === 'walk-in customer';
+    const customerGreeting = isWalkIn
+        ? (payload.customerPhone ? `Customer (${payload.customerPhone})` : 'Valued Customer')
+        : (payload.customerPhone ? `${customerName} (${payload.customerPhone})` : customerName);
+
+    lines.push(`Hey ${customerGreeting}! 👋`);
+    lines.push(`Thank you for shopping at *${shopName}*. Here is your tax invoice:`);
+    lines.push('');
+    lines.push(`🧾 *TAX INVOICE #${payload.billNo}*`);
     lines.push(`Date: ${formatReadableDate(payload.date)}`);
-    if (payload.customerName && payload.customerName.toLowerCase() !== 'walk-in customer') {
-        lines.push(`Customer: ${payload.customerName} (${payload.customerPhone})`);
-    } else {
-        lines.push(`Customer: ${payload.customerPhone}`);
-    }
     lines.push('────────────────────────');
 
     lines.push('*PURCHASED ITEMS:*');
-    (payload.items || []).forEach((item, index) => {
+    (payload.items || []).forEach((item) => {
         const variantSuffix = item.variantInfo ? ` (${item.variantInfo})` : '';
-        const itemLine = `${index + 1}. ${item.name}${variantSuffix} x ${item.quantity} = ₹${Number(item.total).toFixed(2)}`;
+        const itemLine = `• ${item.name}${variantSuffix} x ${item.quantity} = ₹${Number(item.total).toFixed(2)}`;
         lines.push(itemLine);
     });
 
@@ -133,8 +126,24 @@ export function buildInvoiceMessageWhatsApp(payload: InvoiceMessagePayload): str
         lines.push(`_(You have ₹${payload.activeStoreCreditBalance.toFixed(2)} available to redeem on your next visit!)_`);
     }
 
+    const cleanReviewUrl = payload.reviewUrl?.trim();
+    if (cleanReviewUrl) {
+        lines.push('────────────────────────');
+        lines.push('Enjoyed shopping with us? Please leave us a quick Google review:');
+        lines.push(`👉 ${cleanReviewUrl}`);
+    }
+
     lines.push('────────────────────────');
-    lines.push('Thank you for shopping with us! Visit again.');
+    if (payload.shopAddress) {
+        lines.push(`📍 ${payload.shopAddress.replace(/\n+/g, ', ')}`);
+    }
+    const metaParts: string[] = [];
+    if (payload.shopPhone) metaParts.push(`Ph: ${payload.shopPhone}`);
+    if (payload.gstin) metaParts.push(`GSTIN: ${payload.gstin}`);
+    if (metaParts.length > 0) {
+        lines.push(metaParts.join(' | '));
+    }
+    lines.push('Visit again!');
 
     return lines.join('\n');
 }

@@ -33,12 +33,12 @@ test('expenses: drawer projection, classifications, corrections, cash conservati
         const now=new Date().toISOString(),date=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
         const previous=new Date(Date.parse(date)-86400000).toISOString().slice(0,10);
         const filter={from:previous,to:date,status:'ALL',paymentSource:'ALL',page:1};
-        await db.$executeRawUnsafe('CREATE TABLE CashRegister (id TEXT PRIMARY KEY,date TEXT NOT NULL,status TEXT,openedAt TEXT,closingActual REAL)');
-        await db.$executeRawUnsafe('CREATE TABLE CashDrawerTx (id TEXT PRIMARY KEY,registerId TEXT,type TEXT,category TEXT,amount REAL,note TEXT,createdAt TEXT)');
-        await db.$executeRawUnsafe('CREATE TABLE PurchasePayment (id TEXT PRIMARY KEY,drawerTxId TEXT)');
-        await db.$executeRawUnsafe('INSERT INTO CashRegister VALUES (?, ?, ?, ?, ?)', 'today',date,'OPEN',now,null);
-        await db.$executeRawUnsafe('INSERT INTO CashRegister VALUES (?, ?, ?, ?, ?)', 'past',previous,'CLOSED',now,1234);
-        async function cash(id,category,amount=100,type='CASH_OUT',register='today'){await db.$executeRawUnsafe('INSERT INTO CashDrawerTx VALUES (?, ?, ?, ?, ?, ?, ?)',id,register,type,category,amount,id,now);}
+        await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS CashRegister (id TEXT PRIMARY KEY,date TEXT NOT NULL,status TEXT,openedAt TEXT,closingActual REAL)');
+        await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS CashDrawerTx (id TEXT PRIMARY KEY,registerId TEXT,type TEXT,category TEXT,amount REAL,note TEXT,createdAt TEXT)');
+        await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS PurchasePayment (id TEXT PRIMARY KEY,drawerTxId TEXT)');
+        await db.$executeRawUnsafe('INSERT INTO CashRegister (id, date, status, openedAt, closingActual) VALUES (?, ?, ?, ?, ?)', 'today',date,'OPEN',now,null);
+        await db.$executeRawUnsafe('INSERT INTO CashRegister (id, date, status, openedAt, closingActual) VALUES (?, ?, ?, ?, ?)', 'past',previous,'CLOSED',now,1234);
+        async function cash(id,category,amount=100,type='CASH_OUT',register='today'){await db.$executeRawUnsafe('INSERT INTO CashDrawerTx (id, registerId, type, category, amount, note, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)',id,register,type,category,amount,id,now);}
         await cash('tea','EXPENSE',100);await cash('freight','FREIGHT',200);await cash('fees','MUNICIPALITY',300);
         await cash('home','OWNER_WITHDRAWAL',10000);await cash('float','CHANGE_FLOAT',100);await cash('topup','TOP_UP',500,'CASH_IN');
         await cash('supplier-new','SUPPLIER_PAYMENT',1000);await cash('supplier-old','EXPENSE',400);await cash('customer-refund','REFUND',700);

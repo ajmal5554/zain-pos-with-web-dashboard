@@ -365,3 +365,38 @@ model WhatsAppDispatchStatus {
   @@index([updatedAt])
   @@map("whatsapp_dispatch_statuses")
 }
+
+model SocialQueueItem {
+  id              String             @id @default(uuid())
+  category        String
+  fabric          String
+  sizes           String             @default("")
+  caption         String
+  targetFacebook  Boolean            @default(true) @map("target_facebook")
+  targetInstagram Boolean            @default(true) @map("target_instagram")
+  scheduledFor    DateTime           @map("scheduled_for")
+  status          String             @default("QUEUED") // 'QUEUED' | 'PUBLISHING' | 'PUBLISHED' | 'PARTIAL' | 'FAILED' | 'CANCELLED'
+  fbPostId        String?            @map("fb_post_id")
+  igMediaId       String?            @map("ig_media_id")
+  error           String?
+  publishedAt     DateTime?          @map("published_at")
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
+  media           SocialMediaAsset[]
+
+  @@index([status, scheduledFor])
+  @@map("social_queue_items")
+}
+
+model SocialMediaAsset {
+  id          String          @id @default(uuid())
+  postId      String          @map("post_id")
+  post        SocialQueueItem @relation(fields: [postId], references: [id], onDelete: Cascade)
+  sortOrder   Int             @default(0) @map("sort_order")
+  mimeType    String          @default("image/jpeg") @map("mime_type")
+  imageBase64 String          @map("image_base64")
+  createdAt   DateTime        @default(now()) @map("created_at")
+
+  @@index([postId, sortOrder])
+  @@map("social_media_assets")
+}

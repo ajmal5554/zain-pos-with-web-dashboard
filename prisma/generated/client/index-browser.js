@@ -361,47 +361,27 @@ exports.Prisma.SyncQueueScalarFieldEnum = {
   updatedAt: 'updatedAt'
 };
 
-exports.Prisma.CashTransactionScalarFieldEnum = {
+exports.Prisma.CashRegisterScalarFieldEnum = {
   id: 'id',
+  date: 'date',
+  openedAt: 'openedAt',
+  closedAt: 'closedAt',
+  openingFloat: 'openingFloat',
+  closingExpected: 'closingExpected',
+  closingActual: 'closingActual',
+  difference: 'difference',
+  status: 'status',
+  notes: 'notes'
+};
+
+exports.Prisma.CashDrawerTxScalarFieldEnum = {
+  id: 'id',
+  registerId: 'registerId',
   type: 'type',
   category: 'category',
   amount: 'amount',
-  recipient: 'recipient',
-  notes: 'notes',
-  voucherNo: 'voucherNo',
-  paymentMethod: 'paymentMethod',
-  userId: 'userId',
-  registerSessionId: 'registerSessionId',
-  createdAt: 'createdAt',
-  updatedAt: 'updatedAt',
-  isSynced: 'isSynced',
-  lastSyncedAt: 'lastSyncedAt'
-};
-
-exports.Prisma.CashRegisterSessionScalarFieldEnum = {
-  id: 'id',
-  sessionDate: 'sessionDate',
-  openedAt: 'openedAt',
-  closedAt: 'closedAt',
-  status: 'status',
-  openingFloat: 'openingFloat',
-  cashSales: 'cashSales',
-  cashIn: 'cashIn',
-  expenses: 'expenses',
-  ownerWithdrawals: 'ownerWithdrawals',
-  cashRefunds: 'cashRefunds',
-  expectedCash: 'expectedCash',
-  actualCash: 'actualCash',
-  difference: 'difference',
-  closingNotes: 'closingNotes',
-  carriedForwardCash: 'carriedForwardCash',
-  finalTakenHomeCash: 'finalTakenHomeCash',
-  openedBy: 'openedBy',
-  closedBy: 'closedBy',
-  createdAt: 'createdAt',
-  updatedAt: 'updatedAt',
-  isSynced: 'isSynced',
-  lastSyncedAt: 'lastSyncedAt'
+  note: 'note',
+  createdAt: 'createdAt'
 };
 
 exports.Prisma.SortOrder = {
@@ -435,8 +415,8 @@ exports.Prisma.ModelName = {
   Setting: 'Setting',
   PrinterConfig: 'PrinterConfig',
   SyncQueue: 'SyncQueue',
-  CashTransaction: 'CashTransaction',
-  CashRegisterSession: 'CashRegisterSession'
+  CashRegister: 'CashRegister',
+  CashDrawerTx: 'CashDrawerTx'
 };
 
 /**

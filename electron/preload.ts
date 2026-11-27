@@ -53,6 +53,8 @@ const api = {
             ipcRenderer.invoke('sales:updatePayment', data),
         updateSale: (data: { saleId: string, saleData: any, userId: string }) =>
             ipcRenderer.invoke('sales:updateSale', data),
+        updateCustomer: (data: { saleId: string, customerName?: string, customerPhone?: string, userId: string }) =>
+            ipcRenderer.invoke('sales:updateCustomer', data),
         exchange: (data: any) => ipcRenderer.invoke('sales:exchange', data),
         refund: (data: any) => ipcRenderer.invoke('sales:refund', data),
         getReturnStockOptions: (input: { sourceVariantId: string; search?: string }) => ipcRenderer.invoke('sales:getReturnStockOptions', input),
@@ -267,6 +269,11 @@ const api = {
             ipcRenderer.on('whatsapp:openInboxThread', listener);
             return () => ipcRenderer.removeListener('whatsapp:openInboxThread', listener);
         },
+    },
+
+    social: {
+        request: (args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) =>
+            ipcRenderer.invoke('social:request', args),
     },
 
     customers: {

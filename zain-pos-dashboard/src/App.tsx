@@ -15,6 +15,7 @@ import ForecastingPage from './pages/Forecasting';
 import UsersPage from './pages/Users';
 import PermissionsPage from './pages/Permissions';
 import SettingsPage from './pages/Settings';
+import SocialAutoPostPage from './pages/SocialAutoPost';
 import './index.css';
 
 function AppBootScreen() {
@@ -100,6 +101,16 @@ function AppRoutes() {
           <PrivateRoute>
             <DashboardLayout>
               <CustomersPage />
+            </DashboardLayout>
+          </PrivateRoute>
+        }
+      />
+      <Route
+        path="/social"
+        element={
+          <PrivateRoute>
+            <DashboardLayout>
+              <SocialAutoPostPage />
             </DashboardLayout>
           </PrivateRoute>
         }

@@ -95,6 +95,7 @@ export function initBrowserBridge() {
             getSaleById: (saleId: string) => callIpc('sales:getSaleById', { saleId }),
             updatePayment: (data: any) => callIpc('sales:updatePayment', data),
             updateSale: (data: any) => callIpc('sales:updateSale', data),
+            updateCustomer: (data: any) => callIpc('sales:updateCustomer', data),
             exchange: (data: any) => callIpc('sales:exchange', data),
             refund: (data: any) => callIpc('sales:refund', data),
             getExchangeDetails: (data: any) => callIpc('sales:getExchangeDetails', data),

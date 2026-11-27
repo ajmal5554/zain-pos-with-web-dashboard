@@ -60,6 +60,7 @@ async function sendViaMetaWhatsApp(
         parameters?: string[];
         languageCode?: string;
         headerImage?: { id?: string; link?: string };
+        headerDocument?: { id?: string; link?: string; filename?: string };
         carouselCards?: Array<{
             cardIndex: number;
             mediaId: string;
@@ -88,29 +89,31 @@ async function sendViaMetaWhatsApp(
         const components: any[] = [];
         const hasCarousel = Boolean(templateOptions?.carouselCards && templateOptions.carouselCards.length > 0);
 
-        // Header image support (single image / collage campaigns)
-        if (!hasCarousel && templateOptions?.headerImage) {
-            if (templateOptions.headerImage.id) {
-                components.push({
-                    type: 'header',
-                    parameters: [
-                        {
-                            type: 'image',
-                            image: { id: templateOptions.headerImage.id },
-                        },
-                    ],
-                });
-            } else if (templateOptions.headerImage.link) {
-                components.push({
-                    type: 'header',
-                    parameters: [
-                        {
-                            type: 'image',
-                            image: { link: templateOptions.headerImage.link },
-                        },
-                    ],
-                });
-            }
+        // Header media support (document PDF invoices or single image/collage campaigns)
+        const headerParam = templateOptions?.headerDocument
+            ? {
+                  type: 'document',
+                  document: {
+                      ...(templateOptions.headerDocument.id
+                          ? { id: templateOptions.headerDocument.id }
+                          : { link: templateOptions.headerDocument.link }),
+                      filename: templateOptions.headerDocument.filename || 'Tax_Invoice.pdf',
+                  },
+              }
+            : templateOptions?.headerImage
+              ? {
+                    type: 'image',
+                    image: templateOptions.headerImage.id
+                        ? { id: templateOptions.headerImage.id }
+                        : { link: templateOptions.headerImage.link },
+                }
+              : null;
+
+        if (!hasCarousel && headerParam) {
+            components.push({
+                type: 'header',
+                parameters: [headerParam],
+            });
         }
 
         const params = templateOptions?.parameters;
@@ -431,7 +434,11 @@ async function sendWhatsAppViaProvider(
     phone: string,
     text: string,
     config: MessagingConfig,
-    templateOptions?: { templateName?: string; parameters?: string[] }
+    templateOptions?: {
+        templateName?: string;
+        parameters?: string[];
+        headerDocument?: { id?: string; link?: string; filename?: string };
+    }
 ): Promise<{ provider: string; messageId?: string; directUrl?: string }> {
     const norm = normalizePhoneNumber(phone, config.defaultCountryCode);
 
@@ -604,13 +611,16 @@ export async function updateCustomerWhatsAppStatus(db: any, phone: string, hasWh
     }
 }
 
+export type InvoicePdfGenerator = (payload: InvoiceMessagePayload) => Promise<Buffer | null>;
+
 /**
  * Main dispatcher: Send invoice message to customer with smart WhatsApp -> SMS fallback
  */
 export async function sendInvoiceMessage(
     db: any,
     payload: InvoiceMessagePayload,
-    config: MessagingConfig = DEFAULT_MESSAGING_CONFIG
+    config: MessagingConfig = DEFAULT_MESSAGING_CONFIG,
+    options?: { generatePdf?: InvoicePdfGenerator }
 ): Promise<MessageResult> {
     if (!payload.customerPhone || !payload.customerPhone.trim()) {
         return {
@@ -714,24 +724,79 @@ export async function sendInvoiceMessage(
 
     // Primary Channel is WhatsApp
     try {
-        const itemsSummary = (payload.items || [])
-            .map((it, idx) => `${idx + 1}. ${it.name}${it.variantInfo ? ` (${it.variantInfo})` : ''} x ${it.quantity} = ₹${it.total.toFixed(2)}`)
-            .join(' | ') || '1 item';
+        const customerName = payload.customerName?.trim();
+        const isWalkIn = !customerName || customerName.toLowerCase() === 'walk-in customer';
+        const customerGreeting = isWalkIn
+            ? (payload.customerPhone ? `Customer (${payload.customerPhone})` : 'Valued Customer')
+            : (payload.customerPhone ? `${customerName} (${payload.customerPhone})` : customerName);
 
-        const templateParams: string[] = [
-            String(payload.billNo),
-            formatReadableDate(payload.date || new Date()),
-            payload.customerName || 'Walk-in Customer',
-            itemsSummary,
-            payload.subtotal.toFixed(2),
-            (payload.discount || 0).toFixed(2),
-            payload.grandTotal.toFixed(2),
-            (payload.paymentMethod || 'CASH').toUpperCase(),
-        ];
+        const itemsLines = (payload.items || []).map((it) => {
+            const variantSuffix = it.variantInfo ? ` (${it.variantInfo})` : '';
+            return `• ${it.name}${variantSuffix} x ${it.quantity} = ₹${it.total.toFixed(2)}`;
+        });
+        const itemsSummary = itemsLines.join('\u2028') || '• 1 item';
+
+        const formattedDate = formatReadableDate(payload.date || new Date());
+        const paymentUpper = (payload.paymentMethod || 'CASH').toUpperCase();
+        const activeTemplateName = config.metaTemplateName || 'tax_invoice_v2';
+        const isV3 = activeTemplateName === 'tax_invoice_v3';
+
+        const cleanReviewUrl = payload.reviewUrl?.trim();
+        let dispatchedTemplateName = activeTemplateName;
+        let headerDocument: { id: string; filename: string } | undefined;
+
+        let templateParams: string[] = isV3
+            ? [
+                customerGreeting,
+                String(payload.billNo),
+                formattedDate,
+                itemsSummary,
+                payload.subtotal.toFixed(2),
+                (payload.discount || 0).toFixed(2),
+                payload.grandTotal.toFixed(2),
+                paymentUpper,
+            ]
+            : [
+                String(payload.billNo),
+                formattedDate,
+                payload.customerName || 'Walk-in Customer',
+                itemsSummary,
+                payload.subtotal.toFixed(2),
+                (payload.discount || 0).toFixed(2),
+                payload.grandTotal.toFixed(2),
+                paymentUpper,
+            ];
+
+        if (config.whatsappProvider === 'META_API' && config.metaSendInvoiceAsPdf === true && options?.generatePdf) {
+            try {
+                const pdfBuffer = await options.generatePdf(payload);
+                if (pdfBuffer && pdfBuffer.length > 0) {
+                    const safeBillNo = String(payload.billNo || 'Invoice').replace(/[^a-zA-Z0-9_-]+/g, '_');
+                    const pdfFilename = `Zain_Gents_Palace_Invoice_${safeBillNo}.pdf`;
+                    const mediaId = await uploadWhatsAppMedia(pdfBuffer, 'application/pdf', pdfFilename, config);
+                    headerDocument = { id: mediaId, filename: pdfFilename };
+                    dispatchedTemplateName = config.metaPdfTemplateName || 'tax_invoice_pdf';
+                    templateParams = [
+                        customerGreeting,
+                        String(payload.billNo),
+                        formattedDate,
+                        payload.grandTotal.toFixed(2),
+                        paymentUpper,
+                    ];
+                }
+            } catch (pdfErr: any) {
+                console.warn('PDF invoice generation/upload failed; falling back to text template:', pdfErr?.message || pdfErr);
+            }
+        }
+
+        if (config.metaIncludeReviewParam === true && config.includeReviewLink !== false && cleanReviewUrl) {
+            templateParams.push(cleanReviewUrl);
+        }
 
         const waRes = await sendWhatsAppViaProvider(payload.customerPhone, waText, config, {
-            templateName: config.metaTemplateName || 'tax_invoice',
+            templateName: dispatchedTemplateName,
             parameters: templateParams,
+            headerDocument,
         });
 
         await logMessage(db, {
@@ -752,7 +817,7 @@ export async function sendInvoiceMessage(
                 {
                     waMessageId: waRes.messageId,
                     recipientPhone: payload.customerPhone,
-                    templateName: config.metaTemplateName || 'tax_invoice',
+                    templateName: dispatchedTemplateName,
                 },
             ]);
         }
@@ -1654,5 +1719,43 @@ export async function markCloudConversationRead(db: any, phone: string): Promise
         return true;
     } catch {
         return false;
+    }
+}
+
+/**
+ * Proxy authenticated Social Auto-Post requests between Desktop POS and Render Cloud API.
+ */
+export async function socialCloudRequest(
+    db: any,
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    endpointPath: string,
+    body?: any
+): Promise<{ success: boolean; data?: any; apiUrl?: string; error?: string }> {
+    const { apiUrl, syncSecret } = await getCloudApiConnection(db);
+    if (!apiUrl || !syncSecret) {
+        return { success: false, error: 'Cloud API URL or sync secret is not configured.' };
+    }
+
+    const normalizedPath = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
+    try {
+        const res = await axios({
+            method,
+            url: `${apiUrl}/api/social${normalizedPath}`,
+            data: method === 'GET' ? undefined : body,
+            headers: { 'x-sync-secret': syncSecret },
+            timeout: 30000,
+        });
+        return {
+            success: Boolean(res.data?.success ?? true),
+            data: res.data?.data ?? res.data,
+            apiUrl,
+            error: res.data?.error,
+        };
+    } catch (err: any) {
+        return {
+            success: false,
+            apiUrl,
+            error: err.response?.data?.error || err.message || 'Social Auto-Post cloud request failed.',
+        };
     }
 }

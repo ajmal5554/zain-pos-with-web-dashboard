@@ -79,9 +79,9 @@ test('purchase corrections, supplier returns, cancellation and actual refunds pr
         await t.test('refund into the drawer creates one cash-in entry and checks the open register',async()=>{
             const cash={...refund,operationId:randomUUID(),amount:3500,mode:'CASH_DRAWER',reason:'Supplier cash refund received'};
             await assert.rejects(adjust.refundPurchase(db,cash,user),/Open today/);
-            await db.$executeRawUnsafe('CREATE TABLE CashRegister (id TEXT PRIMARY KEY,date TEXT,status TEXT,openedAt TEXT)');
-            await db.$executeRawUnsafe('CREATE TABLE CashDrawerTx (id TEXT PRIMARY KEY,registerId TEXT,type TEXT,category TEXT,amount REAL,note TEXT,createdAt TEXT)');
-            await db.$executeRawUnsafe('INSERT INTO CashRegister VALUES (?, ?, ?, ?)',randomUUID(),core.today(),'OPEN',new Date().toISOString());
+            await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS CashRegister (id TEXT PRIMARY KEY,date TEXT,status TEXT,openedAt TEXT)');
+            await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS CashDrawerTx (id TEXT PRIMARY KEY,registerId TEXT,type TEXT,category TEXT,amount REAL,note TEXT,createdAt TEXT)');
+            await db.$executeRawUnsafe('INSERT INTO CashRegister (id, date, status, openedAt) VALUES (?, ?, ?, ?)',randomUUID(),core.today(),'OPEN',new Date().toISOString());
             await adjust.refundPurchase(db,cash,user);await adjust.refundPurchase(db,cash,user);
             const rows=await db.$queryRawUnsafe('SELECT * FROM CashDrawerTx');assert.equal(rows.length,1);assert.equal(rows[0].type,'CASH_IN');assert.equal(rows[0].amount,3500);
             state=await core.purchaseDetail(db,{id:received.id},user);assert.equal(state.paidPaise,0);assert.equal(state.creditDuePaise,0);

@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { GripVertical, Trash2, Type, Image as ImageIcon, Layout, AlignLeft, AlignCenter, AlignRight, Bold, RotateCcw, CreditCard, Menu, DollarSign, Percent, Hash, Download, Upload } from 'lucide-react';
+import { GripVertical, Trash2, Type, Image as ImageIcon, Layout, AlignLeft, AlignCenter, AlignRight, Bold, RotateCcw, CreditCard, Menu, DollarSign, Percent, Hash, Download, Upload, QrCode } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
@@ -19,7 +19,7 @@ interface ReceiptDesignerProps {
 
 export interface ReceiptBlock {
     id: string;
-    type: 'logo' | 'text' | 'header' | 'bill_info' | 'divider' | 'items_table' | 'totals' | 'footer' | 'spacer' |
+    type: 'logo' | 'text' | 'header' | 'bill_info' | 'divider' | 'items_table' | 'totals' | 'footer' | 'spacer' | 'qr_code' |
     'header_row_1' | 'shop_title' | 'section_shop_title' | 'shop_details' | 'user_line' | 'grand_total' | 'item_count' | 'amount_words' | 'tax_breakdown' | 'totals';
     content?: string;
     styles: {
@@ -35,6 +35,8 @@ export interface ReceiptBlock {
         showRateSubline?: boolean;
         showMRP?: boolean;
         fontFamily?: string;
+        qrSize?: number;
+        qrUrl?: string;
     };
     visible: boolean;
 }
@@ -51,6 +53,7 @@ const DEFAULT_LAYOUT: ReceiptBlock[] = [
     { id: '9', type: 'totals', visible: true, styles: { align: 'right', fontSize: 11 } },
     { id: '10', type: 'divider', visible: true, styles: { marginTop: 5, marginBottom: 5 } },
     { id: '11', type: 'footer', content: 'Thank You! Visit Again', visible: true, styles: { align: 'center', fontSize: 11, marginBottom: 10 } },
+    { id: '13', type: 'qr_code', content: 'Enjoyed shopping with us?\nScan to leave a Google Review', visible: true, styles: { align: 'center', fontSize: 10, qrSize: 104, marginTop: 6, marginBottom: 8 } },
     { id: '12', type: 'text', content: 'Authorised Signatory', visible: true, styles: { align: 'right', fontSize: 11, marginTop: 20 } }
 ];
 
@@ -97,6 +100,7 @@ const getBlockIcon = (type: string) => {
         case 'item_count': return <Hash className="w-4 h-4 text-gray-600" />;
         case 'amount_words': return <Type className="w-4 h-4 text-indigo-500" />;
         case 'divider': return <div className="w-4 border-b border-dashed border-gray-400" />;
+        case 'qr_code': return <QrCode className="w-4 h-4 text-emerald-600" />;
         default: return <Layout className="w-4 h-4 text-gray-400" />;
     }
 };
@@ -141,6 +145,7 @@ export const ReceiptDesigner: React.FC<ReceiptDesignerProps> = ({ printerSetting
             shopName: shopDetails.shopName || 'YOUR SHOP NAME',
             shopAddress: shopDetails.address || '',
             shopPhone: shopDetails.phone || '',
+            shopEmail: (shopDetails as any).email || 'shop@example.com',
             gstin: shopDetails.gstin || '',
             customerName: 'Walk-in',
             items: [
@@ -158,6 +163,7 @@ export const ReceiptDesigner: React.FC<ReceiptDesignerProps> = ({ printerSetting
             payments: [{ paymentMode: 'CASH', amount: 2400 }],
             userName: 'Admin',
             logo: (shopDetails as any).logo || '',
+            reviewUrl: (shopDetails as any).reviewUrl || '',
         };
 
         setPreviewHtml(generateReceiptHtml(previewData, blocks, printerConfig, { interactive: true, selectedBlockId: selectedBlock?.id || undefined }));
@@ -325,8 +331,14 @@ export const ReceiptDesigner: React.FC<ReceiptDesignerProps> = ({ printerSetting
         const newBlock: ReceiptBlock = {
             id: Date.now().toString(),
             type,
-            content: type === 'text' ? 'New Text' : '',
-            styles: { align: 'center', fontSize: 10, bold: false },
+            content: type === 'text'
+                ? 'New Text'
+                : type === 'qr_code'
+                    ? 'Enjoyed shopping with us?\nScan to leave a Google Review'
+                    : '',
+            styles: type === 'qr_code'
+                ? { align: 'center', fontSize: 10, bold: false, qrSize: 104, marginTop: 6, marginBottom: 8 }
+                : { align: 'center', fontSize: 10, bold: false },
             visible: true
         };
         setBlocks([...blocks, newBlock]);
@@ -348,7 +360,9 @@ export const ReceiptDesigner: React.FC<ReceiptDesignerProps> = ({ printerSetting
             'showRate' in updates ||
             'showRateSubline' in updates ||
             'showMRP' in updates ||
-            'fontFamily' in updates
+            'fontFamily' in updates ||
+            'qrSize' in updates ||
+            'qrUrl' in updates
         ) {
             updatedBlock = { ...selectedBlock, styles: { ...selectedBlock.styles, ...updates } };
         } else {
@@ -396,6 +410,7 @@ export const ReceiptDesigner: React.FC<ReceiptDesignerProps> = ({ printerSetting
                             ?.replace(/{{shopName}}/g, shopDetails.shopName || 'Shop Name')
                             .replace(/{{address}}/g, shopDetails.address || 'Address')
                             .replace(/{{phone}}/g, shopDetails.phone || 'Phone')
+                            .replace(/{{email}}/g, (shopDetails as any).email || 'shop@example.com')
                             .replace(/{{gstin}}/g, shopDetails.gstin || 'GSTIN')}
                     </div>
                 );
@@ -536,6 +551,7 @@ export const ReceiptDesigner: React.FC<ReceiptDesignerProps> = ({ printerSetting
                         <Button variant="secondary" size="sm" onClick={() => addBlock('text')} className="justify-start"><Type className="w-4 h-4 mr-2" /> Text</Button>
                         <Button variant="secondary" size="sm" onClick={() => addBlock('divider')} className="justify-start"><div className="w-4 border-b border-dashed border-gray-500 mr-2"></div> Divider</Button>
                         <Button variant="secondary" size="sm" onClick={() => addBlock('logo')} className="justify-start"><ImageIcon className="w-4 h-4 mr-2" /> Logo</Button>
+                        <Button variant="secondary" size="sm" onClick={() => addBlock('qr_code')} className="justify-start"><QrCode className="w-4 h-4 mr-2" /> Review QR</Button>
                         <Button variant="secondary" size="sm" onClick={() => addBlock('spacer')} className="justify-start"><div className="w-4 h-4 mr-2 border border-dashed border-gray-400"></div> Spacer</Button>
                     </div>
                 </div>
@@ -601,7 +617,41 @@ export const ReceiptDesigner: React.FC<ReceiptDesignerProps> = ({ printerSetting
                             <div>
                                 <label className="text-xs font-bold text-gray-500 uppercase">Content</label>
                                 <textarea className="input w-full h-20 text-sm" value={selectedBlock.content} onChange={(e) => updateSelectedBlock({ content: e.target.value })} />
-                                <p className="text-[10px] text-gray-400 mt-1">Shortcodes: {"{{shopName}}"}, {"{{address}}"}, {"{{phone}}"}, {"{{gstin}}"}</p>
+                                <p className="text-[10px] text-gray-400 mt-1">Shortcodes: {"{{shopName}}"}, {"{{address}}"}, {"{{phone}}"}, {"{{email}}"}, {"{{gstin}}"}</p>
+                            </div>
+                        )}
+
+                        {selectedBlock.type === 'qr_code' && (
+                            <div className="space-y-3 p-3 rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900">
+                                <div>
+                                    <label className="text-xs font-bold text-gray-500 uppercase">Caption Text</label>
+                                    <textarea
+                                        className="input w-full h-16 text-sm mt-1"
+                                        value={selectedBlock.content || ''}
+                                        onChange={(e) => updateSelectedBlock({ content: e.target.value })}
+                                        placeholder="Scan to leave a Google Review"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="text-xs font-bold text-gray-500 uppercase">QR Size (px)</label>
+                                    <Input
+                                        type="number"
+                                        min={64}
+                                        max={200}
+                                        value={selectedBlock.styles.qrSize || 104}
+                                        onChange={(e) => updateSelectedBlock({ qrSize: parseInt(e.target.value, 10) || 104 })}
+                                    />
+                                </div>
+                                <div>
+                                    <label className="text-xs font-bold text-gray-500 uppercase">Custom URL (Optional)</label>
+                                    <Input
+                                        type="url"
+                                        value={selectedBlock.styles.qrUrl || ''}
+                                        onChange={(e) => updateSelectedBlock({ qrUrl: e.target.value })}
+                                        placeholder="Uses Shop Info Google Review Link"
+                                    />
+                                    <p className="text-[10px] text-gray-400 mt-1">Leave blank to automatically use the Google Review Link from Settings → Shop Info.</p>
+                                </div>
                             </div>
                         )}
 

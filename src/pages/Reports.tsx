@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { FileText, FileSpreadsheet, List, LayoutGrid, Calendar, Hash, ShieldAlert } from 'lucide-react';
+import { FileText, FileSpreadsheet, List, LayoutGrid, Calendar, ShieldAlert } from 'lucide-react';
 import { formatIndianCurrency } from '../lib/format';
 import {
     format,
@@ -579,8 +579,8 @@ function compareBillNos(a: string, b: string): number {
 
 function isReplacementSale(sale: SaleRow): boolean {
     return sale.paymentMethod === 'EXCHANGE' ||
-           (sale.remarks || '').includes('Replacement sale for Invoice') ||
-           (sale.payments || []).some((p) => p.paymentMode.toUpperCase() === 'EXCHANGE_CREDIT');
+        (sale.remarks || '').includes('Replacement sale for Invoice') ||
+        (sale.payments || []).some((p) => p.paymentMode.toUpperCase() === 'EXCHANGE_CREDIT');
 }
 
 function processSaleForReport(sale: SaleRow): SaleRow {
@@ -630,6 +630,8 @@ function processSaleForReport(sale: SaleRow): SaleRow {
         // Fully covered by exchange credit — zero revenue for reports
         return {
             ...netSale,
+            subtotal: netSale.subtotal,
+            discount: netSale.discount,
             exchangeCredit: exchangeCredit,
             taxableValue: 0,
             cgst: 0,
@@ -668,7 +670,6 @@ function processSaleForReport(sale: SaleRow): SaleRow {
     const netTax = parseFloat(netItems.reduce((sum, it) => sum + it.taxAmount, 0).toFixed(2));
     const netCgst = parseFloat((netTax / 2).toFixed(2));
     const netSgst = parseFloat((netTax / 2).toFixed(2));
-    const netTaxable = parseFloat((netGrandTotal - netTax).toFixed(2));
 
     // Ensure payments reflected match freshPaid
     const effectivePayments = (freshPaid < (payBreakdown.cash + payBreakdown.upi + payBreakdown.card) - 0.009)
@@ -681,8 +682,10 @@ function processSaleForReport(sale: SaleRow): SaleRow {
 
     return {
         ...netSale,
+        subtotal: netSale.subtotal,
+        discount: netSale.discount,
         exchangeCredit: parseFloat(exchangeCredit.toFixed(2)),
-        taxableValue: netTaxable,
+        taxableValue: netGrandTotal,
         cgst: netCgst,
         sgst: netSgst,
         taxAmount: netTax,
@@ -766,7 +769,7 @@ export const Reports: React.FC = () => {
     const [reportType, setReportType] = useState<'detailed' | 'summary'>('summary');
     const [sortBy, setSortBy] = useState<'date' | 'billNo'>('date');
 
-    
+
     // Shop settings for PDF header
     const [shopSettings, setShopSettings] = useState({
         shopName: 'ZAIN GENTS PALACE',
@@ -904,7 +907,7 @@ export const Reports: React.FC = () => {
         // Center the shop name
         const shopNameWidth = doc.getTextWidth(shopSettings.shopName);
         doc.text(shopSettings.shopName, (pageWidth - shopNameWidth) / 2, 15);
-        
+
         // Shop address (centered)
         doc.setFontSize(10);
         doc.setFont('helvetica', 'normal');
@@ -915,18 +918,18 @@ export const Reports: React.FC = () => {
             doc.text(line, (pageWidth - lineWidth) / 2, currentY);
             currentY += 4;
         });
-        
+
         // Phone and GSTIN on same line (centered)
         const contactInfo = `Ph: ${shopSettings.phone}  |  GSTIN: ${shopSettings.gstin}`;
         const contactWidth = doc.getTextWidth(contactInfo);
         doc.text(contactInfo, (pageWidth - contactWidth) / 2, currentY);
         currentY += 2;
-        
+
         // Separator line
         doc.setLineWidth(0.5);
         doc.line(14, currentY, pageWidth - 14, currentY);
         currentY += 5;
-        
+
         // Date range (centered)
         doc.setFontSize(11);
         doc.setFont('helvetica', 'bold');
@@ -941,7 +944,7 @@ export const Reports: React.FC = () => {
             doc.text('DAILY SALES SUMMARY', 14, currentY);
             currentY += 5;
 
-            const summaryColumns = ['DATE', 'BILL FROM', 'BILL TO', 'BILLS', 'GROSS AMOUNT\n(incl. GST)', 'DISCOUNT', 'NET AMOUNT\n(incl. GST)', 'TAXABLE AMOUNT\n(excl. GST)', 'CGST', 'SGST', 'TOTAL GST', 'AMOUNT PAID', 'CASH', 'UPI', 'CARD'];
+            const summaryColumns = ['DATE', 'BILL FROM', 'BILL TO', 'BILLS', 'GROSS AMOUNT\n(incl. GST)', 'EXCHANGE\nCREDIT', 'DISCOUNT', 'NET AMOUNT\n(incl. GST)', 'TAXABLE AMOUNT\n(excl. GST)', 'CGST', 'SGST', 'TOTAL GST', 'AMOUNT PAID', 'CASH', 'UPI', 'CARD'];
 
             const sortedSummaries = sortSummaries(reportData.dailySummaries);
 
@@ -954,16 +957,17 @@ export const Reports: React.FC = () => {
                 '',                                      
                 a.count.toString(),                      
                 a.subtotal.toFixed(2),                   
+                (a.exchangeCredit || 0) > 0 ? `-${(a.exchangeCredit || 0).toFixed(2)}` : '-',
                 a.discount.toFixed(2),                   
                 a.taxableValue.toFixed(2),              
                 totalTaxableAmount.toFixed(2),          // New taxable amount column
-                a.cgst.toFixed(2),                      
-                a.sgst.toFixed(2),                      
-                a.totalTax.toFixed(2),                  
-                a.grandTotal.toFixed(2),                
-                a.payment.cash.toFixed(2),              
-                a.payment.upi.toFixed(2),               
-                a.payment.card.toFixed(2),              
+                a.cgst.toFixed(2),
+                a.sgst.toFixed(2),
+                a.totalTax.toFixed(2),
+                a.grandTotal.toFixed(2),
+                a.payment.cash.toFixed(2),
+                a.payment.upi.toFixed(2),
+                a.payment.card.toFixed(2),
             ];
 
             autoTable(doc, {
@@ -975,6 +979,7 @@ export const Reports: React.FC = () => {
                     d.billTo.toString(),
                     d.billCount.toString(),
                     d.subtotal.toFixed(2),
+                    (d.exchangeCredit || 0) > 0 ? `-${(d.exchangeCredit || 0).toFixed(2)}` : '-',
                     d.discount.toFixed(2),
                     d.taxableValue.toFixed(2),
                     (d.taxableValue - d.totalTax).toFixed(2), // Tax-exclusive taxable amount
@@ -987,7 +992,7 @@ export const Reports: React.FC = () => {
                     d.card.toFixed(2),
                 ]), grandTotalRow],
                 theme: 'grid',
-                styles: { fontSize: 7, cellPadding: 1 },
+                styles: { fontSize: 6.5, cellPadding: 1 },
                 headStyles: { fillColor: [240, 240, 240], textColor: [0, 0, 0], fontStyle: 'bold' },
                 bodyStyles: { fillColor: [255, 255, 255] },
                 // Style the last row (Grand Total) differently
@@ -1017,7 +1022,7 @@ export const Reports: React.FC = () => {
                 const sgst = parseFloat((totalGst / 2).toFixed(2));
 
                 const exCredit = (sale.exchangeCredit || 0);
-                const displayTaxable = sale.taxableValue !== undefined ? sale.taxableValue : taxableAmount;
+                const displayTaxable = sale.taxableValue !== undefined ? parseFloat((sale.taxableValue - (sale.taxAmount || 0)).toFixed(2)) : taxableAmount;
                 const displayTax = sale.taxAmount !== undefined ? sale.taxAmount : totalGst;
                 const displayCgst = sale.cgst !== undefined ? sale.cgst : cgst;
                 const displaySgst = sale.sgst !== undefined ? sale.sgst : sgst;
@@ -1049,17 +1054,17 @@ export const Reports: React.FC = () => {
             const a = reportData.allSalesTotals;
             const totalTaxableAmount = a.taxableValue - a.totalTax; // Tax-exclusive amount
             const grandTotalRow = [
-                'GRAND TOTAL',                          
-                `${a.count} bills`,                     
-                a.subtotal.toFixed(2),                  
+                'GRAND TOTAL',
+                `${a.count} bills`,
+                a.subtotal.toFixed(2),
                 (a.exchangeCredit || 0) > 0 ? `-${(a.exchangeCredit || 0).toFixed(2)}` : '-',
-                a.discount.toFixed(2),                   
-                a.taxableValue.toFixed(2),              
-                a.cgst.toFixed(2),                      
-                a.sgst.toFixed(2),                      
-                a.totalTax.toFixed(2),                  
-                a.grandTotal.toFixed(2),                
-                'All modes',                                     
+                a.discount.toFixed(2),
+                totalTaxableAmount.toFixed(2),
+                a.cgst.toFixed(2),
+                a.sgst.toFixed(2),
+                a.totalTax.toFixed(2),
+                a.grandTotal.toFixed(2),
+                'All modes',
             ];
 
             const regularBody = sortedSales.length > 0
@@ -1151,7 +1156,7 @@ export const Reports: React.FC = () => {
         const sortedSales = sortSales(reportData.allSales);
 
         if (reportType === 'summary') {
-            const summaryHeader = ['DATE', 'BILL FROM', 'BILL TO', 'BILLS', 'GROSS AMOUNT (incl. GST)', 'DISCOUNT', 'NET AMOUNT (incl. GST)', 'TAXABLE AMOUNT (excl. GST)', 'CGST', 'SGST', 'TOTAL GST', 'AMOUNT PAID', 'CASH', 'UPI', 'CARD'];
+            const summaryHeader = ['DATE', 'BILL FROM', 'BILL TO', 'BILLS', 'GROSS AMOUNT (incl. GST)', 'EXCHANGE CREDIT', 'DISCOUNT', 'NET AMOUNT (incl. GST)', 'TAXABLE AMOUNT (excl. GST)', 'CGST', 'SGST', 'TOTAL GST', 'AMOUNT PAID', 'CASH', 'UPI', 'CARD'];
 
             const sortedSummaries = sortSummaries(reportData.dailySummaries);
 
@@ -1167,12 +1172,14 @@ export const Reports: React.FC = () => {
                 ...sortedSummaries.map((d) => [
                     format(new Date(d.date), 'dd/MMM/yy'),
                     d.billFrom, d.billTo, d.billCount,
-                    d.subtotal, d.discount, d.taxableValue,
+                    d.subtotal,
+                    (d.exchangeCredit || 0) > 0 ? -d.exchangeCredit! : 0,
+                    d.discount, d.taxableValue,
                     (d.taxableValue - d.totalTax), // Tax-exclusive taxable amount
                     d.cgst, d.sgst, d.totalTax, d.grandTotal,
                     d.cash, d.upi, d.card,
                 ]),
-                ['GRAND TOTAL', '', '', a.count, a.subtotal, a.discount, a.taxableValue, (a.taxableValue - a.totalTax), a.cgst, a.sgst, a.totalTax, a.grandTotal, a.payment.cash, a.payment.upi, a.payment.card],
+                ['GRAND TOTAL', '', '', a.count, a.subtotal, -(a.exchangeCredit || 0), a.discount, a.taxableValue, (a.taxableValue - a.totalTax), a.cgst, a.sgst, a.totalTax, a.grandTotal, a.payment.cash, a.payment.upi, a.payment.card],
             ];
 
             const ws = XLSX.utils.aoa_to_sheet(data);
@@ -1195,7 +1202,7 @@ export const Reports: React.FC = () => {
                 const sgst = parseFloat((totalGst / 2).toFixed(2));
 
                 const exCredit = (sale.exchangeCredit || 0);
-                const displayTaxable = sale.taxableValue !== undefined ? sale.taxableValue : taxableAmount;
+                const displayTaxable = sale.taxableValue !== undefined ? parseFloat((sale.taxableValue - (sale.taxAmount || 0)).toFixed(2)) : taxableAmount;
                 const displayTax = sale.taxAmount !== undefined ? sale.taxAmount : totalGst;
                 const displayCgst = sale.cgst !== undefined ? sale.cgst : cgst;
                 const displaySgst = sale.sgst !== undefined ? sale.sgst : sgst;
@@ -1226,7 +1233,7 @@ export const Reports: React.FC = () => {
                 ['DETAILED TAX INVOICES (FRESH SALES)'],
                 header,
                 ...sortedRegularSales.map(mapSaleExcel),
-                ['GRAND TOTAL', `${a.count} bills`, '', a.subtotal, -(a.exchangeCredit || 0), a.discount, a.taxableValue, a.cgst, a.sgst, a.totalTax, a.grandTotal, ''],
+                ['GRAND TOTAL', `${a.count} bills`, '', a.subtotal, -(a.exchangeCredit || 0), a.discount, (a.taxableValue - a.totalTax), a.cgst, a.sgst, a.totalTax, a.grandTotal, ''],
             ];
 
             if (sortedReplacementSales.length > 0) {
@@ -1376,53 +1383,25 @@ export const Reports: React.FC = () => {
                 <div className="inline-flex rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-1 shadow-sm self-start sm:self-auto">
                     <button
                         onClick={() => setReportType('summary')}
-                        className={`flex items-center gap-2 px-3.5 py-1.5 text-sm font-medium rounded-md transition-all ${
-                            reportType === 'summary'
-                                ? 'bg-blue-600 text-white shadow-sm'
-                                : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-700'
-                        }`}
+                        className={`flex items-center gap-2 px-3.5 py-1.5 text-sm font-medium rounded-md transition-all ${reportType === 'summary'
+                            ? 'bg-blue-600 text-white shadow-sm'
+                            : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-700'
+                            }`}
                     >
                         <LayoutGrid className="w-4 h-4" />
                         Summary
                     </button>
                     <button
                         onClick={() => setReportType('detailed')}
-                        className={`flex items-center gap-2 px-3.5 py-1.5 text-sm font-medium rounded-md transition-all ${
-                            reportType === 'detailed'
-                                ? 'bg-blue-600 text-white shadow-sm'
-                                : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-700'
-                        }`}
+                        className={`flex items-center gap-2 px-3.5 py-1.5 text-sm font-medium rounded-md transition-all ${reportType === 'detailed'
+                            ? 'bg-blue-600 text-white shadow-sm'
+                            : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-700'
+                            }`}
                     >
                         <List className="w-4 h-4" />
                         Detailed
                     </button>
                 </div>
-            </div>
-
-            {/* Sort toggle applies to the visible report and downloaded exports. */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 p-2">
-                <span className="px-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Order rows</span>
-                <div role="group" aria-label="Order report rows" className="grid grid-cols-2 rounded-lg bg-white dark:bg-gray-800 p-1 shadow-sm border border-gray-200 dark:border-gray-700 sm:w-auto">
-                    <button
-                        type="button"
-                        aria-pressed={sortBy === 'date'}
-                        onClick={() => setSortBy('date')}
-                        className={`flex items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-colors ${sortBy === 'date' ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'}`}
-                    >
-                        <Calendar className="h-4 w-4" />
-                        By Date
-                    </button>
-                    <button
-                        type="button"
-                        aria-pressed={sortBy === 'billNo'}
-                        onClick={() => setSortBy('billNo')}
-                        className={`flex items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-colors ${sortBy === 'billNo' ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'}`}
-                    >
-                        <Hash className="h-4 w-4" />
-                        By Bill No
-                    </button>
-                </div>
-                <span className="sr-only" aria-live="polite">Sorted by {sortBy === 'date' ? 'date and time' : 'bill number'}</span>
             </div>
 
             {/* Date Range Selection */}
@@ -1476,11 +1455,10 @@ export const Reports: React.FC = () => {
                         <button
                             key={preset.label}
                             onClick={() => { setStartDate(preset.start); setEndDate(preset.end); }}
-                            className={`px-3 py-1 text-sm rounded hover:bg-gray-300 dark:hover:bg-gray-600 transition-colors ${
-                                startDate === preset.start && endDate === preset.end
-                                    ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 font-medium'
-                                    : 'bg-gray-200 dark:bg-gray-700'
-                            }`}
+                            className={`px-3 py-1 text-sm rounded hover:bg-gray-300 dark:hover:bg-gray-600 transition-colors ${startDate === preset.start && endDate === preset.end
+                                ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 font-medium'
+                                : 'bg-gray-200 dark:bg-gray-700'
+                                }`}
                         >
                             {preset.label}
                         </button>
@@ -1597,6 +1575,9 @@ export const Reports: React.FC = () => {
                                             <th className="text-center py-2 px-3">Bill From</th>
                                             <th className="text-center py-2 px-3">Bill To</th>
                                             <th className="text-center py-2 px-3">Bills</th>
+                                            <th className="text-right py-2 px-3">Gross</th>
+                                            <th className="text-right py-2 px-3">Exchange Credit</th>
+                                            <th className="text-right py-2 px-3">Discount</th>
                                             <th className="text-right py-2 px-3">Taxable</th>
                                             <th className="text-right py-2 px-3">CGST</th>
                                             <th className="text-right py-2 px-3">SGST</th>
@@ -1613,6 +1594,11 @@ export const Reports: React.FC = () => {
                                                 <td className="py-2 px-3 text-center">{d.billFrom}</td>
                                                 <td className="py-2 px-3 text-center">{d.billTo}</td>
                                                 <td className="py-2 px-3 text-center">{d.billCount}</td>
+                                                <td className="py-2 px-3 text-right">{formatIndianCurrency(d.subtotal)}</td>
+                                                <td className="py-2 px-3 text-right text-amber-600 dark:text-amber-400 font-mono">
+                                                    {(d.exchangeCredit || 0) > 0 ? `-${formatIndianCurrency(d.exchangeCredit || 0)}` : '-'}
+                                                </td>
+                                                <td className="py-2 px-3 text-right text-red-500">{d.discount > 0 ? `-${formatIndianCurrency(d.discount)}` : '-'}</td>
                                                 <td className="py-2 px-3 text-right">{formatIndianCurrency(d.taxableValue)}</td>
                                                 <td className="py-2 px-3 text-right text-gray-500">{formatIndianCurrency(d.cgst)}</td>
                                                 <td className="py-2 px-3 text-right text-gray-500">{formatIndianCurrency(d.sgst)}</td>
@@ -1629,6 +1615,13 @@ export const Reports: React.FC = () => {
                                             <td className="py-2 px-3"></td>
                                             <td className="py-2 px-3"></td>
                                             <td className="py-2 px-3 text-center">{a.count}</td>
+                                            <td className="py-2 px-3 text-right">{formatIndianCurrency(a.subtotal)}</td>
+                                            <td className="py-2 px-3 text-right text-amber-600 dark:text-amber-400 font-mono">
+                                                {(a.exchangeCredit || 0) > 0 ? `-${formatIndianCurrency(a.exchangeCredit || 0)}` : '-'}
+                                            </td>
+                                            <td className="py-2 px-3 text-right text-red-500">
+                                                {a.discount > 0 ? `-${formatIndianCurrency(a.discount)}` : '-'}
+                                            </td>
                                             <td className="py-2 px-3 text-right">{formatIndianCurrency(a.taxableValue)}</td>
                                             <td className="py-2 px-3 text-right">{formatIndianCurrency(a.cgst)}</td>
                                             <td className="py-2 px-3 text-right">{formatIndianCurrency(a.sgst)}</td>
@@ -1708,33 +1701,30 @@ export const Reports: React.FC = () => {
                                         <button
                                             type="button"
                                             onClick={() => setDetailedFilter('all')}
-                                            className={`px-3 py-1 rounded-md transition-colors ${
-                                                detailedFilter === 'all'
-                                                    ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 shadow-sm font-semibold'
-                                                    : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
-                                            }`}
+                                            className={`px-3 py-1 rounded-md transition-colors ${detailedFilter === 'all'
+                                                ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 shadow-sm font-semibold'
+                                                : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
+                                                }`}
                                         >
                                             All Invoices ({reportData.allSales.length})
                                         </button>
                                         <button
                                             type="button"
                                             onClick={() => setDetailedFilter('fresh')}
-                                            className={`px-3 py-1 rounded-md transition-colors ${
-                                                detailedFilter === 'fresh'
-                                                    ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 shadow-sm font-semibold'
-                                                    : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
-                                            }`}
+                                            className={`px-3 py-1 rounded-md transition-colors ${detailedFilter === 'fresh'
+                                                ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 shadow-sm font-semibold'
+                                                : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
+                                                }`}
                                         >
                                             Tax Invoices ({reportData.regularSales.length})
                                         </button>
                                         <button
                                             type="button"
                                             onClick={() => setDetailedFilter('replacements')}
-                                            className={`px-3 py-1 rounded-md transition-colors ${
-                                                detailedFilter === 'replacements'
-                                                    ? 'bg-white dark:bg-gray-900 text-amber-700 dark:text-amber-300 shadow-sm font-semibold'
-                                                    : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
-                                            }`}
+                                            className={`px-3 py-1 rounded-md transition-colors ${detailedFilter === 'replacements'
+                                                ? 'bg-white dark:bg-gray-900 text-amber-700 dark:text-amber-300 shadow-sm font-semibold'
+                                                : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
+                                                }`}
                                         >
                                             Exchange Replacements ({reportData.exchangeReplacementSales.length})
                                         </button>

@@ -54,6 +54,7 @@ export const Settings: React.FC = () => {
         gstin: '32PVGPS0686J1ZV',
         email: '',
         logo: '',
+        reviewUrl: '',
     });
 
     const [printerSettings, setPrinterSettings] = useState({
@@ -160,12 +161,19 @@ export const Settings: React.FC = () => {
 
     const handleSaveShopSettings = async () => {
         try {
+            const trimmedReviewUrl = (shopSettings.reviewUrl || '').trim();
+            if (trimmedReviewUrl && !/^https?:\/\/\S+$/i.test(trimmedReviewUrl)) {
+                showToast('Google Review Link must start with https:// or http://', 'warning');
+                return;
+            }
+            const normalizedShopSettings = { ...shopSettings, reviewUrl: trimmedReviewUrl };
+            setShopSettings(normalizedShopSettings);
             saveStoredPaymentMethods(paymentMethods);
             const userId = user?.id || 'default-user';
             const results = await Promise.all([
                 window.electronAPI.settings.set({
                     key: 'SHOP_SETTINGS',
-                    value: JSON.stringify(shopSettings),
+                    value: JSON.stringify(normalizedShopSettings),
                     userId
                 }),
                 window.electronAPI.settings.set({
@@ -233,7 +241,7 @@ export const Settings: React.FC = () => {
 
             await printService.printReceipt({
                 shopName: shopSettings.shopName, shopAddress: shopSettings.address, shopPhone: shopSettings.phone,
-                gstin: shopSettings.gstin, logo: shopSettings.logo, billNo: 'TEST-001', date: new Date(),
+                gstin: shopSettings.gstin, logo: shopSettings.logo, reviewUrl: shopSettings.reviewUrl, billNo: 'TEST-001', date: new Date(),
                 customerName: 'TEST RECEIPT — NOT A SALE', items: [{ name: 'Test item', quantity: 1, mrp: 100, rate: 100, total: 100 }],
                 subtotal: 100, discount: 0, cgst: 2.38, sgst: 2.38, grandTotal: 100,
                 paymentMethod: 'CASH', paidAmount: 100, changeAmount: 0, userName: user?.name || 'Test'
@@ -536,6 +544,19 @@ export const Settings: React.FC = () => {
                                                 className="input min-h-[96px] py-2 leading-relaxed"
                                                 placeholder="Shop location, building, street, city, pin..."
                                             />
+                                        </div>
+
+                                        <div>
+                                            <Input
+                                                label="Google Review Link"
+                                                type="url"
+                                                value={shopSettings.reviewUrl || ''}
+                                                onChange={(e) => setShopSettings({ ...shopSettings, reviewUrl: e.target.value })}
+                                                placeholder="https://g.page/r/your-shop-id/review"
+                                            />
+                                            <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
+                                                Paste your Google Business Profile “Ask for reviews” link. It prints as a QR code on receipts and attaches to WhatsApp invoices.
+                                            </p>
                                         </div>
 
                                         <div className="pt-2">

@@ -60,10 +60,10 @@ test('purchase receipts: immutable costs, price batches, rollback, replay, debt 
         await assert.rejects(purchases.payPurchase(db, { ...p, operationId: randomUUID(), amount: 4000 }, user), /exceeds/);
         await assert.rejects(purchases.payPurchase(db, { ...p, operationId: randomUUID(), mode: 'CASH_DRAWER' }, user), /Open today/);
         const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-        await db.$executeRawUnsafe('CREATE TABLE CashRegister (id TEXT PRIMARY KEY, date TEXT, openingFloat REAL, status TEXT, openedAt TEXT)');
-        await db.$executeRawUnsafe('CREATE TABLE CashDrawerTx (id TEXT PRIMARY KEY, registerId TEXT, type TEXT, category TEXT, amount REAL, note TEXT, createdAt TEXT)');
+        await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS CashRegister (id TEXT PRIMARY KEY, date TEXT, openingFloat REAL, status TEXT, openedAt TEXT)');
+        await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS CashDrawerTx (id TEXT PRIMARY KEY, registerId TEXT, type TEXT, category TEXT, amount REAL, note TEXT, createdAt TEXT)');
         const register = { id: randomUUID() };
-        await db.$executeRawUnsafe('INSERT INTO CashRegister VALUES (?, ?, 5000, ?, ?)', register.id, date, 'OPEN', new Date().toISOString());
+        await db.$executeRawUnsafe('INSERT INTO CashRegister (id, date, openingFloat, status, openedAt) VALUES (?, ?, 5000, ?, ?)', register.id, date, 'OPEN', new Date().toISOString());
         const cash = { operationId: randomUUID(), purchaseId: first.id, amount: 500, mode: 'CASH_DRAWER' };
         await purchases.payPurchase(db, cash, user); await purchases.payPurchase(db, cash, user);
         const cashTx = await db.$queryRawUnsafe('SELECT * FROM CashDrawerTx'); assert.equal(cashTx.length, 1); assert.equal(cashTx[0].amount, 500); assert.equal(cashTx[0].type, 'CASH_OUT');

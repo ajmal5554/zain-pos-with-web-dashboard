@@ -273,7 +273,8 @@ function posRestoreHarness(sale, draftItems = [], changedAt = sale.updatedAt) {
     const loadSource = source.slice(source.indexOf('    const loadData = async () => {'), source.indexOf('    const loadShopSettings ='));
     const session = { saleId: sale.id, originalSaleData: { ...sale, updatedAt: changedAt }, cartItems: draftItems, paidAmount: '650', discountAmount: '50', paymentMethod: 'CASH', splitAmounts: { CASH: 0, UPI: 0, CARD: 0 }, customerName: 'Test', showPayment: false };
     const state = { cart: draftItems.slice(), released: false, nextBill: false, currentSaleId: null, error: '' };
-    const context = { ...saleEditDomain.exports, sessionLoadId: { current: 0 }, location: {},
+    const roundCurrency = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+    const context = { roundCurrency, ...saleEditDomain.exports, sessionLoadId: { current: 0 }, location: {},
         localStorage: { getItem: () => JSON.stringify(session) }, ACTIVE_SALE_SESSION_KEY: 'test',
         window: { electronAPI: { sales: { getSaleById: async () => ({ success: true, data: sale }) } } },
         useCartStore: { getState: () => ({ items: state.cart }) },

@@ -60,6 +60,19 @@ try {
       for (const field of fields) {
         check(validFields.has(field), `getUserPermissions selects field "${field}" which does not exist in Prisma User schema!`);
       }
+
+      // Also ensure all permission fields (perm*) are in columnsToAdd migration list
+      const colsMatch = mainTs.match(/columnsToAdd\s*=\s*\[([\s\S]*?)\];/);
+      if (colsMatch) {
+        const migratedCols = new Set(
+          (colsMatch[1].match(/name:\s*'([^']+)'/g) || []).map(m => m.replace(/name:\s*'|'/g, ''))
+        );
+        for (const field of fields) {
+          if (field.startsWith('perm')) {
+            check(migratedCols.has(field), `User permission field "${field}" is missing from columnsToAdd migration in electron/main.ts!`);
+          }
+        }
+      }
     }
   }
 } catch (e) {

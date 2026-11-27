@@ -73,7 +73,9 @@ import {
     sendCloudInboxReply,
     markCloudConversationRead,
     syncCloudDeliveryStatuses,
+    socialCloudRequest,
 } from './messaging.service';
+import { buildInvoicePdfHtml, renderInvoicePdfBuffer } from './invoice-pdf.service';
 import { DEFAULT_MESSAGING_CONFIG, type MessagingConfig } from '../src/types/messaging';
 import {
     DISMISSED_SALE_CUSTOMERS_KEY,
@@ -87,6 +89,7 @@ process.on('uncaughtException', (error) => {
 });
 // Custom Prisma Import for Production
 let PrismaClient: any;
+let PrismaNamespace: any;
 try {
     const isPackaged = app.isPackaged;
     if (isPackaged) {
@@ -102,6 +105,7 @@ try {
 
             // Robust extraction: Handle named export or default export
             PrismaClient = prismaModule.PrismaClient || prismaModule.default?.PrismaClient || prismaModule;
+            PrismaNamespace = prismaModule.Prisma || prismaModule.default?.Prisma || prismaModule;
 
         } catch (requireErr: any) {
             console.error('Require failed:', requireErr);
@@ -120,7 +124,9 @@ try {
 
     } else {
         // In development, load from the local generated folder
-        PrismaClient = require('../prisma/generated/client').PrismaClient;
+        const localModule = require('../prisma/generated/client');
+        PrismaClient = localModule.PrismaClient;
+        PrismaNamespace = localModule.Prisma;
     }
 } catch (err) {
     console.error('Failed to load Prisma Client:', err);
@@ -1054,6 +1060,7 @@ async function ensureSchemaUpdated() {
             { name: 'permBulkUpdate', type: 'BOOLEAN', defaultValue: 0 },
             { name: 'permBackDateSale', type: 'BOOLEAN', defaultValue: 0 },
             { name: 'permViewInsights', type: 'BOOLEAN', defaultValue: 0 },
+            { name: 'permManageCashDrawer', type: 'BOOLEAN', defaultValue: 1 },
             { name: 'maxDiscount', type: 'REAL', defaultValue: 0 },
         ];
 
@@ -1067,6 +1074,52 @@ async function ensureSchemaUpdated() {
         }
 
         console.log('User table migration complete.');
+
+        // Comprehensive schema guard: verify all scalar fields from Prisma schema exist in DB tables
+        try {
+            const dmmf = PrismaNamespace?.dmmf?.datamodel;
+            if (dmmf?.models) {
+                for (const model of dmmf.models) {
+                    const tableCheck: any[] = await prisma.$queryRawUnsafe(
+                        `SELECT name FROM sqlite_master WHERE type='table' AND name='${model.name}'`
+                    );
+                    if (!tableCheck || tableCheck.length === 0) continue;
+
+                    const cols: any[] = await prisma.$queryRawUnsafe(`PRAGMA table_info("${model.name}")`);
+                    const existingColSet = new Set(cols.map((c: any) => c.name));
+
+                    for (const field of model.fields) {
+                        if (field.kind !== 'scalar' || existingColSet.has(field.name)) continue;
+
+                        let sqlType = 'TEXT';
+                        let defaultClause = '';
+                        if (field.type === 'Boolean') {
+                            sqlType = 'BOOLEAN';
+                            defaultClause = `DEFAULT ${field.default ? 1 : 0}`;
+                        } else if (field.type === 'Int') {
+                            sqlType = 'INTEGER';
+                            defaultClause = field.default !== undefined ? `DEFAULT ${field.default}` : 'DEFAULT 0';
+                        } else if (field.type === 'Float') {
+                            sqlType = 'REAL';
+                            defaultClause = field.default !== undefined ? `DEFAULT ${field.default}` : 'DEFAULT 0.0';
+                        } else if (field.type === 'DateTime') {
+                            sqlType = 'DATETIME';
+                            if (field.default && field.default.name === 'now') defaultClause = 'DEFAULT CURRENT_TIMESTAMP';
+                        } else if (field.type === 'String') {
+                            sqlType = 'TEXT';
+                            if (typeof field.default === 'string') defaultClause = `DEFAULT '${field.default}'`;
+                        }
+
+                        console.log(`Auto-migrating ${model.name}: adding missing column ${field.name} (${sqlType})...`);
+                        await prisma.$executeRawUnsafe(
+                            `ALTER TABLE "${model.name}" ADD COLUMN "${field.name}" ${sqlType} ${defaultClause}`
+                        );
+                    }
+                }
+            }
+        } catch (dynErr: any) {
+            console.warn('Dynamic schema guard check warning:', dynErr?.message);
+        }
 
         // Add actualSaleDate column to Sale table if it doesn't exist
         const saleInfo: any[] = await prisma.$queryRawUnsafe(`PRAGMA table_info("Sale")`);
@@ -1452,6 +1505,9 @@ function createWindow() {
         autoHideMenuBar: true,
         icon: appIcon,
     });
+
+    // Maximize window by default so the application opens full screen
+    mainWindow.maximize();
 
     // Add deep debugging listeners
     mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
@@ -2188,7 +2244,9 @@ ipcMain.handle('sales:checkout', async (_event, saleData) => {
 
             // Auto-register / sync customer to Customer directory table if not a generic walk-in
             const checkoutCustName = (saleData.customerName || '').trim();
-            const checkoutCustPhone = (saleData.customerPhone || '').trim() || null;
+            const rawCustPhone = (saleData.customerPhone || '').trim();
+            const custPhoneDigits = rawCustPhone.replace(/\D/g, '');
+            const checkoutCustPhone = custPhoneDigits.length >= 10 ? rawCustPhone : null;
             const isCheckoutWalkIn = !checkoutCustName || checkoutCustName.toLowerCase() === 'walk-in customer' || checkoutCustName.toLowerCase() === 'walk-in';
 
             if (!isCheckoutWalkIn || checkoutCustPhone) {
@@ -2439,6 +2497,125 @@ ipcMain.handle('sales:getSaleById', async (_event, saleId) => {
     } catch (error: any) {
         console.error('getSaleById error:', error);
         return { success: false, error: error.message };
+    }
+});
+
+// Update Customer details (Name and/or Phone) on a closed/completed Sale
+ipcMain.handle('sales:updateCustomer', async (_event, { saleId, customerName, customerPhone, userId }: { saleId: string; customerName?: string; customerPhone?: string; userId: string }) => {
+    try {
+        if (!saleId) {
+            return { success: false, error: 'Sale ID is required.' };
+        }
+
+        const user = await prisma.user.findUnique({ where: { id: userId } });
+        if (!user || !user.isActive) {
+            return { success: false, error: 'Unauthorized or inactive user.' };
+        }
+
+        const sale = await prisma.sale.findUnique({
+            where: { id: saleId },
+            include: { items: true, payments: true }
+        });
+
+        if (!sale) {
+            return { success: false, error: 'Sale not found.' };
+        }
+
+        if (sale.status === 'VOIDED') {
+            return { success: false, error: 'Cannot update customer on a voided sale.' };
+        }
+
+        const rawCustName = (sanitizeString(customerName || '', 200) || '').trim();
+        const rawCustPhone = (sanitizeString(customerPhone || '', 20) || '').trim();
+        const custPhoneDigits = rawCustPhone.replace(/\D/g, '');
+
+        if (rawCustPhone && custPhoneDigits.length < 10) {
+            return { success: false, error: 'Customer phone number must be at least 10 digits.' };
+        }
+
+        const validCustPhone = custPhoneDigits.length >= 10 ? rawCustPhone : null;
+        const isWalkIn = !rawCustName || rawCustName.toLowerCase() === 'walk-in customer' || rawCustName.toLowerCase() === 'walk-in';
+        const finalCustName = isWalkIn
+            ? (validCustPhone ? `Customer ${validCustPhone}` : 'Walk-in Customer')
+            : rawCustName;
+
+        let createdAuditLog: any = null;
+
+        const updatedSale = await prisma.$transaction(async (tx: any) => {
+            const updated = await tx.sale.update({
+                where: { id: saleId },
+                data: {
+                    customerName: finalCustName,
+                    customerPhone: validCustPhone,
+                },
+                include: {
+                    items: true,
+                    payments: true,
+                    user: { select: { id: true, name: true, role: true } }
+                }
+            });
+
+            // Auto-register / sync customer to Customer directory table if valid phone is provided or name is given
+            if (validCustPhone) {
+                try {
+                    const existing = await tx.customer.findUnique({
+                        where: { phone: validCustPhone }
+                    });
+                    if (!existing) {
+                        await tx.customer.create({
+                            data: {
+                                name: finalCustName,
+                                phone: validCustPhone,
+                                isSynced: false
+                            }
+                        });
+                    } else if (finalCustName && !isWalkIn && existing.name.startsWith('Customer ')) {
+                        await tx.customer.update({
+                            where: { phone: validCustPhone },
+                            data: { name: finalCustName, isSynced: false }
+                        });
+                    }
+                } catch (custErr) {
+                    console.warn('Customer auto-registration non-critical warning:', custErr);
+                }
+            }
+
+            try {
+                createdAuditLog = await tx.auditLog.create({
+                    data: {
+                        action: 'SALE_UPDATE',
+                        details: JSON.stringify({
+                            type: 'CUSTOMER_UPDATE',
+                            saleId: updated.id,
+                            billNo: updated.billNo,
+                            customerName: finalCustName,
+                            customerPhone: validCustPhone,
+                            updatedBy: user.username || user.name || userId
+                        }),
+                        userId: userId
+                    }
+                });
+            } catch (auditErr) {
+                console.warn('Audit log write warning:', auditErr);
+            }
+
+            return updated;
+        });
+
+        // Queue cloud sync
+        try {
+            cloudSync.queueSale(updatedSale).catch(err => console.error('CloudSync Sale Queue Error:', err));
+            if (createdAuditLog) {
+                cloudSync.syncAuditLogs([createdAuditLog]).catch(err => console.error('Audit Sync Error:', err));
+            }
+        } catch (syncErr) {
+            console.warn('Cloud sync queue warning:', syncErr);
+        }
+
+        return { success: true, data: updatedSale };
+    } catch (error: any) {
+        console.error('sales:updateCustomer error:', error);
+        return { success: false, error: error.message || 'Failed to update customer details.' };
     }
 });
 
@@ -2703,17 +2880,21 @@ ipcMain.handle('sales:updateSale', async (_event, { saleId, saleData, userId }) 
             const updateCustPhone = (normalizedSaleData.customerPhone || '').trim() || null;
             const isUpdateWalkIn = !updateCustName || updateCustName.toLowerCase() === 'walk-in customer' || updateCustName.toLowerCase() === 'walk-in';
 
-            if (!isUpdateWalkIn || updateCustPhone) {
+            const rawUpdatePhone = (updateCustPhone || '').trim();
+            const updatePhoneDigits = rawUpdatePhone.replace(/\D/g, '');
+            const validUpdateCustPhone = updatePhoneDigits.length >= 10 ? rawUpdatePhone : null;
+
+            if (!isUpdateWalkIn || validUpdateCustPhone) {
                 try {
-                    if (updateCustPhone) {
+                    if (validUpdateCustPhone) {
                         const existing = await tx.customer.findUnique({
-                            where: { phone: updateCustPhone }
+                            where: { phone: validUpdateCustPhone }
                         });
                         if (!existing) {
                             await tx.customer.create({
                                 data: {
-                                    name: isUpdateWalkIn ? `Customer ${updateCustPhone}` : updateCustName,
-                                    phone: updateCustPhone,
+                                    name: isUpdateWalkIn ? `Customer ${validUpdateCustPhone}` : updateCustName,
+                                    phone: validUpdateCustPhone,
                                     isSynced: false
                                 }
                             });
@@ -6164,10 +6345,36 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'stock:getMovements',
     PermissionMiddleware.viewMovements,
     async (_event, args: any) => {
         return await getStockMovements(prisma, args);
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
     },
     { trustedSession: true }
 );
@@ -6186,6 +6393,19 @@ createSecureIpcHandler(
     'stock:getInventory',
     PermissionMiddleware.manageInventory,
     async (_event, args: any) => getInventoryWorkspace(prisma, args || {}),
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
     { trustedSession: true }
 );
 
@@ -6235,6 +6455,19 @@ createSecureIpcHandler(
     },
     { trustedSession: true }
 );
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
 createSecureIpcHandler(
     'stockConversion:postBatch',
     PermissionMiddleware.manageInventory,
@@ -6247,6 +6480,19 @@ createSecureIpcHandler(
     },
     { trustedSession: true }
 );
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
 createSecureIpcHandler(
     'stockConversion:adjust',
     PermissionMiddleware.manageInventory,
@@ -6255,6 +6501,19 @@ createSecureIpcHandler(
             return { success: true, data: await adjustTrackedStock(prisma, args, user) };
         } catch (error) {
             return { success: false, error: error instanceof Error ? error.message : 'Could not save this stock correction.' };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
         }
     },
     { trustedSession: true }
@@ -6303,12 +6562,38 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'stockDraft:get',
     PermissionMiddleware.manageInventory,
     async (_event, args: any, user) => {
         try {
             const data = await stockDraftGet(prisma, args, user);
             return { success: true, data };
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -6331,12 +6616,38 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'stockDraft:create',
     PermissionMiddleware.manageInventory,
     async (_event, args: any, user) => {
         try {
             const data = await stockDraftCreate(prisma, args, user);
             return { success: true, data };
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -6359,12 +6670,38 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'stockDraft:cancel',
     PermissionMiddleware.manageInventory,
     async (_event, args: any, user) => {
         try {
             const data = await stockDraftCancel(prisma, args, user);
             return { success: true, data };
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -6388,12 +6725,38 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'catalogue:getProduct',
     PermissionMiddleware.authenticated,
     async (_event, args: { id: string }, user) => {
         try {
             const product = await catalogueGetProduct(prisma, args?.id, user);
             return { success: true, data: product };
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -6416,12 +6779,38 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'catalogue:checkBarcode',
     PermissionMiddleware.authenticated,
     async (_event, args: { barcode: string; excludeVariantId?: string }) => {
         try {
             const check = await catalogueCheckBarcode(prisma, args?.barcode, args?.excludeVariantId);
             return { success: true, data: check };
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -6439,10 +6828,36 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'catalogue:generateBarcode',
     PermissionMiddleware.manageProducts,
     async (_event, args: any, user) => {
         return { success: true, data: await catalogueReserveBarcode(prisma, args, user) };
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
     },
     { trustedSession: true }
 );
@@ -6477,10 +6892,49 @@ createSecureIpcHandler(
                 console.warn('Failed to parse MESSAGING_CONFIG setting, using defaults:', cfgErr);
             }
 
-            const result = await sendInvoiceMessage(prisma, payload, config);
+            let enrichedPayload = payload;
+            let shopLogo: string | null = null;
+            try {
+                const shopSettingRow = await prisma.setting.findUnique({ where: { key: 'SHOP_SETTINGS' } });
+                if (shopSettingRow?.value) {
+                    const parsedShop = JSON.parse(shopSettingRow.value);
+                    shopLogo = typeof parsedShop?.logo === 'string' ? parsedShop.logo : null;
+                    enrichedPayload = {
+                        ...payload,
+                        shopName: payload?.shopName || parsedShop?.shopName || undefined,
+                        shopAddress: payload?.shopAddress || parsedShop?.address || undefined,
+                        shopPhone: payload?.shopPhone || parsedShop?.phone || undefined,
+                        gstin: payload?.gstin || parsedShop?.gstin || undefined,
+                        reviewUrl:
+                            config.includeReviewLink !== false && !payload?.reviewUrl && typeof parsedShop?.reviewUrl === 'string' && parsedShop.reviewUrl.trim()
+                                ? parsedShop.reviewUrl.trim()
+                                : payload?.reviewUrl,
+                    };
+                }
+            } catch {
+                // Non-fatal: continue sending invoice without optional shop metadata
+            }
+
+            const result = await sendInvoiceMessage(prisma, enrichedPayload, config, {
+                generatePdf: async (invoiceData) =>
+                    renderInvoicePdfBuffer(BrowserWindow, buildInvoicePdfHtml(invoiceData, { shopLogo })),
+            });
             return { success: result.success, data: result, error: result.error };
         } catch (error: any) {
             console.error('messaging:sendInvoice error:', error);
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
             return { success: false, error: error.message };
         }
     },
@@ -6513,6 +6967,19 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'messaging:getLogs',
     PermissionMiddleware.authenticated,
     async (_event, query: any, _user) => {
@@ -6521,6 +6988,19 @@ createSecureIpcHandler(
             return { success: true, data: logs };
         } catch (error: any) {
             console.error('messaging:getLogs error:', error);
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
             return { success: false, error: error.message };
         }
     },
@@ -6556,6 +7036,19 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'customers:getDismissed',
     PermissionMiddleware.authenticated,
     async () => {
@@ -6564,6 +7057,19 @@ createSecureIpcHandler(
             return { success: true, data: parseDismissedCustomerMap(row?.value) };
         } catch (error: any) {
             return { success: false, error: error.message, data: {} };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
         }
     },
     { trustedSession: true }
@@ -6641,6 +7147,19 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'customers:restoreDirectoryEntries',
     PermissionMiddleware.authenticated,
     async (_event, args: { name?: string | null; phone?: string | null }) => {
@@ -6665,6 +7184,19 @@ createSecureIpcHandler(
                 });
             }
             return { success: true };
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -6703,6 +7235,19 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'marketing:saveCampaignDrafts',
     PermissionMiddleware.authenticated,
     async (_event, data: { lastDraft?: any; presets?: any[] }) => {
@@ -6719,6 +7264,19 @@ createSecureIpcHandler(
             return { success: true };
         } catch (error: any) {
             console.error('marketing:saveCampaignDrafts error:', error);
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
             return { success: false, error: error.message };
         }
     },
@@ -6743,6 +7301,19 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'messaging:sendCampaign',
     PermissionMiddleware.authenticated,
     async (_event, payload: any, _user) => {
@@ -6752,6 +7323,19 @@ createSecureIpcHandler(
             return { success: true, data: result };
         } catch (error: any) {
             console.error('messaging:sendCampaign error:', error);
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
             return { success: false, error: error.message };
         }
     },
@@ -6773,6 +7357,19 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'messaging:getWebhookStatus',
     PermissionMiddleware.authenticated,
     async () => {
@@ -6780,6 +7377,19 @@ createSecureIpcHandler(
             const config = await loadMessagingConfig();
             const status = await getCloudWebhookStatus(prisma, config);
             return { success: true, data: status };
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -6819,12 +7429,38 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'messaging:getConversations',
     PermissionMiddleware.authenticated,
     async () => {
         try {
             const res = await getCloudConversations(prisma);
             return { success: true, data: res };
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -6847,6 +7483,19 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'messaging:sendInboxReply',
     PermissionMiddleware.authenticated,
     async (_event, args: { phone: string; text: string }) => {
@@ -6861,12 +7510,38 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
     'messaging:markConversationRead',
     PermissionMiddleware.authenticated,
     async (_event, args: { phone: string }) => {
         try {
             const ok = await markCloudConversationRead(prisma, args.phone);
             return { success: ok };
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -6903,7 +7578,30 @@ createSecureIpcHandler(
     { trustedSession: true }
 );
 
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
 
 
-
+createSecureIpcHandler(
+    'social:request',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
+        try {
+            return await socialCloudRequest(prisma, args.method, args.path, args.body);
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
 

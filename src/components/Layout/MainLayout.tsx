@@ -23,12 +23,15 @@ import {
     BarChart3,
     Megaphone,
     MessageCircle,
+    AlertCircle,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { useWhatsAppInboxStore } from '../../store/whatsappInboxStore';
 import { WhatsAppPopupAlert } from '../marketing/WhatsAppPopupAlert';
 import { NetworkStatus } from '../NetworkStatus';
 import { WindowControls } from './WindowControls';
+import { Modal } from '../ui/Modal';
+import { Button } from '../ui/Button';
 import appIcon from '/icon.png';
 
 type PermissionKey = 'permViewReports' | 'permViewInsights' | 'permManageProducts' | 'permViewSales' | 'permViewGstReports' | 'permManageUsers' | 'permEditSettings' | 'permManageCashDrawer' | 'permManageInventory' | 'permDeleteAudit';
@@ -280,6 +283,122 @@ export const MainLayout: React.FC = () => {
         navigate('/login');
     };
 
+    const canManageRegister = user?.role === 'ADMIN' || Boolean(user?.permManageCashDrawer);
+    const [registerPrompt, setRegisterPrompt] = React.useState<{
+        isOpen: boolean;
+        intent: 'close' | 'logout';
+        expectedCash: number;
+        activityCount: number;
+        date: string;
+    }>({
+        isOpen: false,
+        intent: 'close',
+        expectedCash: 0,
+        activityCount: 0,
+        date: '',
+    });
+
+    const [eveningRegisterOpen, setEveningRegisterOpen] = React.useState(false);
+    const [eveningExpectedCash, setEveningExpectedCash] = React.useState(0);
+
+    const checkUnreconciledRegister = React.useCallback(async () => {
+        try {
+            if (!window.electronAPI?.register?.getCurrent) return null;
+            const res = await window.electronAPI.register.getCurrent();
+            if (res?.success && res.data) {
+                const summary = res.data;
+                const isOpen = summary.register?.status === 'OPEN';
+                const txCount = summary.transactions?.length || 0;
+                const hasActivity =
+                    txCount > 0 ||
+                    Math.abs(summary.cashSales || 0) > 0 ||
+                    Boolean(summary.isPreviousDayUnclosed);
+                if (isOpen && hasActivity) {
+                    return {
+                        isOpen: true,
+                        expectedCash: summary.expectedCashInDrawer ?? summary.register.openingFloat ?? 0,
+                        activityCount: txCount,
+                        date: summary.unclosedRegisterDate || summary.register.date || new Date().toISOString().slice(0, 10),
+                    };
+                }
+            }
+        } catch (e) {
+            console.error('Failed to check register status:', e);
+        }
+        return null;
+    }, []);
+
+    // Evening reminder & register state observer (active from 18:00 / 6:00 PM onwards or past day unclosed)
+    React.useEffect(() => {
+        if (!canManageRegister) {
+            setEveningRegisterOpen(false);
+            return;
+        }
+
+        let isMounted = true;
+        const updateEveningStatus = async () => {
+            const hour = new Date().getHours();
+            const isEveningTime = hour >= 18;
+            const reg = await checkUnreconciledRegister();
+            if (isMounted) {
+                if (reg && (isEveningTime || reg.date !== new Date().toISOString().slice(0, 10))) {
+                    setEveningRegisterOpen(true);
+                    setEveningExpectedCash(reg.expectedCash);
+                } else {
+                    setEveningRegisterOpen(false);
+                }
+            }
+        };
+
+        updateEveningStatus();
+        const interval = setInterval(updateEveningStatus, 60000);
+        window.addEventListener('register-status-changed', updateEveningStatus);
+
+        return () => {
+            isMounted = false;
+            clearInterval(interval);
+            window.removeEventListener('register-status-changed', updateEveningStatus);
+        };
+    }, [canManageRegister, checkUnreconciledRegister, location.pathname]);
+
+    const handleCloseWindowAttempt = async () => {
+        if (!canManageRegister) {
+            window.electronAPI?.app?.closeWindow?.();
+            return;
+        }
+        const reg = await checkUnreconciledRegister();
+        if (reg) {
+            setRegisterPrompt({
+                isOpen: true,
+                intent: 'close',
+                expectedCash: reg.expectedCash,
+                activityCount: reg.activityCount,
+                date: reg.date,
+            });
+        } else {
+            window.electronAPI?.app?.closeWindow?.();
+        }
+    };
+
+    const handleLogoutAttempt = async () => {
+        if (!canManageRegister) {
+            handleLogout();
+            return;
+        }
+        const reg = await checkUnreconciledRegister();
+        if (reg) {
+            setRegisterPrompt({
+                isOpen: true,
+                intent: 'logout',
+                expectedCash: reg.expectedCash,
+                activityCount: reg.activityCount,
+                date: reg.date,
+            });
+        } else {
+            handleLogout();
+        }
+    };
+
     const filteredMenuItems = React.useMemo(() => {
         if (!user) return [];
         const isAdmin = user.role === 'ADMIN';
@@ -386,7 +505,7 @@ export const MainLayout: React.FC = () => {
                         </div>
                     </div>
                     <button
-                        onClick={handleLogout}
+                        onClick={handleLogoutAttempt}
                         className={`w-full h-10 flex items-center ${
                             !sidebarOpen ? 'justify-center !px-0' : 'px-2.5'
                         } rounded-xl text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors duration-200`}
@@ -442,10 +561,22 @@ export const MainLayout: React.FC = () => {
                                 <span>{waUnreadCount} WhatsApp</span>
                             </button>
                         )}
+                        {/* Evening Register Reminder Pill */}
+                        {eveningRegisterOpen && canManageRegister && (
+                            <button
+                                type="button"
+                                onClick={() => navigate('/cash-drawer')}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-700 hover:bg-amber-500/20 shadow-xs transition-all duration-150"
+                                title="Daily Cash Register is still open. Click to reconcile."
+                            >
+                                <Wallet className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                                <span>Register Open (₹{eveningExpectedCash.toLocaleString('en-IN', { maximumFractionDigits: 0 })})</span>
+                            </button>
+                        )}
                         {/* Network Status Indicator */}
                         <NetworkStatus />
                         {/* Integrated Floating Window Controls */}
-                        <WindowControls />
+                        <WindowControls onCloseClick={handleCloseWindowAttempt} />
                     </div>
                 </header>
 
@@ -459,6 +590,86 @@ export const MainLayout: React.FC = () => {
                 </main>
             </div>
             {(user?.role === 'ADMIN' || user?.permEditSettings) && <WhatsAppPopupAlert />}
+
+            {/* Cash Register Unreconciled Prompt Modal */}
+            <Modal
+                isOpen={registerPrompt.isOpen}
+                onClose={() => setRegisterPrompt(prev => ({ ...prev, isOpen: false }))}
+                title="Daily Cash Register Still Open"
+                size="sm"
+            >
+                <div className="space-y-4 py-1">
+                    <div className="flex items-start gap-3 p-3.5 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 rounded-xl text-amber-900 dark:text-amber-200">
+                        <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+                        <div className="text-sm">
+                            <p className="font-semibold text-amber-950 dark:text-amber-100">
+                                Today's register has not been reconciled
+                            </p>
+                            <p className="mt-1 text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
+                                Closing the cash register at the end of the day records the counted cash drawer, detects discrepancies, and safely closes the register for today.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="bg-gray-50 dark:bg-dark-bg p-3.5 rounded-xl border border-gray-200 dark:border-dark-border space-y-2 text-xs">
+                        <div className="flex justify-between items-center">
+                            <span className="text-gray-500 dark:text-gray-400">Register Date:</span>
+                            <span className="font-medium text-gray-900 dark:text-white">{registerPrompt.date}</span>
+                        </div>
+                        <div className="flex justify-between items-center">
+                            <span className="text-gray-500 dark:text-gray-400">Drawer Activity:</span>
+                            <span className="font-medium text-gray-900 dark:text-white">
+                                {registerPrompt.activityCount} recorded {registerPrompt.activityCount === 1 ? 'entry' : 'entries'}
+                            </span>
+                        </div>
+                        <div className="flex justify-between items-center pt-2 border-t border-gray-200 dark:border-dark-border text-sm font-semibold">
+                            <span className="text-gray-700 dark:text-gray-300">Expected in Drawer:</span>
+                            <span className="text-emerald-600 dark:text-emerald-400 font-mono">
+                                ₹{registerPrompt.expectedCash.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                        </div>
+                    </div>
+
+                    <div className="pt-2 flex flex-col gap-2">
+                        <Button
+                            variant="primary"
+                            className="w-full flex items-center justify-center gap-2 py-2.5 font-semibold shadow-sm"
+                            onClick={() => {
+                                setRegisterPrompt(prev => ({ ...prev, isOpen: false }));
+                                navigate('/cash-drawer');
+                            }}
+                        >
+                            <Wallet className="w-4 h-4" />
+                            <span>Reconcile & Close Register Now</span>
+                        </Button>
+
+                        <div className="flex items-center gap-2 pt-1">
+                            <Button
+                                variant="ghost"
+                                className="flex-1 text-xs text-gray-600 dark:text-gray-400 hover:text-gray-800"
+                                onClick={() => setRegisterPrompt(prev => ({ ...prev, isOpen: false }))}
+                            >
+                                Stay in App
+                            </Button>
+                            <Button
+                                variant="outline"
+                                className="flex-1 text-xs text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20 border-red-200 dark:border-red-800/40"
+                                onClick={() => {
+                                    const intent = registerPrompt.intent;
+                                    setRegisterPrompt(prev => ({ ...prev, isOpen: false }));
+                                    if (intent === 'close') {
+                                        window.electronAPI?.app?.closeWindow?.();
+                                    } else {
+                                        handleLogout();
+                                    }
+                                }}
+                            >
+                                {registerPrompt.intent === 'close' ? 'Close App Anyway' : 'Logout Anyway'}
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+            </Modal>
         </div>
     );
 };

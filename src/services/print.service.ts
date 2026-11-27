@@ -3,6 +3,7 @@ import { barcodeService } from './barcode.service';
 import type { ReceiptBlock } from '../components/settings/ReceiptDesigner';
 import { LabelBlock } from '../components/settings/LabelDesigner';
 import { db } from '../lib/db';
+import { generateQrSvg } from '../lib/qrCode';
 
 export interface ReceiptData {
   billNo: number | string;
@@ -10,8 +11,10 @@ export interface ReceiptData {
   shopName: string;
   shopAddress: string;
   shopPhone: string;
+  shopEmail?: string;
   gstin: string;
   logo?: string; // Add optional logo
+  reviewUrl?: string;
   customerName?: string;
   customerPhone?: string;
   items: Array<{
@@ -89,6 +92,7 @@ export const DEFAULT_RECEIPT_LAYOUT: ReceiptBlock[] = [
   { id: '9', type: 'totals', styles: { align: 'right' }, visible: true },
   { id: '10', type: 'divider', styles: {}, visible: true },
   { id: '11', type: 'footer', content: 'Thank You! Visit Again', styles: { align: 'center', fontSize: 10, marginBottom: 10 }, visible: true },
+  { id: '13', type: 'qr_code', content: 'Enjoyed shopping with us?\nScan to leave a Google Review', styles: { align: 'center', fontSize: 10, qrSize: 104, marginTop: 6, marginBottom: 8 }, visible: true },
   { id: '12', type: 'text', content: 'Authorised Signatory', styles: { align: 'right', fontSize: 10, marginTop: 20 }, visible: true },
 ];
 
@@ -109,10 +113,12 @@ export function generateReceiptHtml(
       '{{shopName}}': data.shopName || '',
       '{{address}}': data.shopAddress || '',
       '{{phone}}': data.shopPhone || '',
+      '{{email}}': data.shopEmail || '',
       '{{gstin}}': data.gstin || '',
       '{{billNo}}': data.billNo?.toString() || '',
       '{{date}}': data.date ? format(new Date(data.date), 'dd/MM/yyyy hh:mm a') : format(new Date(), 'dd/MM/yyyy hh:mm a'),
       '{{userName}}': data.userName || '',
+      '{{reviewUrl}}': data.reviewUrl || '',
     };
     for (const [key, value] of Object.entries(replacements)) {
       processed = processed.replace(new RegExp(key, 'g'), value);
@@ -164,6 +170,22 @@ export function generateReceiptHtml(
       case 'spacer':
         htmlContent += `${blockOpen}<div style="height: 20px; ${styleStr}"></div>${blockClose}`;
         break;
+      case 'qr_code': {
+        const qrTarget = (block.styles.qrUrl || data.reviewUrl || '').trim();
+        const qrSize = block.styles.qrSize || 104;
+        const caption = block.content
+          ? `<div style="margin-top: 4px; font-size: ${block.styles.fontSize || 10}px; font-weight: ${block.styles.bold ? 'bold' : 'normal'}; line-height: 1.3;">${processText(block.content)}</div>`
+          : '';
+        if (qrTarget) {
+          const qrSvg = generateQrSvg(qrTarget, qrSize);
+          if (qrSvg) {
+            htmlContent += `${blockOpen}<div style="${styleStr}">${qrSvg}${caption}</div>${blockClose}`;
+          }
+        } else if (interactive) {
+          htmlContent += `${blockOpen}<div style="${styleStr}"><div style="width: ${qrSize}px; height: ${qrSize}px; margin: 0 auto; display: flex; align-items: center; justify-content: center; text-align: center; padding: 6px; font-size: 10px; color: #6b7280; border: 1px dashed #9ca3af; background: #f3f4f6;">[GOOGLE REVIEW QR<br/>Add link in Shop Info]</div>${caption}</div>${blockClose}`;
+        }
+        break;
+      }
       case 'bill_info':
         htmlContent += `${blockOpen}
           <div style="font-weight: bold; font-size: 11px; margin-bottom: 5px; ${styleStr}">
@@ -439,7 +461,25 @@ export const printService = {
         select: { id: true, product: { select: { category: { select: { name: true } } } } }
       }) : [];
       const categories = new Map<string, string>(variants.map((variant: any) => [variant.id, variant.product?.category?.name || '']));
-      const receiptData = { ...data, items: data.items.map(item => ({ ...item, categoryName: item.categoryName || categories.get(item.variantId || '') || undefined })) };
+      let resolvedReviewUrl = data.reviewUrl?.trim() || '';
+      if (!resolvedReviewUrl) {
+        try {
+          const shopSettingsResult = await window.electronAPI.settings.get({ key: 'SHOP_SETTINGS' });
+          if (shopSettingsResult?.success && shopSettingsResult.data) {
+            const parsedShop = JSON.parse(shopSettingsResult.data as string);
+            if (typeof parsedShop?.reviewUrl === 'string') {
+              resolvedReviewUrl = parsedShop.reviewUrl.trim();
+            }
+          }
+        } catch {
+          // Non-fatal: continue printing receipt without review URL fallback
+        }
+      }
+      const receiptData = {
+        ...data,
+        reviewUrl: resolvedReviewUrl || undefined,
+        items: data.items.map(item => ({ ...item, categoryName: item.categoryName || categories.get(item.variantId || '') || undefined }))
+      };
       const finalHtml = generateReceiptHtml(receiptData, blocks, printerConfig);
 
       const receiptPrinterName = printerConfigResult?.data

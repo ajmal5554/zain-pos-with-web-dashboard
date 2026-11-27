@@ -25,6 +25,7 @@ import {
     Key,
     Globe,
     Gift,
+    QrCode,
 } from 'lucide-react';
 
 export const MessagingSettings: React.FC = () => {
@@ -37,6 +38,7 @@ export const MessagingSettings: React.FC = () => {
     const [testing, setTesting] = useState(false);
     const [logs, setLogs] = useState<MessageLogRecord[]>([]);
     const [loadingLogs, setLoadingLogs] = useState(false);
+    const [shopReviewUrl, setShopReviewUrl] = useState('');
 
     useEffect(() => {
         void loadConfigAndLogs();
@@ -47,6 +49,13 @@ export const MessagingSettings: React.FC = () => {
         try {
             const cfg = await messagingService.getConfig();
             setConfig(cfg);
+            if (window.electronAPI?.settings?.get) {
+                const shopRes = await window.electronAPI.settings.get({ key: 'SHOP_SETTINGS' });
+                if (shopRes?.success && shopRes.data) {
+                    const parsedShop = JSON.parse(shopRes.data as string);
+                    setShopReviewUrl(typeof parsedShop?.reviewUrl === 'string' ? parsedShop.reviewUrl.trim() : '');
+                }
+            }
             await refreshLogs();
         } catch (err: any) {
             showToast('Failed to load messaging settings: ' + err.message, 'error');
@@ -109,6 +118,7 @@ export const MessagingSettings: React.FC = () => {
                 shopPhone: '9037106449',
                 shopAddress: 'CHIRAMMAL TOWER, RAJA ROAD, NILESHWAR',
                 gstin: '32PVGPS0686J1ZV',
+                reviewUrl: config.includeReviewLink !== false && shopReviewUrl ? shopReviewUrl : undefined,
                 forceChannel: testChannel,
             };
 
@@ -236,6 +246,29 @@ export const MessagingSettings: React.FC = () => {
                                 />
                             </label>
 
+                            {/* Google Review Link inclusion */}
+                            <label className="flex items-center justify-between p-3 rounded-xl border border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-800/30 cursor-pointer">
+                                <div>
+                                    <div className="font-semibold text-xs text-gray-900 dark:text-white flex items-center gap-1.5">
+                                        <QrCode className="w-3.5 h-3.5 text-emerald-600" />
+                                        Include Google Review Link
+                                    </div>
+                                    <div className="text-[11px] text-gray-500">
+                                        {shopReviewUrl
+                                            ? config.whatsappProvider === 'META_API'
+                                                ? 'Used for Direct/Twilio/HTTP bills, or as {{9}} when enabled below for Meta templates'
+                                                : 'Appends your Shop Info review link to WhatsApp invoices'
+                                            : 'Set your Google Review Link in Settings → Shop Info first'}
+                                    </div>
+                                </div>
+                                <input
+                                    type="checkbox"
+                                    checked={config.includeReviewLink !== false}
+                                    onChange={(e) => setConfig({ ...config, includeReviewLink: e.target.checked })}
+                                    className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
+                                />
+                            </label>
+
                             {/* Country Code */}
                             <div>
                                 <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
@@ -295,9 +328,9 @@ export const MessagingSettings: React.FC = () => {
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <Input
                                         label="Template Name (Approved in Meta)"
-                                        value={config.metaTemplateName ?? 'tax_invoice'}
+                                        value={config.metaTemplateName ?? 'tax_invoice_v2'}
                                         onChange={(e) => setConfig({ ...config, metaTemplateName: e.target.value.toLowerCase().replace(/\s+/g, '_') })}
-                                        placeholder="tax_invoice or hello_world"
+                                        placeholder="tax_invoice_v3, tax_invoice_v2, or hello_world"
                                         className="h-9 text-xs"
                                     />
                                     <Input
@@ -309,8 +342,50 @@ export const MessagingSettings: React.FC = () => {
                                     />
                                 </div>
                                 <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                                    Meta requires an approved Utility template to send bills outside the 24h window. Use <code className="text-emerald-600 font-mono">tax_invoice</code> or <code className="text-emerald-600 font-mono">hello_world</code> for testing.
+                                    Meta requires an approved Utility template to send bills outside the 24h window. Use <code className="text-emerald-600 font-mono">tax_invoice_v3</code> (Personal greeting & multi-line items), <code className="text-emerald-600 font-mono">tax_invoice_v2</code>, or <code className="text-emerald-600 font-mono">hello_world</code> for testing.
                                 </p>
+                                <label className="flex items-start justify-between gap-3 p-3 rounded-xl border border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-800/30 cursor-pointer">
+                                    <div>
+                                        <div className="font-semibold text-xs text-gray-900 dark:text-white">
+                                            Send Tax Invoice as PDF Attachment
+                                        </div>
+                                        <div className="text-[11px] text-gray-500 dark:text-gray-400">
+                                            Generates an A4 Tax Invoice PDF with itemized rows &amp; review QR and sends it via your Document template (falls back to text template automatically if PDF generation fails).
+                                        </div>
+                                    </div>
+                                    <input
+                                        type="checkbox"
+                                        checked={config.metaSendInvoiceAsPdf === true}
+                                        onChange={(e) => setConfig({ ...config, metaSendInvoiceAsPdf: e.target.checked })}
+                                        className="w-4 h-4 mt-0.5 rounded text-emerald-600 focus:ring-emerald-500"
+                                    />
+                                </label>
+                                {config.metaSendInvoiceAsPdf === true && (
+                                    <Input
+                                        label="PDF Template Name (Document Header in Meta)"
+                                        value={config.metaPdfTemplateName ?? 'tax_invoice_pdf'}
+                                        onChange={(e) => setConfig({ ...config, metaPdfTemplateName: e.target.value.toLowerCase().replace(/\s+/g, '_') })}
+                                        placeholder="tax_invoice_pdf"
+                                        className="h-9 text-xs"
+                                    />
+                                )}
+                                <label className="flex items-start justify-between gap-3 p-3 rounded-xl border border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-800/30 cursor-pointer">
+                                    <div>
+                                        <div className="font-semibold text-xs text-gray-900 dark:text-white">
+                                            Pass Review Link as Template Parameter {'{{9}}'}
+                                        </div>
+                                        <div className="text-[11px] text-gray-500 dark:text-gray-400">
+                                            Enable only if your approved Meta template body includes a 9th variable {'{{9}}'} for the dynamic Google Review URL. Leave unchecked for 8-variable templates (<code className="font-mono">tax_invoice</code> or static CTA button templates like <code className="font-mono">tax_invoice_v2</code>).
+                                        </div>
+                                    </div>
+                                    <input
+                                        type="checkbox"
+                                        checked={config.metaIncludeReviewParam === true}
+                                        disabled={config.includeReviewLink === false}
+                                        onChange={(e) => setConfig({ ...config, metaIncludeReviewParam: e.target.checked })}
+                                        className="w-4 h-4 mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 disabled:opacity-50"
+                                    />
+                                </label>
                             </div>
                         )}
 
@@ -581,9 +656,15 @@ export const MessagingSettings: React.FC = () => {
                                             </span>
                                             <span
                                                 className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                                    log.status === 'SENT'
-                                                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                                                        : 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
+                                                    log.status === 'READ' || log.status === 'OPENED'
+                                                        ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800/50'
+                                                        : log.status === 'DELIVERED'
+                                                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50'
+                                                        : log.status === 'SENT'
+                                                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50'
+                                                        : log.status === 'FAILED'
+                                                        ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800/50'
+                                                        : 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-300 border border-gray-200 dark:border-gray-700'
                                                 }`}
                                             >
                                                 {log.status}

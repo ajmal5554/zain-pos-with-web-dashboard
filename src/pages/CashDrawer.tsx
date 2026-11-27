@@ -141,6 +141,7 @@ export const CashDrawerPage: React.FC = () => {
     const handleAfterAction = () => {
         loadSummary();
         loadHistory();
+        window.dispatchEvent(new CustomEvent('register-status-changed'));
     };
 
     // Derived values

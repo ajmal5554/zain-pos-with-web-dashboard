@@ -39,15 +39,15 @@ test('profit: read-only cohort totals, permissions, boundaries and completeness'
   const base={billNo:'1',userId:owner.id,subtotal:700,discount:50,taxAmount:30,cgst:15,sgst:15,grandTotal:650,paidAmount:650,changeAmount:0,createdAt:new Date('2026-10-02T05:00:00Z')};
   const sale=await db.sale.create({data:{...base,items:{create:{variantId:variant.id,productName:'Shirt',quantity:1,mrp:700,sellingPrice:700,taxRate:5,taxAmount:30,total:700}}}});
   let report=await service.getProfitReport(db,range,owner);
-  assert.equal(report.billedPaise,65000);assert.equal(report.missingBills,1);assert.equal(report.grossProfitPaise,null);
+  assert.equal(report.billedPaise,70000);assert.equal(report.missingBills,1);assert.equal(report.grossProfitPaise,null);
   assert.equal((await db.$queryRawUnsafe("SELECT name FROM sqlite_master WHERE name='StockCostCoverage'")).length,0);
   await db.$transaction(async tx=>{await cost.prepareStockCosts(tx,[variant.id]);await tx.$executeRawUnsafe('UPDATE StockCostLot SET remainingCostPaise=40000');await cost.syncSaleCosts(tx,sale.id,new Map([[variant.id,1]]),new Map(),true);});
   report=await service.getProfitReport(db,range,owner);assert.equal(report.grossProfitPaise,25000);assert.equal(report.operatingProfitPaise,25000);
   await db.$executeRawUnsafe('CREATE TABLE ShopExpense (id TEXT,status TEXT,amountPaise INTEGER,expenseDate TEXT,drawerTxId TEXT)');
   await db.$executeRawUnsafe("INSERT INTO ShopExpense VALUES ('e','ACTIVE',10000,'2026-10-03',NULL),('x','EXCLUDED',99000,'2026-10-03',NULL)");
   report=await service.getProfitReport(db,range,owner);assert.equal(report.expensePaise,10000);assert.equal(report.operatingProfitPaise,15000);
-  await db.$executeRawUnsafe('CREATE TABLE CashRegister (id TEXT,date TEXT)');await db.$executeRawUnsafe('CREATE TABLE CashDrawerTx (id TEXT,registerId TEXT,type TEXT,category TEXT,amount REAL)');
-  await db.$executeRawUnsafe("INSERT INTO CashRegister VALUES ('r','2026-10-03')");await db.$executeRawUnsafe("INSERT INTO CashDrawerTx VALUES ('tea','r','CASH_OUT','EXPENSE',100),('home','r','CASH_OUT','OWNER_WITHDRAWAL',10000)");
+  await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS CashRegister (id TEXT,date TEXT)');await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS CashDrawerTx (id TEXT,registerId TEXT,type TEXT,category TEXT,amount REAL)');
+  await db.$executeRawUnsafe("INSERT INTO CashRegister (id, date) VALUES ('r','2026-10-03')");await db.$executeRawUnsafe("INSERT INTO CashDrawerTx (id, registerId, type, category, amount, note) VALUES ('tea','r','CASH_OUT','EXPENSE',100,'Tea'),('home','r','CASH_OUT','OWNER_WITHDRAWAL',10000,'Home')");
   report=await service.getProfitReport(db,range,owner);assert.equal(report.reviewAmountPaise,10000);assert.equal(report.operatingProfitPaise,null);
   await db.refund.create({data:{originalInvoiceId:sale.id,totalRefundAmount:50,reason:'test',createdBy:owner.id,refundDate:new Date('2026-10-26T05:00:00Z')}});
   report=await service.getProfitReport(db,range,owner);assert.equal(report.netSalesPaise,60000);assert.equal(report.laterReturns,1);assert.equal(report.operatingProfitPaise,null);

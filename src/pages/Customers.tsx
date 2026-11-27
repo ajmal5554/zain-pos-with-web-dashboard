@@ -26,7 +26,8 @@ import {
     MessageSquare,
     CheckSquare,
     Square,
-    AlertTriangle
+    AlertTriangle,
+    Link
 } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -35,6 +36,7 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { showToast } from '../components/ui/Toast';
 import { Skeleton } from '../components/ui/Skeleton';
 import { CreditNotesModal } from '../components/creditNotes/CreditNotesModal';
+import { InvoiceMessageModal } from '../components/pos/InvoiceMessageModal';
 import { printService } from '../services/print.service';
 import { messagingService } from '../services/messaging.service';
 import type { CreditNoteRecord } from '../types/creditNote';
@@ -142,6 +144,126 @@ export const Customers: React.FC = () => {
     const [customersToDelete, setCustomersToDelete] = useState<CustomerRecord[]>([]);
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [deleting, setDeleting] = useState(false);
+
+    // Invoice Messaging from Customer Profile
+    const [customerInvoiceModalSale, setCustomerInvoiceModalSale] = useState<any>(null);
+    const [isCustomerInvoiceModalOpen, setIsCustomerInvoiceModalOpen] = useState(false);
+
+    // Link Past Bill Modal
+    const [isLinkBillModalOpen, setIsLinkBillModalOpen] = useState(false);
+    const [linkBillQuery, setLinkBillQuery] = useState('');
+    const [linkBillResults, setLinkBillResults] = useState<any[]>([]);
+    const [isSearchingBillsToLink, setIsSearchingBillsToLink] = useState(false);
+    const [isLinkingBill, setIsLinkingBill] = useState(false);
+
+    const handleMessageInvoiceForCustomer = async (saleSummaryItem: any) => {
+        try {
+            let fullSale: any = null;
+            if (window.electronAPI?.sales?.getSaleById) {
+                const res = await window.electronAPI.sales.getSaleById(saleSummaryItem.id);
+                if (res.success && res.data) fullSale = res.data;
+            }
+            if (!fullSale) {
+                fullSale = await db.sales.findUnique({
+                    where: { id: saleSummaryItem.id },
+                    include: { items: true, payments: true }
+                });
+            }
+            if (!fullSale) {
+                showToast('Failed to load invoice details', 'error');
+                return;
+            }
+            if (!fullSale.customerPhone && viewingCustomer?.phone) {
+                fullSale.customerPhone = viewingCustomer.phone;
+            }
+            if (!fullSale.customerName && viewingCustomer?.name) {
+                fullSale.customerName = viewingCustomer.name;
+            }
+            setCustomerInvoiceModalSale(fullSale);
+            setIsCustomerInvoiceModalOpen(true);
+        } catch (err: any) {
+            showToast('Error loading bill: ' + err.message, 'error');
+        }
+    };
+
+    const handlePrintInvoiceForCustomer = async (saleSummaryItem: any) => {
+        try {
+            let fullSale: any = null;
+            if (window.electronAPI?.sales?.getSaleById) {
+                const res = await window.electronAPI.sales.getSaleById(saleSummaryItem.id);
+                if (res.success && res.data) fullSale = res.data;
+            }
+            if (!fullSale) {
+                fullSale = await db.sales.findUnique({
+                    where: { id: saleSummaryItem.id },
+                    include: { items: true, payments: true }
+                });
+            }
+            if (!fullSale) {
+                showToast('Failed to load invoice for printing', 'error');
+                return;
+            }
+            await printService.printReceipt(fullSale);
+            showToast(`Receipt printed for Bill #${fullSale.billNo}`, 'success');
+        } catch (err: any) {
+            showToast('Print failed. Check printer.', 'error');
+        }
+    };
+
+    const handleSearchBillsToLink = async (q: string) => {
+        setLinkBillQuery(q);
+        const trimmed = q.trim();
+        if (trimmed.length < 2) {
+            setLinkBillResults([]);
+            return;
+        }
+        setIsSearchingBillsToLink(true);
+        try {
+            const results = await db.sales.findMany({
+                where: {
+                    status: 'COMPLETED',
+                    billNo: { contains: trimmed }
+                },
+                take: 5,
+                orderBy: { createdAt: 'desc' }
+            });
+            setLinkBillResults(Array.isArray(results) ? results : []);
+        } catch {
+            setLinkBillResults([]);
+        } finally {
+            setIsSearchingBillsToLink(false);
+        }
+    };
+
+    const handleConfirmLinkBill = async (targetSale: any) => {
+        if (!viewingCustomer) return;
+        const currentUser = useAuthStore.getState().user;
+        setIsLinkingBill(true);
+        try {
+            if (window.electronAPI?.sales?.updateCustomer) {
+                const res = await window.electronAPI.sales.updateCustomer({
+                    saleId: targetSale.id,
+                    customerName: viewingCustomer.name,
+                    customerPhone: viewingCustomer.phone || undefined,
+                    userId: currentUser?.id || ''
+                });
+
+                if (res.success && res.data) {
+                    showToast(`Bill #${targetSale.billNo} linked to ${viewingCustomer.name}!`, 'success');
+                    setIsLinkBillModalOpen(false);
+                    setLinkBillQuery('');
+                    setLinkBillResults([]);
+                    await loadData(true);
+                } else {
+                    showToast(res.error || 'Failed to link bill to customer', 'error');
+                }
+            }
+        } catch (err: any) {
+            showToast(err.message || 'Error linking bill', 'error');
+        } finally {
+            setIsLinkingBill(false);
+        }
+    };
 
     useEffect(() => {
         loadData();
@@ -445,8 +567,9 @@ export const Customers: React.FC = () => {
 
         if (formData.phone.trim()) {
             const cleanPhone = formData.phone.trim().replace(/\s+/g, '');
-            if (!/^\+?[0-9]{7,15}$/.test(cleanPhone)) {
-                errors.phone = 'Please enter a valid phone number (7-15 digits)';
+            const digits = cleanPhone.replace(/\D/g, '');
+            if (digits.length < 10 || digits.length > 15 || !/^\+?[0-9]{10,15}$/.test(cleanPhone)) {
+                errors.phone = 'Please enter a valid 10-digit mobile number';
             } else {
                 // Check duplicate phone locally
                 const existing = customers.find(c =>
@@ -1256,6 +1379,11 @@ export const Customers: React.FC = () => {
                                 error={formErrors.phone}
                             />
                             <p className="text-[11px] text-gray-400 mt-1">10-digit mobile number for lookups and WhatsApp.</p>
+                            {formData.phone.trim() && formData.phone.replace(/\D/g, '').length < 10 && (
+                                <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1 font-medium">
+                                    Must be at least 10 digits ({formData.phone.replace(/\D/g, '').length}/10)
+                                </p>
+                            )}
 
                             <div className="flex items-center justify-between p-2.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/40 mt-2.5">
                                 <div>
@@ -1700,17 +1828,32 @@ export const Customers: React.FC = () => {
                                     <ShoppingBag className="w-4 h-4 text-primary-500" />
                                     Purchase History
                                 </h4>
-                                {viewingCustomer.phone && (
+                                <div className="flex items-center gap-3">
                                     <button
+                                        type="button"
                                         onClick={() => {
-                                            navigate('/sales');
+                                            setLinkBillQuery('');
+                                            setLinkBillResults([]);
+                                            setIsLinkBillModalOpen(true);
                                         }}
-                                        className="text-xs text-primary-600 hover:text-primary-700 dark:text-primary-400 flex items-center gap-1"
+                                        className="text-xs text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 font-semibold flex items-center gap-1"
+                                        title="Link an unlinked walk-in bill to this customer profile"
                                     >
-                                        View in Sales History
-                                        <ExternalLink className="w-3 h-3" />
+                                        <Link className="w-3.5 h-3.5" />
+                                        <span>Link Past Bill</span>
                                     </button>
-                                )}
+                                    {viewingCustomer.phone && (
+                                        <button
+                                            onClick={() => {
+                                                navigate('/sales');
+                                            }}
+                                            className="text-xs text-primary-600 hover:text-primary-700 dark:text-primary-400 flex items-center gap-1"
+                                        >
+                                            View in Sales History
+                                            <ExternalLink className="w-3 h-3" />
+                                        </button>
+                                    )}
+                                </div>
                             </div>
 
                             {(() => {
@@ -1745,6 +1888,7 @@ export const Customers: React.FC = () => {
                                                     <th>Payment</th>
                                                     <th>Status</th>
                                                     <th className="text-right">Amount</th>
+                                                    <th className="text-right">Actions</th>
                                                 </tr>
                                             </thead>
                                             <tbody>
@@ -1772,6 +1916,28 @@ export const Customers: React.FC = () => {
                                                         </td>
                                                         <td className="text-right font-bold">
                                                             ₹{sale.grandTotal.toFixed(2)}
+                                                        </td>
+                                                        <td className="text-right">
+                                                            <div className="flex items-center justify-end gap-1">
+                                                                <Button
+                                                                    variant="secondary"
+                                                                    size="sm"
+                                                                    onClick={() => handlePrintInvoiceForCustomer(sale)}
+                                                                    className="p-1 h-6 w-6 shadow-xs"
+                                                                    title="Print Receipt"
+                                                                >
+                                                                    <Printer className="w-3 h-3" />
+                                                                </Button>
+                                                                <Button
+                                                                    variant="secondary"
+                                                                    size="sm"
+                                                                    onClick={() => handleMessageInvoiceForCustomer(sale)}
+                                                                    className="p-1 h-6 w-6 shadow-xs text-emerald-600 hover:text-emerald-700 hover:border-emerald-300"
+                                                                    title="Message Invoice (WhatsApp / SMS)"
+                                                                >
+                                                                    <MessageSquare className="w-3 h-3" />
+                                                                </Button>
+                                                            </div>
                                                         </td>
                                                     </tr>
                                                 ))}
@@ -1818,6 +1984,111 @@ export const Customers: React.FC = () => {
                 isOpen={showCreditNotesModal}
                 onClose={() => setShowCreditNotesModal(false)}
             />
+
+            {/* Modal 5: Invoice Messaging Dialog */}
+            {isCustomerInvoiceModalOpen && customerInvoiceModalSale && (
+                <InvoiceMessageModal
+                    isOpen={isCustomerInvoiceModalOpen}
+                    onClose={() => {
+                        setIsCustomerInvoiceModalOpen(false);
+                        setCustomerInvoiceModalSale(null);
+                    }}
+                    sale={customerInvoiceModalSale}
+                    onCustomerUpdated={async () => {
+                        await loadData(true);
+                    }}
+                />
+            )}
+
+            {/* Modal 6: Link Past Walk-in Bill Modal */}
+            {isLinkBillModalOpen && viewingCustomer && (
+                <Modal
+                    isOpen={isLinkBillModalOpen}
+                    onClose={() => {
+                        setIsLinkBillModalOpen(false);
+                        setLinkBillQuery('');
+                        setLinkBillResults([]);
+                    }}
+                    title={`Link Past Bill to ${viewingCustomer.name}`}
+                    size="md"
+                >
+                    <div className="space-y-4 py-1 text-sm">
+                        <div className="bg-indigo-50 dark:bg-indigo-950/40 p-3 rounded-xl border border-indigo-200 dark:border-indigo-800 text-xs text-indigo-900 dark:text-indigo-200">
+                            Search for an earlier bill (e.g. a walk-in sale or unassigned invoice) to link to <strong>{viewingCustomer.name}</strong> ({viewingCustomer.phone || 'No phone'}).
+                        </div>
+
+                        <div>
+                            <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1">
+                                Search Bill Number
+                            </label>
+                            <div className="relative">
+                                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
+                                <input
+                                    type="text"
+                                    placeholder="Type bill number (e.g. 1042)..."
+                                    value={linkBillQuery}
+                                    onChange={(e) => handleSearchBillsToLink(e.target.value)}
+                                    className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
+                                />
+                            </div>
+                        </div>
+
+                        {/* Search Results */}
+                        <div className="space-y-2">
+                            {isSearchingBillsToLink && (
+                                <p className="text-xs text-gray-500 italic py-2">Searching bills...</p>
+                            )}
+
+                            {!isSearchingBillsToLink && linkBillQuery.trim().length >= 2 && linkBillResults.length === 0 && (
+                                <p className="text-xs text-gray-500 italic py-2">No completed bills found matching "{linkBillQuery}".</p>
+                            )}
+
+                            {linkBillResults.map((s) => (
+                                <div
+                                    key={s.id}
+                                    className="p-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 flex items-center justify-between gap-3 text-xs"
+                                >
+                                    <div>
+                                        <div className="font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
+                                            <span className="font-mono">#{s.billNo}</span>
+                                            <span className="text-gray-500 font-normal">({s.customerName || 'Walk-in'})</span>
+                                            {s.customerPhone && <span className="text-gray-400 text-[10px] font-mono">({s.customerPhone})</span>}
+                                        </div>
+                                        <div className="text-[11px] text-gray-500 mt-0.5">
+                                            ₹{Number(s.grandTotal).toFixed(2)} · {s.paymentMethod} · {new Date(s.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                                        </div>
+                                    </div>
+
+                                    <Button
+                                        variant="primary"
+                                        size="sm"
+                                        disabled={isLinkingBill}
+                                        onClick={() => handleConfirmLinkBill(s)}
+                                        className="h-8 text-xs font-semibold"
+                                    >
+                                        <Link className="w-3.5 h-3.5 mr-1" />
+                                        <span>Link Bill</span>
+                                    </Button>
+                                </div>
+                            ))}
+                        </div>
+
+                        <div className="flex justify-end pt-2 border-t border-gray-200 dark:border-gray-700">
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => {
+                                    setIsLinkBillModalOpen(false);
+                                    setLinkBillQuery('');
+                                    setLinkBillResults([]);
+                                }}
+                            >
+                                Close
+                            </Button>
+                        </div>
+                    </div>
+                </Modal>
+            )}
         </div>
     );
 };

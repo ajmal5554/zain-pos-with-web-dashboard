@@ -436,6 +436,50 @@ function createDevBridgeHandler(options = {}) {
                         break;
                     }
 
+                    case 'sales:updateCustomer': {
+                        const { saleId, customerName, customerPhone } = args || {};
+                        if (!saleId) {
+                            responseData = { success: false, error: 'Sale ID is required.' };
+                            break;
+                        }
+                        const sale = await prisma.sale.findUnique({ where: { id: saleId } });
+                        if (!sale) {
+                            responseData = { success: false, error: 'Sale not found.' };
+                            break;
+                        }
+                        const rawPhone = (customerPhone || '').trim();
+                        const digits = rawPhone.replace(/\D/g, '');
+                        if (rawPhone && digits.length < 10) {
+                            responseData = { success: false, error: 'Customer phone number must be at least 10 digits.' };
+                            break;
+                        }
+                        const validPhone = digits.length >= 10 ? rawPhone : null;
+                        const cleanName = (customerName || '').trim();
+                        const isWalkIn = !cleanName || cleanName.toLowerCase() === 'walk-in customer' || cleanName.toLowerCase() === 'walk-in';
+                        const finalName = isWalkIn ? (validPhone ? `Customer ${validPhone}` : 'Walk-in Customer') : cleanName;
+
+                        const updatedSale = await prisma.sale.update({
+                            where: { id: saleId },
+                            data: {
+                                customerName: finalName,
+                                customerPhone: validPhone
+                            },
+                            include: { items: true, payments: true }
+                        });
+                        if (validPhone) {
+                            try {
+                                const existing = await prisma.customer.findUnique({ where: { phone: validPhone } });
+                                if (!existing) {
+                                    await prisma.customer.create({ data: { name: finalName, phone: validPhone, isSynced: false } });
+                                } else if (finalName && !isWalkIn && existing.name.startsWith('Customer ')) {
+                                    await prisma.customer.update({ where: { phone: validPhone }, data: { name: finalName } });
+                                }
+                            } catch {}
+                        }
+                        responseData = { success: true, data: updatedSale };
+                        break;
+                    }
+
                     case 'register:get-current': {
                         const current = await prisma.cashRegister.findFirst({
                             where: { status: 'OPEN' },
@@ -501,7 +545,19 @@ function createDevBridgeHandler(options = {}) {
                             const row = await prisma.setting.findUnique({ where: { key: 'MESSAGING_CONFIG' } });
                             if (row?.value) config = { ...config, ...JSON.parse(row.value) };
                         } catch {}
-                        const result = await getMessagingService().sendInvoiceMessage(prisma, args, config);
+                        let enrichedArgs = args;
+                        if (config.includeReviewLink !== false && !args?.reviewUrl) {
+                            try {
+                                const shopRow = await prisma.setting.findUnique({ where: { key: 'SHOP_SETTINGS' } });
+                                if (shopRow?.value) {
+                                    const parsedShop = JSON.parse(shopRow.value);
+                                    if (typeof parsedShop?.reviewUrl === 'string' && parsedShop.reviewUrl.trim()) {
+                                        enrichedArgs = { ...args, reviewUrl: parsedShop.reviewUrl.trim() };
+                                    }
+                                }
+                            } catch {}
+                        }
+                        const result = await getMessagingService().sendInvoiceMessage(prisma, enrichedArgs, config);
                         responseData = { success: result.success, data: result, error: result.error };
                         break;
                     }

@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { Printer, Search, Trash2, Filter, Calendar as CalendarIcon, ChevronDown, ChevronUp, Tag, Banknote, CreditCard, QrCode, X, Globe, AlertCircle, ArrowLeftRight, ArrowDownRight, ArrowUpRight, History, Minus, Plus, Undo2, Phone, User, UserPlus, CheckCircle2, MessageSquare } from 'lucide-react';
+import { Printer, Search, Trash2, Filter, Calendar as CalendarIcon, ChevronDown, ChevronUp, Tag, Banknote, CreditCard, QrCode, X, Globe, AlertCircle, ArrowLeftRight, ArrowDownRight, ArrowUpRight, History, Minus, Plus, Undo2, Phone, User, UserPlus, CheckCircle2, MessageSquare, UserCheck } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { SaleCostSummary } from '../components/sales/SaleCostSummary';
 import { ReplacementProductPicker } from '../components/sales/ReplacementProductPicker';
@@ -175,6 +175,72 @@ export const Sales: React.FC = () => {
         setMessageModalActiveCredit(activeCredit);
         setMessageModalCreditCodes(creditCodes);
         setIsMessageModalOpen(true);
+    };
+
+    // Customer update state for closed sales
+    const [selectedSaleForCustomerUpdate, setSelectedSaleForCustomerUpdate] = useState<any>(null);
+    const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
+    const [editCustName, setEditCustName] = useState('');
+    const [editCustPhone, setEditCustPhone] = useState('');
+    const [custDirectorySearch, setCustDirectorySearch] = useState('');
+    const [isSavingCustomerOnSale, setIsSavingCustomerOnSale] = useState(false);
+
+    const handleOpenCustomerUpdateModal = (sale: any) => {
+        setSelectedSaleForCustomerUpdate(sale);
+        setEditCustName(sale.customerName && sale.customerName.toLowerCase() !== 'walk-in customer' && sale.customerName.toLowerCase() !== 'walk-in' ? sale.customerName : '');
+        setEditCustPhone(sale.customerPhone || '');
+        setCustDirectorySearch('');
+        setIsCustomerModalOpen(true);
+    };
+
+    const handleSaveCustomerOnSale = async () => {
+        if (!selectedSaleForCustomerUpdate) return;
+        const cleanPhone = editCustPhone.trim();
+        const digits = cleanPhone.replace(/\D/g, '');
+        if (cleanPhone && digits.length < 10) {
+            showToast('Customer phone number must be at least 10 digits', 'error');
+            return;
+        }
+
+        setIsSavingCustomerOnSale(true);
+        try {
+            if (window.electronAPI?.sales?.updateCustomer) {
+                const res = await window.electronAPI.sales.updateCustomer({
+                    saleId: selectedSaleForCustomerUpdate.id,
+                    customerName: editCustName.trim(),
+                    customerPhone: digits.length >= 10 ? cleanPhone : undefined,
+                    userId: user?.id || ''
+                });
+
+                if (res.success && res.data) {
+                    showToast(`Customer details updated for Bill #${selectedSaleForCustomerUpdate.billNo}`, 'success');
+                    handleSaleCustomerUpdated(res.data);
+                    setIsCustomerModalOpen(false);
+                    setSelectedSaleForCustomerUpdate(null);
+                } else {
+                    showToast(res.error || 'Failed to update customer details', 'error');
+                }
+            }
+        } catch (err: any) {
+            showToast(err.message || 'Error updating customer details', 'error');
+        } finally {
+            setIsSavingCustomerOnSale(false);
+        }
+    };
+
+    const handleSaleCustomerUpdated = (updatedSale: any) => {
+        setSales(prev => prev.map(s => s.id === updatedSale.id ? {
+            ...s,
+            customerName: updatedSale.customerName,
+            customerPhone: updatedSale.customerPhone
+        } : s));
+        if (messageModalSale?.id === updatedSale.id) {
+            setMessageModalSale((prev: any) => prev ? {
+                ...prev,
+                customerName: updatedSale.customerName,
+                customerPhone: updatedSale.customerPhone
+            } : prev);
+        }
     };
 
     // Dismiss refund customer dropdown on click or touch outside (capture phase so inner modal stopPropagation does not block)
@@ -1115,6 +1181,7 @@ export const Sales: React.FC = () => {
                 shopPhone: shopSettings?.phone || '9037106449, 7907026827',
                 gstin: shopSettings?.gstin || '32PVGPS0686J1ZV',
                 logo: shopSettings?.logo,
+                reviewUrl: shopSettings?.reviewUrl,
                 customerName: sale.customerName,
                 items: sale.items.map((item: any) => ({
                     variantId: item.variantId,
@@ -1643,7 +1710,28 @@ export const Sales: React.FC = () => {
                                                 {formatDateSafe(sale.actualSaleDate || sale.createdAt, 'dd MMM yyyy, HH:mm')}
                                             </td>
                                             <td className={`font-medium ${sale.status === 'VOIDED' ? 'line-through text-gray-400' : ''}`}>
-                                                {sale.customerName || <span className="text-gray-300 italic text-xs">Walk-in</span>}
+                                                <div className="flex items-center gap-1.5 group">
+                                                    <div>
+                                                        <div className="font-semibold text-gray-900 dark:text-gray-100">
+                                                            {sale.customerName || <span className="text-gray-400 italic text-xs font-normal">Walk-in</span>}
+                                                        </div>
+                                                        {Boolean((sale.customerPhone || '').trim()) && (
+                                                            <div className="text-[11px] font-mono text-gray-500 dark:text-gray-400">
+                                                                {sale.customerPhone}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                    {sale.status !== 'VOIDED' && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleOpenCustomerUpdateModal(sale)}
+                                                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity p-1 text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400 rounded"
+                                                            title={sale.customerPhone ? "Edit customer details" : "Attach customer profile or phone"}
+                                                        >
+                                                            <UserCheck className="w-3.5 h-3.5" />
+                                                        </button>
+                                                    )}
+                                                </div>
                                             </td>
                                             <td>
                                                 <span className="bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded text-xs font-bold">
@@ -1719,15 +1807,19 @@ export const Sales: React.FC = () => {
                                                         <Printer className="w-4 h-4" />
                                                     </Button>
 
-                                                    {Boolean((sale.customerPhone || '').trim()) && (
+                                                    {sale.status !== 'VOIDED' && (
                                                         <Button
                                                             variant="secondary"
                                                             size="sm"
                                                             onClick={() => handleOpenMessageModal(sale)}
-                                                            className="shadow-sm hover:text-emerald-600 hover:border-emerald-300 dark:hover:text-emerald-400"
-                                                            title="Message Invoice (WhatsApp / SMS)"
+                                                            className={`shadow-sm ${
+                                                                sale.customerPhone
+                                                                    ? 'hover:text-emerald-600 hover:border-emerald-300 dark:hover:text-emerald-400'
+                                                                    : 'text-gray-400 border-dashed border-gray-300 dark:border-gray-600 hover:text-emerald-600 hover:border-emerald-400'
+                                                            }`}
+                                                            title={sale.customerPhone ? "Message Invoice (WhatsApp / SMS)" : "Add Phone & Message Invoice"}
                                                         >
-                                                            <MessageSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                                                            <MessageSquare className={`w-4 h-4 ${sale.customerPhone ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-400'}`} />
                                                         </Button>
                                                     )}
 
@@ -2492,7 +2584,7 @@ export const Sales: React.FC = () => {
 
                                             return (
                                                 <div className="text-[11px] text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 p-2 rounded-lg border border-indigo-100 dark:border-indigo-900">
-                                                    ★ A new profile will be created for <strong>{newCustomerName || 'this customer'}</strong> ({newCustomerPhone || 'phone number'}) with ₹{refundAmt.toFixed(2)} store credit.
+                                                    A new profile will be created for <strong>{newCustomerName || 'this customer'}</strong> ({newCustomerPhone || 'phone number'}) with ₹{refundAmt.toFixed(2)} store credit.
                                                 </div>
                                             );
                                         })()}
@@ -3068,6 +3160,122 @@ export const Sales: React.FC = () => {
                 </Modal>
             )}
 
+            {/* Update Customer on Past Sale Modal */}
+            {isCustomerModalOpen && selectedSaleForCustomerUpdate && (
+                <Modal
+                    isOpen={isCustomerModalOpen}
+                    onClose={() => {
+                        setIsCustomerModalOpen(false);
+                        setSelectedSaleForCustomerUpdate(null);
+                    }}
+                    title={`Update Customer - Bill #${selectedSaleForCustomerUpdate.billNo}`}
+                    size="sm"
+                >
+                    <div className="space-y-4 py-1 text-sm">
+                        <div className="bg-gray-50 dark:bg-gray-800/60 p-3 rounded-xl border border-gray-200 dark:border-gray-700">
+                            <div className="text-xs text-gray-500 dark:text-gray-400">
+                                Bill Total: <span className="font-bold text-gray-900 dark:text-white">{formatIndianCurrency(selectedSaleForCustomerUpdate.grandTotal)}</span> ({selectedSaleForCustomerUpdate.paymentMethod})
+                            </div>
+                            <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                                Date: <span className="font-medium text-gray-800 dark:text-gray-200">{formatDateSafe(selectedSaleForCustomerUpdate.actualSaleDate || selectedSaleForCustomerUpdate.createdAt, 'dd MMM yyyy, HH:mm')}</span>
+                            </div>
+                        </div>
+
+                        {/* Customer Search Autocomplete if customers exist */}
+                        {customerList && customerList.length > 0 && (
+                            <div>
+                                <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1">
+                                    Pick from Customer Directory
+                                </label>
+                                <div className="relative">
+                                    <input
+                                        type="text"
+                                        placeholder="Search customer by name or phone..."
+                                        value={custDirectorySearch}
+                                        onChange={(e) => setCustDirectorySearch(e.target.value)}
+                                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                    />
+                                    {custDirectorySearch.trim().length >= 2 && (
+                                        <div className="absolute z-20 top-full left-0 right-0 mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg max-h-40 overflow-y-auto">
+                                            {customerList
+                                                .filter(c => (c.name || '').toLowerCase().includes(custDirectorySearch.toLowerCase()) || (c.phone || '').includes(custDirectorySearch))
+                                                .slice(0, 5)
+                                                .map(c => (
+                                                    <button
+                                                        key={c.id || c.phone}
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setEditCustName(c.name);
+                                                            if (c.phone) setEditCustPhone(c.phone);
+                                                            setCustDirectorySearch('');
+                                                        }}
+                                                        className="w-full text-left px-3 py-1.5 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-xs flex justify-between"
+                                                    >
+                                                        <span className="font-semibold">{c.name}</span>
+                                                        <span className="font-mono text-gray-500 text-[11px]">{c.phone || 'No phone'}</span>
+                                                    </button>
+                                                ))}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+
+                        <div>
+                            <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1">
+                                Customer Name
+                            </label>
+                            <input
+                                type="text"
+                                placeholder="Customer Name (e.g. John Doe)"
+                                value={editCustName}
+                                onChange={(e) => setEditCustName(e.target.value)}
+                                className="w-full px-3 py-2 text-xs rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            />
+                        </div>
+
+                        <div>
+                            <div className="flex justify-between items-center mb-1">
+                                <label className="text-[11px] font-medium text-gray-600 dark:text-gray-400">
+                                    Mobile Number (10 digits)
+                                </label>
+                                <span className={`text-[10px] font-mono ${editCustPhone.replace(/\D/g, '').length >= 10 ? 'text-emerald-600 font-bold' : 'text-gray-400'}`}>
+                                    {editCustPhone.replace(/\D/g, '').length}/10 digits
+                                </span>
+                            </div>
+                            <input
+                                type="tel"
+                                placeholder="10-digit Mobile Number"
+                                value={editCustPhone}
+                                onChange={(e) => setEditCustPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                                className="w-full px-3 py-2 text-xs rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 font-mono font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            />
+                        </div>
+
+                        <div className="flex justify-end gap-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => {
+                                    setIsCustomerModalOpen(false);
+                                    setSelectedSaleForCustomerUpdate(null);
+                                }}
+                            >
+                                Cancel
+                            </Button>
+                            <Button
+                                variant="primary"
+                                size="sm"
+                                disabled={isSavingCustomerOnSale || (Boolean(editCustPhone) && editCustPhone.replace(/\D/g, '').length < 10)}
+                                onClick={handleSaveCustomerOnSale}
+                            >
+                                {isSavingCustomerOnSale ? 'Saving...' : 'Save Customer'}
+                            </Button>
+                        </div>
+                    </div>
+                </Modal>
+            )}
+
             {/* Invoice Messaging Dialog */}
             {isMessageModalOpen && messageModalSale && (
                 <InvoiceMessageModal
@@ -3077,9 +3285,11 @@ export const Sales: React.FC = () => {
                         setMessageModalSale(null);
                     }}
                     sale={messageModalSale}
+                    shopSettings={shopSettings}
                     appliedCredits={messageModalCredits}
                     activeStoreCreditBalance={messageModalActiveCredit}
                     activeStoreCreditCodes={messageModalCreditCodes}
+                    onCustomerUpdated={handleSaleCustomerUpdated}
                 />
             )}
         </div >

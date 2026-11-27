@@ -1,4 +1,5 @@
 import { format } from 'date-fns';
+import { generateQrSvg } from '@/lib/qrCode';
 
 export interface ReceiptBlock {
   id: string;
@@ -12,6 +13,7 @@ export interface ReceiptBlock {
     | 'totals'
     | 'footer'
     | 'spacer'
+    | 'qr_code'
     | 'shop_title'
     | 'shop_details'
     | 'section_shop_title';
@@ -29,6 +31,8 @@ export interface ReceiptBlock {
     showMRP?: boolean;
     showRate?: boolean;
     showRateSubline?: boolean;
+    qrSize?: number;
+    qrUrl?: string;
   };
   visible: boolean;
 }
@@ -41,6 +45,7 @@ export interface ReceiptData {
   shopPhone: string;
   gstin: string;
   logo?: string;
+  reviewUrl?: string;
   customerName?: string;
   items: Array<{
     name: string;
@@ -108,6 +113,7 @@ export const DEFAULT_RECEIPT_LAYOUT: ReceiptBlock[] = [
   { id: '9', type: 'totals', styles: { align: 'right' }, visible: true },
   { id: '10', type: 'divider', styles: {}, visible: true },
   { id: '11', type: 'footer', content: 'Thank You! Visit Again', styles: { align: 'center', fontSize: 10, marginBottom: 10 }, visible: true },
+  { id: '13', type: 'qr_code', content: 'Enjoyed shopping with us?\nScan to leave a Google Review', styles: { align: 'center', fontSize: 10, qrSize: 104, marginTop: 6, marginBottom: 8 }, visible: true },
   { id: '12', type: 'text', content: 'Authorised Signatory', styles: { align: 'right', fontSize: 10, marginTop: 20 }, visible: true },
 ];
 
@@ -129,6 +135,7 @@ export function generateReceiptInnerHtml(
       '{{billNo}}': data.billNo?.toString() || '',
       '{{date}}': data.date ? format(new Date(data.date), 'dd/MM/yyyy hh:mm a') : format(new Date(), 'dd/MM/yyyy hh:mm a'),
       '{{userName}}': data.userName || '',
+      '{{reviewUrl}}': data.reviewUrl || '',
     };
     for (const [key, value] of Object.entries(replacements)) {
       processed = processed.replace(new RegExp(key, 'g'), value);
@@ -172,6 +179,20 @@ export function generateReceiptInnerHtml(
       case 'spacer':
         htmlContent += `<div style="height: 20px; ${styleStr}"></div>`;
         break;
+      case 'qr_code': {
+        const qrTarget = (block.styles.qrUrl || data.reviewUrl || '').trim();
+        const qrSize = block.styles.qrSize || 104;
+        if (qrTarget) {
+          const qrSvg = generateQrSvg(qrTarget, qrSize);
+          if (qrSvg) {
+            const caption = block.content
+              ? `<div style="margin-top: 4px; font-size: ${block.styles.fontSize || 10}px; font-weight: ${block.styles.bold ? 'bold' : 'normal'}; line-height: 1.3;">${processText(block.content)}</div>`
+              : '';
+            htmlContent += `<div style="${styleStr}">${qrSvg}${caption}</div>`;
+          }
+        }
+        break;
+      }
       case 'bill_info':
         htmlContent += `
           <div style="font-weight: bold; font-size: 11px; margin-bottom: 5px; ${styleStr}">

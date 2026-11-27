@@ -16,7 +16,10 @@ import notificationRoutes from './routes/notifications';
 import adminRoutes from './routes/admin';
 import customersRoutes from './routes/customers';
 import whatsappRoutes from './routes/whatsapp';
+import socialRoutes from './routes/social';
 import { ensureLocalDefaults } from './bootstrap';
+import { PrismaClient } from '@prisma/client';
+import { processDueSocialPosts } from './services/socialPublisher';
 
 dotenv.config();
 
@@ -56,6 +59,14 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/customers', customersRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
+app.use('/api/social', socialRoutes);
+
+const socialSchedulerPrisma = new PrismaClient();
+setInterval(() => {
+    processDueSocialPosts(socialSchedulerPrisma).catch((err) =>
+        console.warn('Social scheduler tick error:', err?.message || err)
+    );
+}, 60_000);
 
 // Health check
 app.get('/health', (req, res) => {
