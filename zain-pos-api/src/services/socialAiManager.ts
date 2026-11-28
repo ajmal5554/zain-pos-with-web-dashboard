@@ -61,7 +61,8 @@ const EXCLUDED_MODEL_KEYWORDS = [
 async function discoverFlashModelCandidates(apiKey: string, fetcher: typeof fetch = fetch): Promise<string[]> {
     try {
         const res = await fetcher(
-            `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+            `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+            fetcher === fetch ? { signal: AbortSignal.timeout(8000) } : undefined
         );
         if (!res.ok) return [];
         const data: any = await res.json().catch(() => ({}));
@@ -103,6 +104,7 @@ async function callGeminiGenerate(
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
+            ...(fetcher === fetch ? { signal: AbortSignal.timeout(12000) } : {}),
         });
         const data: any = await res.json().catch(() => ({}));
         return { res, data, model };
@@ -132,7 +134,7 @@ async function callGeminiGenerate(
         const retryQueue = Array.from(new Set([...discovered, ...initialCandidates])).filter(
             (m) => !tried.has(m)
         );
-        for (const candidate of retryQueue.slice(0, 4)) {
+        for (const candidate of retryQueue.slice(0, 2)) {
             tried.add(candidate);
             const next = await attemptRequest(candidate);
             lastAttempt = next;

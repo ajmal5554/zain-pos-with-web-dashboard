@@ -167,15 +167,19 @@ export default function SocialAutoPost() {
             if (!photoList.length) return;
             setAiGenerating(true);
             try {
-                const res = await api.post('/social/ai/generate-caption', {
-                    category,
-                    fabric: activeFabric,
-                    sizes: selectedSizes.join(', '),
-                    photos: photoList.slice(0, 4).map((p) => ({
-                        base64Data: p.base64Data,
-                        mimeType: p.mimeType,
-                    })),
-                });
+                const res = await api.post(
+                    '/social/ai/generate-caption',
+                    {
+                        category,
+                        fabric: activeFabric,
+                        sizes: selectedSizes.join(', '),
+                        photos: photoList.slice(0, 4).map((p) => ({
+                            base64Data: p.base64Data,
+                            mimeType: p.mimeType,
+                        })),
+                    },
+                    { timeout: 90000 }
+                );
                 const result = res.data?.data;
                 if (result?.caption) {
                     setCustomCaption(result.caption);
@@ -252,12 +256,16 @@ export default function SocialAutoPost() {
     const handleTestConnection = async (silentOnPartial?: boolean) => {
         setTestingConn(true);
         try {
-            const res = await api.post('/social/test-connection', {
-                fbPageId,
-                igUserId,
-                ...(accessTokenInput.trim() ? { accessToken: accessTokenInput.trim() } : {}),
-                ...(geminiKeyInput.trim() ? { geminiApiKey: geminiKeyInput.trim() } : {}),
-            });
+            const res = await api.post(
+                '/social/test-connection',
+                {
+                    fbPageId,
+                    igUserId,
+                    ...(accessTokenInput.trim() ? { accessToken: accessTokenInput.trim() } : {}),
+                    ...(geminiKeyInput.trim() ? { geminiApiKey: geminiKeyInput.trim() } : {}),
+                },
+                { timeout: 90000 }
+            );
             const data = res.data?.data;
             setTestResult(data || null);
             const parts: string[] = [];
@@ -265,16 +273,22 @@ export default function SocialAutoPost() {
             else if (data?.facebook?.error && data.facebook.error !== 'Not configured') parts.push(`FB Err: ${data.facebook.error}`);
             if (data?.instagram?.connected) parts.push(`IG @${data.instagram.username}`);
             else if (data?.instagram?.error && data.instagram.error !== 'Not configured') parts.push(`IG Err: ${data.instagram.error}`);
-            if (data?.gemini?.connected) parts.push(`Gemini AI Working`);
+            if (data?.gemini?.connected) parts.push(`Gemini AI (${data.gemini.model || 'ok'})`);
             else if (data?.gemini?.error && data.gemini.error !== 'Not configured') parts.push(`Gemini Err: ${data.gemini.error}`);
 
             if (res.data?.success) {
                 toast.success(`Verified: ${parts.join(' • ') || 'All connected'}`);
             } else if (!silentOnPartial) {
-                toast.error(parts.join(' | ') || 'Connection test failed.');
+                toast.error(parts.join(' | ') || res.data?.error || 'No Meta Token or Gemini Key configured yet.');
             }
         } catch (err: any) {
-            if (!silentOnPartial) toast.error(err?.response?.data?.error || 'Connection test failed.');
+            const msg = err?.response?.data?.error || err?.message || 'Connection test failed.';
+            setTestResult({
+                facebook: { connected: false, error: msg },
+                instagram: { connected: false, error: msg },
+                gemini: { connected: false, error: msg },
+            });
+            if (!silentOnPartial) toast.error(msg);
         } finally {
             setTestingConn(false);
         }
@@ -283,19 +297,23 @@ export default function SocialAutoPost() {
     const handleSaveConfig = async () => {
         setSavingConfig(true);
         try {
-            const res = await api.post('/social/config', {
-                fbPageId,
-                igUserId,
-                publicApiBaseUrl,
-                postTimeIst,
-                defaultTargetFacebook: targetFacebook,
-                defaultTargetInstagram: targetInstagram,
-                aiAutoCaptions,
-                aiAutoOptimizeTime,
-                aiCommentMode,
-                ...(accessTokenInput.trim() ? { accessToken: accessTokenInput.trim() } : {}),
-                ...(geminiKeyInput.trim() ? { geminiApiKey: geminiKeyInput.trim() } : {}),
-            });
+            const res = await api.post(
+                '/social/config',
+                {
+                    fbPageId,
+                    igUserId,
+                    publicApiBaseUrl,
+                    postTimeIst,
+                    defaultTargetFacebook: targetFacebook,
+                    defaultTargetInstagram: targetInstagram,
+                    aiAutoCaptions,
+                    aiAutoOptimizeTime,
+                    aiCommentMode,
+                    ...(accessTokenInput.trim() ? { accessToken: accessTokenInput.trim() } : {}),
+                    ...(geminiKeyInput.trim() ? { geminiApiKey: geminiKeyInput.trim() } : {}),
+                },
+                { timeout: 90000 }
+            );
             if (res.data?.success) {
                 setConfig(res.data.data);
                 setAccessTokenInput('');

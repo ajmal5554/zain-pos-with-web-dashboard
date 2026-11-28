@@ -175,12 +175,16 @@ router.post('/test-connection', requireSyncOrJwtAuth, async (req, res) => {
             token
                 ? fetch(`https://graph.facebook.com/v22.0/${encodeURIComponent(fbPageId)}?fields=id,name`, {
                       headers: { Authorization: `Bearer ${token}` },
+                      signal: AbortSignal.timeout(8000),
                   }).then(async (r) => ({ ok: r.ok, data: (await r.json().catch(() => ({}))) as any }))
+                  .catch((err: any) => ({ ok: false, data: { error: { message: err?.message || 'Meta timeout' } } }))
                 : Promise.resolve(null),
             token
                 ? fetch(`https://graph.facebook.com/v22.0/${encodeURIComponent(igUserId)}?fields=id,username`, {
                       headers: { Authorization: `Bearer ${token}` },
+                      signal: AbortSignal.timeout(8000),
                   }).then(async (r) => ({ ok: r.ok, data: (await r.json().catch(() => ({}))) as any }))
+                  .catch((err: any) => ({ ok: false, data: { error: { message: err?.message || 'Meta timeout' } } }))
                 : Promise.resolve(null),
             geminiKey
                 ? testGeminiConnection(geminiKey)

@@ -240,19 +240,27 @@ export const SocialAutoPostTab: React.FC = () => {
         });
         setTestingConn(false);
         const data = res.data;
-        setTestResult(data || null);
+        if (data && (data.facebook || data.instagram || data.gemini)) {
+            setTestResult(data);
+        } else if (!res.success && res.error) {
+            setTestResult({
+                facebook: { connected: false, error: res.error },
+                instagram: { connected: false, error: res.error },
+                gemini: { connected: false, error: res.error },
+            });
+        }
         const parts: string[] = [];
         if (data?.facebook?.connected) parts.push(`FB "${data.facebook.name}"`);
         else if (data?.facebook?.error && data.facebook.error !== 'Not configured') parts.push(`FB Err: ${data.facebook.error}`);
         if (data?.instagram?.connected) parts.push(`IG @${data.instagram.username}`);
         else if (data?.instagram?.error && data.instagram.error !== 'Not configured') parts.push(`IG Err: ${data.instagram.error}`);
-        if (data?.gemini?.connected) parts.push(`Gemini AI Working`);
+        if (data?.gemini?.connected) parts.push(`Gemini AI (${data.gemini.model || 'ok'})`);
         else if (data?.gemini?.error && data.gemini.error !== 'Not configured') parts.push(`Gemini Err: ${data.gemini.error}`);
 
         if (res.success) {
             showToast(`Verified: ${parts.join(' • ') || 'All connected'}`, 'success');
         } else if (!silentOnPartial) {
-            showToast(res.error || parts.join(' | ') || 'Connection test failed.', 'error');
+            showToast(res.error || parts.join(' | ') || 'No Meta Token or Gemini Key configured yet.', 'error');
         }
     };
 
