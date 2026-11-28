@@ -281,6 +281,7 @@ export default function CustomersPage() {
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                        disabled={loadingDetail}
                         onClick={() => viewCustomerDetails(customer)}
                         title="View Invoices"
                     >

@@ -130,6 +130,35 @@ router.get('/categories', async (req, res) => {
     }
 });
 
+// Create product category
+router.post('/categories', async (req: AuthRequest, res) => {
+    const actor = await requireManageProducts(req, res);
+    if (!actor) return;
+
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (!name) {
+        return res.status(400).json({ error: 'Category name is required' });
+    }
+
+    try {
+        const existing = await prisma.category.findFirst({
+            where: { name: { equals: name, mode: 'insensitive' } }
+        });
+        if (existing) {
+            return res.status(409).json({ error: `Category "${existing.name}" already exists` });
+        }
+
+        const created = await prisma.category.create({
+            data: { name },
+            include: { _count: { select: { products: true } } }
+        });
+        res.status(201).json(created);
+    } catch (error: any) {
+        console.error('Create category error:', error);
+        res.status(500).json({ error: error?.message || 'Failed to create category' });
+    }
+});
+
 router.get('/products/manage', async (req, res) => {
     try {
         const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';

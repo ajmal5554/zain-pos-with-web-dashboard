@@ -34,6 +34,7 @@ import {
 } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import {
     Table,
     TableBody,
@@ -764,7 +765,6 @@ export default function ActivityPage() {
         link.click();
         document.body.removeChild(link);
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        document.body.removeChild(link);
         toast.success(`Exported ${filteredLogs.length} activity records`);
     };
 
@@ -892,16 +892,18 @@ export default function ActivityPage() {
                                 <option value="CUSTOM">Custom Range</option>
                             </select>
 
-                            {/* Hide Logins Checkbox */}
-                            <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer select-none px-2 py-1.5 rounded-md border border-input bg-background h-9">
-                                <input
-                                    type="checkbox"
+                            {/* Hide Logins Toggle */}
+                            <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground px-2.5 rounded-md border border-input bg-background h-9">
+                                <Switch
+                                    id="activity-hide-logins"
+                                    size="sm"
                                     checked={hideLogins}
-                                    onChange={toggleHideLogins}
-                                    className="rounded border-input text-primary focus:ring-primary h-3.5 w-3.5"
+                                    onCheckedChange={() => toggleHideLogins()}
                                 />
-                                <span>Hide Logins</span>
-                            </label>
+                                <label htmlFor="activity-hide-logins" className="cursor-pointer select-none whitespace-nowrap">
+                                    Hide Logins
+                                </label>
+                            </div>
 
                             {hasActiveFilters && (
                                 <Button

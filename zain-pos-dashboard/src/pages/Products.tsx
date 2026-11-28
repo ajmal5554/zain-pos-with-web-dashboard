@@ -1,29 +1,33 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Edit, Plus, Search, Trash2, X, MoreHorizontal, Package2, Tag, FileText, ChevronRight } from 'lucide-react';
+import { Edit, Plus, Search, Trash2, Tag, RefreshCw, Wand2, X } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { Button } from '@/components/ui/button';
-import { 
-  Table, 
-  TableBody, 
-  TableCell, 
-  TableHead, 
-  TableHeader, 
-  TableRow 
+import {
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeader,
+    TableRow
 } from '@/components/ui/table';
-import { 
-  Card, 
-  CardContent 
-} from '@/components/ui/card';
-import { 
-  Dialog, 
-  DialogContent, 
-  DialogDescription, 
-  DialogFooter, 
-  DialogHeader, 
-  DialogTitle 
+import { Card, CardContent } from '@/components/ui/card';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle
 } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
-import { productService, type ManagedProduct, type ProductCategory, type ProductVariantForm } from '@/features/products/services/product.service';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+    productService,
+    type ManagedProduct,
+    type ProductCategory,
+    type ProductVariantForm
+} from '@/features/products/services/product.service';
 import { formatCurrency } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -48,14 +52,32 @@ const emptyForm = {
     variants: [{ ...emptyVariant }]
 };
 
+function generateBarcode(prefix = 'ZGP') {
+    const rand = Math.floor(100000 + Math.random() * 900000);
+    return `${prefix}${Date.now().toString().slice(-4)}${rand}`.slice(0, 13);
+}
+
 export default function ProductsPage() {
     const [products, setProducts] = useState<ManagedProduct[]>([]);
     const [categories, setCategories] = useState<ProductCategory[]>([]);
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState('');
+    const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('ALL');
+
+    // Add/Edit Product Modal
     const [showModal, setShowModal] = useState(false);
     const [editingProduct, setEditingProduct] = useState<ManagedProduct | null>(null);
     const [form, setForm] = useState(emptyForm);
+    const [savingProduct, setSavingProduct] = useState(false);
+
+    // Categories Modal
+    const [showCategoriesModal, setShowCategoriesModal] = useState(false);
+    const [newCategoryName, setNewCategoryName] = useState('');
+    const [creatingCategory, setCreatingCategory] = useState(false);
+
+    // Delete Confirmation Modal
+    const [productToDelete, setProductToDelete] = useState<ManagedProduct | null>(null);
+    const [deleting, setDeleting] = useState(false);
 
     useEffect(() => {
         void loadData();
@@ -77,14 +99,30 @@ export default function ProductsPage() {
         }
     }
 
-    const filteredProducts = useMemo(() => products.filter((product) =>
-        product.name.toLowerCase().includes(search.toLowerCase()) ||
-        product.variants.some((variant) => variant.barcode?.toLowerCase().includes(search.toLowerCase()))
-    ), [products, search]);
+    const filteredProducts = useMemo(() => products.filter((product) => {
+        if (selectedCategoryFilter !== 'ALL' && product.categoryId !== selectedCategoryFilter) {
+            return false;
+        }
+        if (!search.trim()) return true;
+        const term = search.toLowerCase();
+        return (
+            product.name.toLowerCase().includes(term) ||
+            (product.hsn || '').toLowerCase().includes(term) ||
+            product.variants.some(
+                (v) =>
+                    (v.barcode || '').toLowerCase().includes(term) ||
+                    (v.sku || '').toLowerCase().includes(term)
+            )
+        );
+    }), [products, search, selectedCategoryFilter]);
 
     function openCreateModal() {
         setEditingProduct(null);
-        setForm(emptyForm);
+        setForm({
+            ...emptyForm,
+            categoryId: categories[0]?.id || '',
+            variants: [{ ...emptyVariant, barcode: generateBarcode() }]
+        });
         setShowModal(true);
     }
 
@@ -96,7 +134,9 @@ export default function ProductsPage() {
             hsn: product.hsn || '',
             taxRate: product.taxRate,
             description: product.description || '',
-            variants: product.variants.length ? product.variants.map((variant) => ({ ...variant })) : [{ ...emptyVariant }]
+            variants: product.variants.length
+                ? product.variants.map((variant) => ({ ...variant }))
+                : [{ ...emptyVariant, barcode: generateBarcode() }]
         });
         setShowModal(true);
     }
@@ -104,17 +144,51 @@ export default function ProductsPage() {
     function updateVariant(index: number, patch: Partial<ProductVariantForm>) {
         setForm((current) => ({
             ...current,
-            variants: current.variants.map((variant, variantIndex) => variantIndex === index ? { ...variant, ...patch } : variant)
+            variants: current.variants.map((variant, variantIndex) =>
+                variantIndex === index ? { ...variant, ...patch } : variant
+            )
         }));
     }
 
     async function saveProduct() {
+        if (!form.name.trim()) {
+            toast.error('Product name is required');
+            return;
+        }
+        if (!form.categoryId) {
+            toast.error('Please select a category');
+            return;
+        }
+        if (form.variants.length === 0) {
+            toast.error('At least one variant is required');
+            return;
+        }
+        for (const [idx, v] of form.variants.entries()) {
+            if (!String(v.barcode || '').trim()) {
+                toast.error(`Variant #${idx + 1} needs a barcode (use Auto if needed)`);
+                return;
+            }
+            if (Number(v.sellingPrice) <= 0) {
+                toast.error(`Variant #${idx + 1} selling price must be greater than 0`);
+                return;
+            }
+        }
+
         try {
+            setSavingProduct(true);
             const payload = {
                 ...form,
-                variants: form.variants.map((variant) => ({
+                name: form.name.trim(),
+                hsn: form.hsn.trim() || undefined,
+                description: form.description.trim() || undefined,
+                taxRate: Number(form.taxRate) || 0,
+                variants: form.variants.map((variant, idx) => ({
                     ...variant,
-                    mrp: Number(variant.mrp) || 0,
+                    sku: variant.sku?.trim() || `${form.name.trim().slice(0, 8).toUpperCase()}-${idx + 1}`,
+                    barcode: String(variant.barcode).trim(),
+                    size: variant.size?.trim() || '',
+                    color: variant.color?.trim() || '',
+                    mrp: Number(variant.mrp) || Number(variant.sellingPrice) || 0,
                     sellingPrice: Number(variant.sellingPrice) || 0,
                     costPrice: Number(variant.costPrice) || 0,
                     stock: Number(variant.stock) || 0,
@@ -137,18 +211,46 @@ export default function ProductsPage() {
             setForm(emptyForm);
         } catch (error: any) {
             toast.error(error?.response?.data?.error || 'Failed to save product');
+        } finally {
+            setSavingProduct(false);
         }
     }
 
-    async function deleteProduct(id: string) {
+    async function confirmDeleteProduct() {
+        if (!productToDelete) return;
         try {
-            await productService.deleteProduct(id);
-            setProducts((current) => current.filter((product) => product.id !== id));
-            toast.success('Product deleted');
+            setDeleting(true);
+            await productService.deleteProduct(productToDelete.id);
+            setProducts((current) => current.filter((product) => product.id !== productToDelete.id));
+            toast.success(`"${productToDelete.name}" deleted`);
+            setProductToDelete(null);
         } catch (error: any) {
             toast.error(error?.response?.data?.error || 'Failed to delete product');
+        } finally {
+            setDeleting(false);
         }
     }
+
+    async function handleCreateCategory() {
+        const trimmed = newCategoryName.trim();
+        if (!trimmed) {
+            toast.error('Enter a category name');
+            return;
+        }
+        try {
+            setCreatingCategory(true);
+            const created = await productService.createCategory(trimmed);
+            setCategories((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
+            setNewCategoryName('');
+            toast.success(`Category "${created.name}" created`);
+        } catch (error: any) {
+            toast.error(error?.response?.data?.error || 'Failed to create category');
+        } finally {
+            setCreatingCategory(false);
+        }
+    }
+
+    const activeCategoryName = categories.find((c) => c.id === selectedCategoryFilter)?.name;
 
     return (
         <div className="flex-1 space-y-4 pb-6 min-w-0 w-full">
@@ -156,33 +258,81 @@ export default function ProductsPage() {
                 <div className="min-w-0">
                     <h2 className="text-xl sm:text-2xl font-bold tracking-tight">Products</h2>
                     <p className="text-muted-foreground text-xs sm:text-sm">
-                        Manage your shop stock and items
+                        Manage catalogue items, variants, barcodes, and categories.
                     </p>
                 </div>
-                <Button onClick={openCreateModal} className="shrink-0">
-                    <Plus className="mr-2 h-4 w-4" />
-                    Add Product
-                </Button>
+                <div className="flex items-center gap-2 shrink-0">
+                    <Button variant="outline" size="sm" onClick={() => void loadData()} disabled={loading}>
+                        <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+                    </Button>
+                    <Button onClick={openCreateModal} className="shrink-0">
+                        <Plus className="mr-2 h-4 w-4" />
+                        Add Product
+                    </Button>
+                </div>
             </div>
 
             <Card>
-                <CardContent className="p-3 sm:p-4">
+                <CardContent className="p-3 sm:p-4 space-y-2.5">
                     <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                         <div className="relative flex-1 min-w-0">
                             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                             <input
                                 type="text"
-                                placeholder="Search products..."
+                                placeholder="Search by product name, barcode, SKU, or HSN..."
                                 value={search}
                                 onChange={(e) => setSearch(e.target.value)}
-                                className="w-full h-9 rounded-md border border-input bg-background pl-8 pr-3 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                                className="w-full h-9 rounded-md border border-input bg-background pl-8 pr-8 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             />
+                            {search && (
+                                <button
+                                    type="button"
+                                    aria-label="Clear search"
+                                    onClick={() => setSearch('')}
+                                    className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground"
+                                >
+                                    <X className="h-4 w-4" />
+                                </button>
+                            )}
                         </div>
-                        <Button variant="outline" className="h-9 px-4 w-full sm:w-auto shrink-0">
+                        <select
+                            value={selectedCategoryFilter}
+                            onChange={(e) => setSelectedCategoryFilter(e.target.value)}
+                            className="h-9 rounded-md border border-input bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+                        >
+                            <option value="ALL">All Categories ({categories.length})</option>
+                            {categories.map((cat) => (
+                                <option key={cat.id} value={cat.id}>
+                                    {cat.name} ({cat._count?.products ?? 0})
+                                </option>
+                            ))}
+                        </select>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            className="h-9 px-4 w-full sm:w-auto shrink-0"
+                            onClick={() => setShowCategoriesModal(true)}
+                        >
                             <Tag className="mr-2 h-4 w-4" />
-                            Categories
+                            Manage Categories
                         </Button>
                     </div>
+                    {selectedCategoryFilter !== 'ALL' && (
+                        <div className="flex items-center gap-2 text-xs">
+                            <span className="text-muted-foreground">Filtered by category:</span>
+                            <Badge variant="secondary" className="gap-1">
+                                {activeCategoryName || 'Selected'}
+                                <button
+                                    type="button"
+                                    aria-label="Clear category filter"
+                                    onClick={() => setSelectedCategoryFilter('ALL')}
+                                    className="hover:text-destructive ml-0.5"
+                                >
+                                    <X className="h-3 w-3" />
+                                </button>
+                            </Badge>
+                        </div>
+                    )}
                 </CardContent>
             </Card>
 
@@ -190,9 +340,7 @@ export default function ProductsPage() {
             <div className="md:hidden space-y-3">
                 {loading ? (
                     <Card>
-                        <CardContent className="p-8 text-center text-sm text-muted-foreground">
-                            Loading...
-                        </CardContent>
+                        <CardContent className="p-8 text-center text-sm text-muted-foreground">Loading...</CardContent>
                     </Card>
                 ) : filteredProducts.length > 0 ? (
                     filteredProducts.map((product) => {
@@ -205,7 +353,7 @@ export default function ProductsPage() {
                                         <div className="min-w-0">
                                             <h3 className="font-semibold text-sm leading-snug break-words">{product.name}</h3>
                                             <p className="text-xs text-muted-foreground mt-0.5">
-                                                {product.variants.length} Type{product.variants.length === 1 ? '' : 's'}
+                                                {product.variants.length} Variant{product.variants.length === 1 ? '' : 's'}
                                                 {primaryVariant?.barcode ? ` · ${primaryVariant.barcode}` : ''}
                                             </p>
                                         </div>
@@ -218,10 +366,7 @@ export default function ProductsPage() {
                                         <div className="flex items-center gap-4">
                                             <div>
                                                 <span className="text-[11px] text-muted-foreground block">Stock</span>
-                                                <span className={cn(
-                                                    "font-semibold",
-                                                    totalStock <= 5 ? "text-rose-500" : "text-emerald-600"
-                                                )}>
+                                                <span className={cn('font-semibold', totalStock <= 5 ? 'text-rose-500' : 'text-emerald-600')}>
                                                     {totalStock}
                                                 </span>
                                             </div>
@@ -233,12 +378,7 @@ export default function ProductsPage() {
                                             </div>
                                         </div>
                                         <div className="flex items-center gap-1.5">
-                                            <Button
-                                                variant="outline"
-                                                size="sm"
-                                                className="h-8"
-                                                onClick={() => openEditModal(product)}
-                                            >
+                                            <Button variant="outline" size="sm" className="h-8" onClick={() => openEditModal(product)}>
                                                 <Edit className="mr-1.5 h-3.5 w-3.5" />
                                                 Edit
                                             </Button>
@@ -247,7 +387,7 @@ export default function ProductsPage() {
                                                 size="icon"
                                                 aria-label={`Delete ${product.name}`}
                                                 className="h-8 w-8 text-rose-500 hover:text-rose-600"
-                                                onClick={() => void deleteProduct(product.id)}
+                                                onClick={() => setProductToDelete(product)}
                                             >
                                                 <Trash2 className="h-4 w-4" />
                                             </Button>
@@ -259,20 +399,20 @@ export default function ProductsPage() {
                     })
                 ) : (
                     <Card>
-                        <CardContent className="p-8 text-center text-sm text-muted-foreground">
-                            No products found
-                        </CardContent>
+                        <CardContent className="p-8 text-center text-sm text-muted-foreground">No products found</CardContent>
                     </Card>
                 )}
             </div>
 
+            {/* Desktop Table */}
             <div className="hidden md:block rounded-md border bg-card overflow-hidden">
                 <Table>
                     <TableHeader>
                         <TableRow>
-                            <TableHead className="w-[40%]">Product Details</TableHead>
+                            <TableHead className="w-[36%]">Product Details</TableHead>
                             <TableHead>Category</TableHead>
                             <TableHead>Barcode / SKU</TableHead>
+                            <TableHead className="text-center">GST / HSN</TableHead>
                             <TableHead className="text-right">Stock</TableHead>
                             <TableHead className="text-right">Unit Price</TableHead>
                             <TableHead className="text-right">Actions</TableHead>
@@ -281,9 +421,7 @@ export default function ProductsPage() {
                     <TableBody>
                         {loading ? (
                             <TableRow>
-                                <TableCell colSpan={6} className="h-24 text-center">
-                                    Loading...
-                                </TableCell>
+                                <TableCell colSpan={7} className="h-24 text-center">Loading...</TableCell>
                             </TableRow>
                         ) : filteredProducts.length > 0 ? (
                             filteredProducts.map((product) => {
@@ -294,8 +432,8 @@ export default function ProductsPage() {
                                         <TableCell>
                                             <div className="flex flex-col">
                                                 <span className="font-medium text-sm">{product.name}</span>
-                                                <span className="text-xs text-muted-foreground mt-1">
-                                                    {product.variants.length} Type{product.variants.length === 1 ? '' : 's'}
+                                                <span className="text-xs text-muted-foreground mt-0.5">
+                                                    {product.variants.length} Variant{product.variants.length === 1 ? '' : 's'}
                                                 </span>
                                             </div>
                                         </TableCell>
@@ -305,15 +443,15 @@ export default function ProductsPage() {
                                             </Badge>
                                         </TableCell>
                                         <TableCell>
-                                            <span className="text-sm text-muted-foreground">
-                                                {primaryVariant?.barcode || 'N/A'}
+                                            <span className="text-sm text-muted-foreground font-mono">
+                                                {primaryVariant?.barcode || primaryVariant?.sku || 'N/A'}
                                             </span>
                                         </TableCell>
+                                        <TableCell className="text-center text-xs text-muted-foreground">
+                                            {product.taxRate ?? 5}%{product.hsn ? ` · ${product.hsn}` : ''}
+                                        </TableCell>
                                         <TableCell className="text-right">
-                                            <span className={cn(
-                                                "text-sm font-medium",
-                                                totalStock <= 5 ? "text-rose-500" : "text-emerald-600"
-                                            )}>
+                                            <span className={cn('text-sm font-medium', totalStock <= 5 ? 'text-rose-500' : 'text-emerald-600')}>
                                                 {totalStock}
                                             </span>
                                         </TableCell>
@@ -321,19 +459,16 @@ export default function ProductsPage() {
                                             {formatCurrency(primaryVariant?.sellingPrice || 0)}
                                         </TableCell>
                                         <TableCell className="text-right">
-                                            <div className="flex justify-end space-x-2">
-                                                <Button 
-                                                    variant="ghost" 
-                                                    size="sm"
-                                                    onClick={() => openEditModal(product)}
-                                                >
+                                            <div className="flex justify-end space-x-1">
+                                                <Button variant="ghost" size="sm" onClick={() => openEditModal(product)}>
                                                     Edit
                                                 </Button>
-                                                <Button 
-                                                    variant="ghost" 
+                                                <Button
+                                                    variant="ghost"
                                                     size="icon"
+                                                    aria-label={`Delete ${product.name}`}
                                                     className="h-8 w-8 text-rose-500 hover:text-rose-600"
-                                                    onClick={() => void deleteProduct(product.id)}
+                                                    onClick={() => setProductToDelete(product)}
                                                 >
                                                     <Trash2 className="h-4 w-4" />
                                                 </Button>
@@ -344,7 +479,7 @@ export default function ProductsPage() {
                             })
                         ) : (
                             <TableRow>
-                                <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
+                                <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
                                     No products found
                                 </TableCell>
                             </TableRow>
@@ -353,104 +488,182 @@ export default function ProductsPage() {
                 </Table>
             </div>
 
-            <Dialog open={showModal} onOpenChange={setShowModal}>
-                <DialogContent className="max-w-2xl">
+            {/* Add / Edit Product Dialog */}
+            <Dialog open={showModal} onOpenChange={(open) => { if (!savingProduct) setShowModal(open); }}>
+                <DialogContent className="max-w-3xl">
                     <DialogHeader>
-                        <DialogTitle>
-                            {editingProduct ? 'Edit Product' : 'Add New Product'}
-                        </DialogTitle>
+                        <DialogTitle>{editingProduct ? 'Edit Product' : 'Add New Product'}</DialogTitle>
                         <DialogDescription>
-                            Enter product details and stock information here.
+                            Enter product details, GST settings, and size/color variants.
                         </DialogDescription>
                     </DialogHeader>
 
-                    <div className="space-y-4 py-2 sm:py-4">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            <div className="space-y-2">
-                                <label className="text-sm font-medium">Product Name</label>
-                                <input 
-                                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                                    placeholder="e.g. T-Shirt" 
-                                    value={form.name} 
-                                    onChange={(e) => setForm((current) => ({ ...current, name: e.target.value }))} 
+                    <div className="space-y-4 py-2 max-h-[65vh] overflow-y-auto pr-1">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            <div className="space-y-1.5">
+                                <Label>Product Name *</Label>
+                                <Input
+                                    placeholder="e.g. Classic Cotton Shirt"
+                                    value={form.name}
+                                    onChange={(e) => setForm((current) => ({ ...current, name: e.target.value }))}
                                 />
                             </div>
-                            <div className="space-y-2">
-                                <label className="text-sm font-medium">Category</label>
-                                <select 
-                                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                                    value={form.categoryId} 
+                            <div className="space-y-1.5">
+                                <Label>Category *</Label>
+                                <select
+                                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                    value={form.categoryId}
                                     onChange={(e) => setForm((current) => ({ ...current, categoryId: e.target.value }))}
                                 >
-                                    <option value="">No Category</option>
+                                    <option value="">Select Category</option>
                                     {categories.map((category) => (
                                         <option key={category.id} value={category.id}>{category.name}</option>
                                     ))}
                                 </select>
                             </div>
+                            <div className="space-y-1.5">
+                                <Label>HSN Code</Label>
+                                <Input
+                                    placeholder="e.g. 6205"
+                                    value={form.hsn}
+                                    onChange={(e) => setForm((current) => ({ ...current, hsn: e.target.value }))}
+                                />
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label>GST Slab (%)</Label>
+                                <select
+                                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                    value={form.taxRate}
+                                    onChange={(e) => setForm((current) => ({ ...current, taxRate: Number(e.target.value) }))}
+                                >
+                                    {[0, 5, 12, 18, 28].map((rate) => (
+                                        <option key={rate} value={rate}>{rate}% GST</option>
+                                    ))}
+                                </select>
+                            </div>
                         </div>
 
-                        <div className="space-y-4 pt-4 border-t">
+                        <div className="space-y-3 pt-4 border-t">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                                <h3 className="text-sm font-semibold">Item Types (Sizes/Colors)</h3>
-                                <Button 
-                                    variant="outline" 
-                                    size="sm" 
-                                    onClick={() => setForm((current) => ({ ...current, variants: [...current.variants, { ...emptyVariant }] }))}
+                                <h3 className="text-sm font-semibold">Variants (Sizes / Colors / Pricing)</h3>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() =>
+                                        setForm((current) => ({
+                                            ...current,
+                                            variants: [...current.variants, { ...emptyVariant, barcode: generateBarcode() }]
+                                        }))
+                                    }
                                 >
-                                    Add Item Type
+                                    <Plus className="h-3.5 w-3.5 mr-1" /> Add Variant
                                 </Button>
                             </div>
-                            
+
                             <div className="space-y-3">
                                 {form.variants.map((variant, index) => (
-                                    <div key={index} className="grid grid-cols-2 sm:grid-cols-[1fr_5.5rem_5.5rem_auto] gap-2.5 sm:gap-3 items-end p-3 bg-muted/50 rounded-lg border">
-                                         <div className="space-y-1 col-span-2 sm:col-span-1">
-                                            <label className="text-xs font-medium">Barcode / SKU</label>
-                                            <input 
-                                                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50" 
-                                                value={variant.sku} 
-                                                onChange={(e) => updateVariant(index, { sku: e.target.value })} 
-                                            />
-                                         </div>
-                                         <div className="space-y-1">
-                                            <label className="text-xs font-medium">Price</label>
-                                            <input 
-                                                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50" 
-                                                type="number" 
-                                                value={variant.sellingPrice} 
-                                                onChange={(e) => updateVariant(index, { sellingPrice: Number(e.target.value) })} 
-                                            />
-                                         </div>
-                                         <div className="space-y-1 flex items-end gap-2 sm:block">
-                                            <div className="space-y-1 flex-1">
-                                                <label className="text-xs font-medium">Stock</label>
-                                                <input 
-                                                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50" 
-                                                    type="number" 
-                                                    value={variant.stock} 
-                                                    onChange={(e) => updateVariant(index, { stock: Number(e.target.value) })} 
+                                    <div key={index} className="p-3 bg-muted/40 rounded-xl border space-y-2.5">
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-xs font-semibold text-muted-foreground">Variant #{index + 1}</span>
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="sm"
+                                                aria-label="Remove item type"
+                                                disabled={form.variants.length <= 1}
+                                                className="h-7 px-2 text-rose-500 hover:text-rose-600"
+                                                onClick={() =>
+                                                    setForm((current) => ({
+                                                        ...current,
+                                                        variants: current.variants.filter((_, i) => i !== index)
+                                                    }))
+                                                }
+                                            >
+                                                <Trash2 className="h-3.5 w-3.5 mr-1" /> Remove
+                                            </Button>
+                                        </div>
+                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                                            <div className="col-span-2 space-y-1">
+                                                <label className="text-[11px] font-medium">Barcode *</label>
+                                                <div className="flex gap-1.5">
+                                                    <Input
+                                                        className="h-8 text-xs font-mono"
+                                                        value={variant.barcode}
+                                                        placeholder="Unique barcode"
+                                                        onChange={(e) => updateVariant(index, { barcode: e.target.value })}
+                                                    />
+                                                    <Button
+                                                        type="button"
+                                                        variant="outline"
+                                                        size="sm"
+                                                        className="h-8 px-2 text-[11px] shrink-0"
+                                                        title="Generate barcode"
+                                                        onClick={() => updateVariant(index, { barcode: generateBarcode() })}
+                                                    >
+                                                        <Wand2 className="h-3 w-3" />
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                            <div className="space-y-1">
+                                                <label className="text-[11px] font-medium">Size</label>
+                                                <Input
+                                                    className="h-8 text-xs"
+                                                    placeholder="M / L / XL"
+                                                    value={variant.size}
+                                                    onChange={(e) => updateVariant(index, { size: e.target.value })}
                                                 />
                                             </div>
-                                            <Button 
-                                                variant="ghost" 
-                                                size="icon" 
-                                                aria-label="Remove item type"
-                                                className="text-rose-500 shrink-0 sm:hidden"
-                                                onClick={() => setForm((current) => ({ ...current, variants: current.variants.filter((_, i) => i !== index) }))}
-                                            >
-                                                <Trash2 className="h-4 w-4" />
-                                            </Button>
-                                         </div>
-                                         <Button 
-                                            variant="ghost" 
-                                            size="icon" 
-                                            aria-label="Remove item type"
-                                            className="hidden sm:inline-flex text-rose-500 shrink-0"
-                                            onClick={() => setForm((current) => ({ ...current, variants: current.variants.filter((_, i) => i !== index) }))}
-                                         >
-                                             <Trash2 className="h-4 w-4" />
-                                         </Button>
+                                            <div className="space-y-1">
+                                                <label className="text-[11px] font-medium">Color</label>
+                                                <Input
+                                                    className="h-8 text-xs"
+                                                    placeholder="White / Black"
+                                                    value={variant.color}
+                                                    onChange={(e) => updateVariant(index, { color: e.target.value })}
+                                                />
+                                            </div>
+                                            <div className="space-y-1">
+                                                <label className="text-[11px] font-medium">Selling Price *</label>
+                                                <Input
+                                                    className="h-8 text-xs"
+                                                    type="number"
+                                                    min={0}
+                                                    value={variant.sellingPrice}
+                                                    onChange={(e) => updateVariant(index, { sellingPrice: Number(e.target.value) })}
+                                                />
+                                            </div>
+                                            <div className="space-y-1">
+                                                <label className="text-[11px] font-medium">MRP</label>
+                                                <Input
+                                                    className="h-8 text-xs"
+                                                    type="number"
+                                                    min={0}
+                                                    value={variant.mrp}
+                                                    onChange={(e) => updateVariant(index, { mrp: Number(e.target.value) })}
+                                                />
+                                            </div>
+                                            <div className="space-y-1">
+                                                <label className="text-[11px] font-medium">Stock</label>
+                                                <Input
+                                                    className="h-8 text-xs"
+                                                    type="number"
+                                                    min={0}
+                                                    value={variant.stock}
+                                                    onChange={(e) => updateVariant(index, { stock: Number(e.target.value) })}
+                                                />
+                                            </div>
+                                            <div className="space-y-1">
+                                                <label className="text-[11px] font-medium">Min Alert Qty</label>
+                                                <Input
+                                                    className="h-8 text-xs"
+                                                    type="number"
+                                                    min={0}
+                                                    value={variant.minStock}
+                                                    onChange={(e) => updateVariant(index, { minStock: Number(e.target.value) })}
+                                                />
+                                            </div>
+                                        </div>
                                     </div>
                                 ))}
                             </div>
@@ -458,11 +671,84 @@ export default function ProductsPage() {
                     </div>
 
                     <DialogFooter>
-                        <Button variant="outline" onClick={() => setShowModal(false)}>
+                        <Button variant="outline" onClick={() => setShowModal(false)} disabled={savingProduct}>
                             Cancel
                         </Button>
-                        <Button onClick={() => void saveProduct()}>
-                            Save Product
+                        <Button onClick={() => void saveProduct()} disabled={savingProduct}>
+                            {savingProduct ? 'Saving...' : 'Save Product'}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* Manage Categories Modal */}
+            <Dialog open={showCategoriesModal} onOpenChange={setShowCategoriesModal}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>Product Categories</DialogTitle>
+                        <DialogDescription>
+                            Create categories or click a category to filter the product list.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-4">
+                        <div className="flex gap-2">
+                            <Input
+                                placeholder="New category name (e.g. Shirts)"
+                                value={newCategoryName}
+                                onChange={(e) => setNewCategoryName(e.target.value)}
+                                onKeyDown={(e) => e.key === 'Enter' && void handleCreateCategory()}
+                            />
+                            <Button onClick={() => void handleCreateCategory()} disabled={creatingCategory || !newCategoryName.trim()}>
+                                {creatingCategory ? 'Adding...' : 'Add'}
+                            </Button>
+                        </div>
+
+                        <div className="max-h-64 overflow-y-auto divide-y rounded-lg border">
+                            {categories.length === 0 ? (
+                                <p className="text-xs text-muted-foreground p-6 text-center">No categories found.</p>
+                            ) : (
+                                categories.map((cat) => (
+                                    <div key={cat.id} className="flex items-center justify-between px-3 py-2 text-sm">
+                                        <div>
+                                            <span className="font-medium">{cat.name}</span>
+                                            <span className="text-xs text-muted-foreground ml-2">
+                                                ({cat._count?.products ?? 0} items)
+                                            </span>
+                                        </div>
+                                        <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            className="h-7 text-xs"
+                                            onClick={() => {
+                                                setSelectedCategoryFilter(cat.id);
+                                                setShowCategoriesModal(false);
+                                            }}
+                                        >
+                                            Filter
+                                        </Button>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
+
+            {/* Delete Confirmation Modal */}
+            <Dialog open={!!productToDelete} onOpenChange={(open) => { if (!open && !deleting) setProductToDelete(null); }}>
+                <DialogContent className="sm:max-w-sm">
+                    <DialogHeader>
+                        <DialogTitle>Delete Product?</DialogTitle>
+                        <DialogDescription>
+                            Are you sure you want to deactivate <strong>{productToDelete?.name}</strong>? This removes it from active product listings.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button variant="outline" onClick={() => setProductToDelete(null)} disabled={deleting}>
+                            Cancel
+                        </Button>
+                        <Button variant="destructive" onClick={() => void confirmDeleteProduct()} disabled={deleting}>
+                            {deleting ? 'Deleting...' : 'Delete Product'}
                         </Button>
                     </DialogFooter>
                 </DialogContent>

@@ -49,6 +49,11 @@ export const productService = {
         return response.data;
     },
 
+    async createCategory(name: string) {
+        const response = await api.post<ProductCategory>('/inventory/categories', { name });
+        return response.data;
+    },
+
     async createProduct(data: Omit<ManagedProduct, 'id'>) {
         const response = await api.post<ManagedProduct>('/inventory/products', data);
         return response.data;
