@@ -1626,7 +1626,9 @@ app.whenReady().then(async () => {
 
         // Start Background Sync Worker (runs every 30 seconds)
         // Checks for offline sales queue and pushes to cloud
-        setInterval(() => {
+        setInterval(async () => {
+            const urlRow = await prisma.setting.findUnique({ where: { key: 'CLOUD_API_URL' } }).catch(() => null);
+            if (isCloudDataUploadBlocked(urlRow?.value).blocked) return;
             cloudSync.processQueue();
         }, 30 * 1000);
 
@@ -1635,8 +1637,13 @@ app.whenReady().then(async () => {
         // Initialize Network Status Service and auto-sync on reconnect
         networkService = getNetworkStatusService(mainWindow || undefined);
         let previousOnlineState = networkService.getStatus().online;
-        networkService.onChange((status) => {
+        networkService.onChange(async (status) => {
             if (!previousOnlineState && status.online) {
+                const urlRow = await prisma.setting.findUnique({ where: { key: 'CLOUD_API_URL' } }).catch(() => null);
+                if (isCloudDataUploadBlocked(urlRow?.value).blocked) {
+                    previousOnlineState = status.online;
+                    return;
+                }
                 console.log('🌐 Internet connection restored! Triggering auto-sync...');
                 cloudSync.verifyAndSync().catch(err => console.error('Auto-sync on reconnect failed:', err.message));
             }
@@ -1832,10 +1839,34 @@ async function syncAuditDelta(batchSize = 500) {
     return totalSynced;
 }
 
+function isLocalCloudApiUrl(url?: string | null): boolean {
+    const clean = String(url || '').trim().toLowerCase();
+    return clean.startsWith('http://localhost') || clean.startsWith('http://127.0.0.1');
+}
+
+function isCloudDataUploadBlocked(apiUrl?: string | null): { blocked: boolean; reason?: string } {
+    if (process.env.ZAIN_POS_DEMO_MODE === '1') {
+        return { blocked: true, reason: 'Demo mode: cloud sales/stock upload is disabled.' };
+    }
+    const isUnpackagedDev = !app.isPackaged || process.env.NODE_ENV === 'development';
+    if (isUnpackagedDev && process.env.ZAIN_POS_ALLOW_DEV_SYNC !== '1' && !isLocalCloudApiUrl(apiUrl)) {
+        return {
+            blocked: true,
+            reason: 'Dev POS safety guard: remote sales/inventory upload to Render is paused so test bills never mix with Shop data (Social & WhatsApp still work). Set ZAIN_POS_ALLOW_DEV_SYNC=1 to override.',
+        };
+    }
+    return { blocked: false };
+}
+
 async function runCloudSync() {
     try {
         const setting = await prisma.setting.findUnique({ where: { key: 'CLOUD_API_URL' } });
         if (!setting || !setting.value) return;
+        const guard = isCloudDataUploadBlocked(setting.value);
+        if (guard.blocked) {
+            console.log(`🛡️ ${guard.reason}`);
+            return;
+        }
 
         cloudSync.setApiUrl(setting.value);
         await loadCloudSyncSecret();
@@ -1870,7 +1901,9 @@ ipcMain.handle('cloud:configure', async (_event, { intervalMinutes }) => {
 let productSyncTimer: NodeJS.Timeout | null = null;
 function debouncedProductSync() {
     if (productSyncTimer) clearTimeout(productSyncTimer);
-    productSyncTimer = setTimeout(() => {
+    productSyncTimer = setTimeout(async () => {
+        const setting = await prisma.setting.findUnique({ where: { key: 'CLOUD_API_URL' } }).catch(() => null);
+        if (isCloudDataUploadBlocked(setting?.value).blocked) return;
         cloudSync.verifyAndSync().catch(err => console.warn('Debounced product sync skipped:', err.message));
     }, 4000);
 }
@@ -5443,6 +5476,10 @@ ipcMain.handle('cloud:syncNow', async () => {
         if (!setting || !setting.value) {
             return { success: false, error: 'Cloud API URL not configured in Settings.' };
         }
+        const guard = isCloudDataUploadBlocked(setting.value);
+        if (guard.blocked) {
+            return { success: false, error: guard.reason };
+        }
 
         cloudSync.setApiUrl(setting.value);
         const syncSecret = await loadCloudSyncSecret();
@@ -5480,6 +5517,10 @@ ipcMain.handle('cloud:bulkSyncAll', async (event) => {
         const setting = await prisma.setting.findUnique({ where: { key: 'CLOUD_API_URL' } });
         if (!setting || !setting.value) {
             return { success: false, error: 'Cloud API URL not configured in Settings.' };
+        }
+        const guard = isCloudDataUploadBlocked(setting.value);
+        if (guard.blocked) {
+            return { success: false, error: guard.reason };
         }
 
         cloudSync.setApiUrl(setting.value);
@@ -5873,6 +5914,7 @@ ipcMain.handle('register:get-current', async (_event) => {
                 );
 
                 register = { id: newId, date: todayStr, openingFloat, status: 'OPEN', openedAt: new Date().toISOString() };
+                cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer open sync skipped:', err?.message));
             }
 
             // 4. Get manual transactions for this register
@@ -5971,6 +6013,7 @@ ipcMain.handle('register:add-tx', async (_event, { type, category, amount, note,
                 `SELECT * FROM "CashDrawerTx" WHERE id = ?`, newId
             );
 
+            cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer tx sync skipped:', err?.message));
             return { success: true, data: tx[0] };
         } catch (error: any) {
             console.error('register:add-tx error:', error);
@@ -6012,6 +6055,7 @@ ipcMain.handle('register:delete-tx', async (_event, { txId, userId }) => {
             }
 
             await prisma.$executeRawUnsafe(`DELETE FROM "CashDrawerTx" WHERE id = ?`, txId);
+            cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer tx delete sync skipped:', err?.message));
             return { success: true };
         } catch (error: any) {
             console.error('register:delete-tx error:', error);
@@ -6044,6 +6088,7 @@ ipcMain.handle('register:adjust-opening-float', async (_event, { openingFloat, u
                 `UPDATE "CashRegister" SET "openingFloat" = ? WHERE id = ?`,
                 float, registers[0].id
             );
+            cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer float sync skipped:', err?.message));
             return { success: true };
         } catch (error: any) {
             console.error('register:adjust-opening-float error:', error);
@@ -6106,6 +6151,7 @@ ipcMain.handle('register:close', async (_event, { actualCashCounted, notes, regi
             const updated: any[] = await prisma.$queryRawUnsafe(
                 `SELECT * FROM "CashRegister" WHERE id = ?`, register.id
             );
+            cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer close sync skipped:', err?.message));
             return { success: true, data: { register: updated[0], expected, difference } };
         } catch (error: any) {
             console.error('register:close error:', error);
@@ -6148,6 +6194,7 @@ ipcMain.handle('register:reopen', async (_event, { registerId, userId } = {}) =>
                 `SELECT * FROM "CashRegister" WHERE id = ?`, targetId
             );
 
+            cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer reopen sync skipped:', err?.message));
             return { success: true, data: updated[0] };
         } catch (error: any) {
             console.error('register:reopen error:', error);
@@ -6345,36 +6392,10 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'stock:getMovements',
     PermissionMiddleware.viewMovements,
     async (_event, args: any) => {
         return await getStockMovements(prisma, args);
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
     },
     { trustedSession: true }
 );
@@ -6393,19 +6414,6 @@ createSecureIpcHandler(
     'stock:getInventory',
     PermissionMiddleware.manageInventory,
     async (_event, args: any) => getInventoryWorkspace(prisma, args || {}),
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
     { trustedSession: true }
 );
 
@@ -6455,19 +6463,6 @@ createSecureIpcHandler(
     },
     { trustedSession: true }
 );
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
 createSecureIpcHandler(
     'stockConversion:postBatch',
     PermissionMiddleware.manageInventory,
@@ -6480,19 +6475,6 @@ createSecureIpcHandler(
     },
     { trustedSession: true }
 );
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
 createSecureIpcHandler(
     'stockConversion:adjust',
     PermissionMiddleware.manageInventory,
@@ -6501,19 +6483,6 @@ createSecureIpcHandler(
             return { success: true, data: await adjustTrackedStock(prisma, args, user) };
         } catch (error) {
             return { success: false, error: error instanceof Error ? error.message : 'Could not save this stock correction.' };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
         }
     },
     { trustedSession: true }
@@ -6562,38 +6531,12 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'stockDraft:get',
     PermissionMiddleware.manageInventory,
     async (_event, args: any, user) => {
         try {
             const data = await stockDraftGet(prisma, args, user);
             return { success: true, data };
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -6616,38 +6559,12 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'stockDraft:create',
     PermissionMiddleware.manageInventory,
     async (_event, args: any, user) => {
         try {
             const data = await stockDraftCreate(prisma, args, user);
             return { success: true, data };
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -6670,38 +6587,12 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'stockDraft:cancel',
     PermissionMiddleware.manageInventory,
     async (_event, args: any, user) => {
         try {
             const data = await stockDraftCancel(prisma, args, user);
             return { success: true, data };
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -6725,38 +6616,12 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'catalogue:getProduct',
     PermissionMiddleware.authenticated,
     async (_event, args: { id: string }, user) => {
         try {
             const product = await catalogueGetProduct(prisma, args?.id, user);
             return { success: true, data: product };
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -6779,38 +6644,12 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'catalogue:checkBarcode',
     PermissionMiddleware.authenticated,
     async (_event, args: { barcode: string; excludeVariantId?: string }) => {
         try {
             const check = await catalogueCheckBarcode(prisma, args?.barcode, args?.excludeVariantId);
             return { success: true, data: check };
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -6828,36 +6667,10 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'catalogue:generateBarcode',
     PermissionMiddleware.manageProducts,
     async (_event, args: any, user) => {
         return { success: true, data: await catalogueReserveBarcode(prisma, args, user) };
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
     },
     { trustedSession: true }
 );
@@ -6929,19 +6742,6 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'messaging:sendStoreCredit',
     PermissionMiddleware.authenticated,
     async (_event, payload: any, _user) => {
@@ -6967,19 +6767,6 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'messaging:getLogs',
     PermissionMiddleware.authenticated,
     async (_event, query: any, _user) => {
@@ -6988,19 +6775,6 @@ createSecureIpcHandler(
             return { success: true, data: logs };
         } catch (error: any) {
             console.error('messaging:getLogs error:', error);
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
             return { success: false, error: error.message };
         }
     },
@@ -7036,19 +6810,6 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'customers:getDismissed',
     PermissionMiddleware.authenticated,
     async () => {
@@ -7057,19 +6818,6 @@ createSecureIpcHandler(
             return { success: true, data: parseDismissedCustomerMap(row?.value) };
         } catch (error: any) {
             return { success: false, error: error.message, data: {} };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
         }
     },
     { trustedSession: true }
@@ -7147,19 +6895,6 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'customers:restoreDirectoryEntries',
     PermissionMiddleware.authenticated,
     async (_event, args: { name?: string | null; phone?: string | null }) => {
@@ -7184,19 +6919,6 @@ createSecureIpcHandler(
                 });
             }
             return { success: true };
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -7235,19 +6957,6 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'marketing:saveCampaignDrafts',
     PermissionMiddleware.authenticated,
     async (_event, data: { lastDraft?: any; presets?: any[] }) => {
@@ -7264,19 +6973,6 @@ createSecureIpcHandler(
             return { success: true };
         } catch (error: any) {
             console.error('marketing:saveCampaignDrafts error:', error);
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
             return { success: false, error: error.message };
         }
     },
@@ -7301,19 +6997,6 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'messaging:sendCampaign',
     PermissionMiddleware.authenticated,
     async (_event, payload: any, _user) => {
@@ -7323,19 +7006,6 @@ createSecureIpcHandler(
             return { success: true, data: result };
         } catch (error: any) {
             console.error('messaging:sendCampaign error:', error);
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
             return { success: false, error: error.message };
         }
     },
@@ -7357,19 +7027,6 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'messaging:getWebhookStatus',
     PermissionMiddleware.authenticated,
     async () => {
@@ -7377,19 +7034,6 @@ createSecureIpcHandler(
             const config = await loadMessagingConfig();
             const status = await getCloudWebhookStatus(prisma, config);
             return { success: true, data: status };
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -7429,38 +7073,12 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'messaging:getConversations',
     PermissionMiddleware.authenticated,
     async () => {
         try {
             const res = await getCloudConversations(prisma);
             return { success: true, data: res };
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -7483,19 +7101,6 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'messaging:sendInboxReply',
     PermissionMiddleware.authenticated,
     async (_event, args: { phone: string; text: string }) => {
@@ -7510,38 +7115,12 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
     'messaging:markConversationRead',
     PermissionMiddleware.authenticated,
     async (_event, args: { phone: string }) => {
         try {
             const ok = await markCloudConversationRead(prisma, args.phone);
             return { success: ok };
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
         } catch (error: any) {
             return { success: false, error: error.message };
         }
@@ -7577,20 +7156,6 @@ createSecureIpcHandler(
     },
     { trustedSession: true }
 );
-
-createSecureIpcHandler(
-    'social:request',
-    PermissionMiddleware.authenticated,
-    async (_event, args: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; body?: any }) => {
-        try {
-            return await socialCloudRequest(prisma, args.method, args.path, args.body);
-        } catch (error: any) {
-            return { success: false, error: error.message };
-        }
-    },
-    { trustedSession: true }
-);
-
 
 createSecureIpcHandler(
     'social:request',

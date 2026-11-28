@@ -167,31 +167,59 @@ router.post('/test-connection', requireSyncOrJwtAuth, async (req, res) => {
         const fbPageId = String(req.body?.fbPageId || saved.fbPageId || DEFAULT_SOCIAL_CONFIG.fbPageId).trim();
         const igUserId = String(req.body?.igUserId || saved.igUserId || DEFAULT_SOCIAL_CONFIG.igUserId).trim();
 
-        if (!token) {
-            return res.status(400).json({ success: false, error: 'Please paste a Meta Social Access Token first.' });
+        if (!token && !geminiKey) {
+            return res.status(400).json({ success: false, error: 'Please paste a Meta Access Token or Gemini API Key first.' });
         }
 
         const [fbRes, igRes, geminiRes] = await Promise.all([
-            fetch(`https://graph.facebook.com/v22.0/${encodeURIComponent(fbPageId)}?fields=id,name`, {
-                headers: { Authorization: `Bearer ${token}` },
-            }).then(async (r) => ({ ok: r.ok, data: (await r.json().catch(() => ({}))) as any })),
-            fetch(`https://graph.facebook.com/v22.0/${encodeURIComponent(igUserId)}?fields=id,username`, {
-                headers: { Authorization: `Bearer ${token}` },
-            }).then(async (r) => ({ ok: r.ok, data: (await r.json().catch(() => ({}))) as any })),
+            token
+                ? fetch(`https://graph.facebook.com/v22.0/${encodeURIComponent(fbPageId)}?fields=id,name`, {
+                      headers: { Authorization: `Bearer ${token}` },
+                  }).then(async (r) => ({ ok: r.ok, data: (await r.json().catch(() => ({}))) as any }))
+                : Promise.resolve(null),
+            token
+                ? fetch(`https://graph.facebook.com/v22.0/${encodeURIComponent(igUserId)}?fields=id,username`, {
+                      headers: { Authorization: `Bearer ${token}` },
+                  }).then(async (r) => ({ ok: r.ok, data: (await r.json().catch(() => ({}))) as any }))
+                : Promise.resolve(null),
             geminiKey
-                ? fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash?key=${encodeURIComponent(geminiKey)}`)
-                    .then(async (r) => ({ ok: r.ok, data: (await r.json().catch(() => ({}))) as any }))
+                ? fetch(
+                      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+                      {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                              contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
+                              generationConfig: { maxOutputTokens: 5 },
+                          }),
+                      }
+                  ).then(async (r) => ({ ok: r.ok, data: (await r.json().catch(() => ({}))) as any }))
                 : Promise.resolve(null),
         ]);
 
+        const metaOk = Boolean(fbRes?.ok && igRes?.ok);
+        const geminiOk = !geminiKey || Boolean(geminiRes?.ok);
+
         res.json({
-            success: fbRes.ok && igRes.ok,
+            success: (token ? metaOk : true) && geminiOk,
             data: {
-                facebook: fbRes.ok ? { connected: true, name: fbRes.data?.name, id: fbRes.data?.id } : { connected: false, error: fbRes.data?.error?.message || 'Permission missing' },
-                instagram: igRes.ok ? { connected: true, username: igRes.data?.username, id: igRes.data?.id } : { connected: false, error: igRes.data?.error?.message || 'Permission missing' },
+                facebook: fbRes
+                    ? fbRes.ok
+                        ? { connected: true, name: fbRes.data?.name, id: fbRes.data?.id }
+                        : { connected: false, error: fbRes.data?.error?.message || 'Permission missing' }
+                    : { connected: false, error: 'Not configured' },
+                instagram: igRes
+                    ? igRes.ok
+                        ? { connected: true, username: igRes.data?.username, id: igRes.data?.id }
+                        : { connected: false, error: igRes.data?.error?.message || 'Permission missing' }
+                    : { connected: false, error: 'Not configured' },
                 gemini: geminiRes
                     ? geminiRes.ok
-                        ? { connected: true, model: 'gemini-2.5-flash' }
+                        ? {
+                              connected: true,
+                              model: 'gemini-2.5-flash',
+                              reply: String(geminiRes.data?.candidates?.[0]?.content?.parts?.[0]?.text || 'OK').trim(),
+                          }
                         : { connected: false, error: geminiRes.data?.error?.message || 'Invalid Gemini API key' }
                     : { connected: false, error: 'Not configured' },
             },

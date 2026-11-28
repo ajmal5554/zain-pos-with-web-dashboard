@@ -66,11 +66,18 @@ export const SocialAutoPostTab: React.FC = () => {
     const [publicApiBaseUrl, setPublicApiBaseUrl] = useState('https://zain-pos-with-web-dashboard.onrender.com');
     const [accessTokenInput, setAccessTokenInput] = useState('');
     const [geminiKeyInput, setGeminiKeyInput] = useState('');
+    const [editingToken, setEditingToken] = useState(false);
+    const [editingGeminiKey, setEditingGeminiKey] = useState(false);
     const [aiAutoCaptions, setAiAutoCaptions] = useState(true);
     const [aiAutoOptimizeTime, setAiAutoOptimizeTime] = useState(true);
     const [aiCommentMode, setAiCommentMode] = useState<SocialCommentMode>('DRAFT');
     const [savingConfig, setSavingConfig] = useState(false);
     const [testingConn, setTestingConn] = useState(false);
+    const [testResult, setTestResult] = useState<{
+        facebook?: { connected: boolean; name?: string; error?: string };
+        instagram?: { connected: boolean; username?: string; error?: string };
+        gemini?: { connected: boolean; model?: string; error?: string };
+    } | null>(null);
 
     const [photos, setPhotos] = useState<NormalizedSocialImage[]>([]);
     const [processingPhotos, setProcessingPhotos] = useState(false);
@@ -223,6 +230,32 @@ export const SocialAutoPostTab: React.FC = () => {
         setSelectedSizes((prev) => (prev.includes(sz) ? prev.filter((s) => s !== sz) : [...prev, sz]));
     };
 
+    const handleTestConnection = async (silentOnPartial?: boolean) => {
+        setTestingConn(true);
+        const res = await socialRpc('POST', '/test-connection', {
+            fbPageId,
+            igUserId,
+            ...(accessTokenInput.trim() ? { accessToken: accessTokenInput.trim() } : {}),
+            ...(geminiKeyInput.trim() ? { geminiApiKey: geminiKeyInput.trim() } : {}),
+        });
+        setTestingConn(false);
+        const data = res.data;
+        setTestResult(data || null);
+        const parts: string[] = [];
+        if (data?.facebook?.connected) parts.push(`FB "${data.facebook.name}"`);
+        else if (data?.facebook?.error && data.facebook.error !== 'Not configured') parts.push(`FB Err: ${data.facebook.error}`);
+        if (data?.instagram?.connected) parts.push(`IG @${data.instagram.username}`);
+        else if (data?.instagram?.error && data.instagram.error !== 'Not configured') parts.push(`IG Err: ${data.instagram.error}`);
+        if (data?.gemini?.connected) parts.push(`Gemini AI Working`);
+        else if (data?.gemini?.error && data.gemini.error !== 'Not configured') parts.push(`Gemini Err: ${data.gemini.error}`);
+
+        if (res.success) {
+            showToast(`Verified: ${parts.join(' • ') || 'All connected'}`, 'success');
+        } else if (!silentOnPartial) {
+            showToast(res.error || parts.join(' | ') || 'Connection test failed.', 'error');
+        }
+    };
+
     const handleSaveConfig = async () => {
         setSavingConfig(true);
         const res = await socialRpc('POST', '/config', {
@@ -243,31 +276,12 @@ export const SocialAutoPostTab: React.FC = () => {
             setConfig(res.data);
             setAccessTokenInput('');
             setGeminiKeyInput('');
-            showToast('AI Social Manager settings saved.', 'success');
+            setEditingToken(false);
+            setEditingGeminiKey(false);
+            showToast('Settings saved! Verifying Meta & Gemini...', 'success');
+            await handleTestConnection(true);
         } else {
             showToast(res.error || 'Failed to save setup.', 'error');
-        }
-    };
-
-    const handleTestConnection = async () => {
-        setTestingConn(true);
-        const res = await socialRpc('POST', '/test-connection', {
-            fbPageId,
-            igUserId,
-            ...(accessTokenInput.trim() ? { accessToken: accessTokenInput.trim() } : {}),
-            ...(geminiKeyInput.trim() ? { geminiApiKey: geminiKeyInput.trim() } : {}),
-        });
-        setTestingConn(false);
-        if (res.success) {
-            const geminiNote = res.data?.gemini?.connected ? ' + Gemini AI' : '';
-            showToast(
-                `Connected: FB "${res.data?.facebook?.name}" & IG @${res.data?.instagram?.username}${geminiNote}`,
-                'success'
-            );
-        } else {
-            const fbErr = res.data?.facebook?.error ? `FB: ${res.data.facebook.error}` : 'FB OK';
-            const igErr = res.data?.instagram?.error ? `IG: ${res.data.instagram.error}` : 'IG OK';
-            showToast(res.error || `${fbErr} | ${igErr}`, 'error');
         }
     };
 
@@ -439,14 +453,37 @@ export const SocialAutoPostTab: React.FC = () => {
                         <Input label="Public API URL" value={publicApiBaseUrl} onChange={(e) => setPublicApiBaseUrl(e.target.value)} className="h-9 text-xs" />
                     </div>
 
-                    <Input
-                        label="Meta Social Access Token (pages_manage_posts, instagram_content_publish, instagram_manage_insights, instagram_manage_comments)"
-                        type="password"
-                        value={accessTokenInput}
-                        onChange={(e) => setAccessTokenInput(e.target.value)}
-                        placeholder={config?.hasAccessToken ? 'Leave blank to keep saved token or paste new token' : 'Paste EAA... token'}
-                        className="h-9 text-xs"
-                    />
+                    <div>
+                        <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                            Meta Social Access Token (pages_manage_posts, instagram_content_publish, instagram_manage_insights, instagram_manage_comments)
+                        </label>
+                        {config?.hasAccessToken && !editingToken ? (
+                            <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 dark:border-emerald-900 dark:bg-emerald-950/30 px-3 py-2 text-xs">
+                                <span className="flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                    Saved: <code className="font-mono">{config.maskedAccessToken}</code>
+                                </span>
+                                <Button variant="outline" size="sm" className="h-7 text-[11px]" onClick={() => setEditingToken(true)}>
+                                    Replace Token
+                                </Button>
+                            </div>
+                        ) : (
+                            <div className="flex items-center gap-2">
+                                <Input
+                                    type="password"
+                                    value={accessTokenInput}
+                                    onChange={(e) => setAccessTokenInput(e.target.value)}
+                                    placeholder="Paste EAA... token"
+                                    className="h-9 text-xs"
+                                />
+                                {config?.hasAccessToken && (
+                                    <Button variant="ghost" size="sm" onClick={() => { setEditingToken(false); setAccessTokenInput(''); }}>
+                                        Cancel
+                                    </Button>
+                                )}
+                            </div>
+                        )}
+                    </div>
 
                     <div className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-800/30 p-4 space-y-3">
                         <div className="flex items-center justify-between text-xs">
@@ -454,18 +491,37 @@ export const SocialAutoPostTab: React.FC = () => {
                                 <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-600" />
                                 Gemini Vision &amp; Autonomous AI Controls
                             </span>
-                            <span className="text-[11px] font-semibold text-gray-500">
-                                {config?.hasGeminiKey ? `Gemini Saved (${config.maskedGeminiKey})` : 'No Gemini Key'}
+                            <span className={`text-[11px] font-semibold ${config?.hasGeminiKey ? 'text-emerald-600' : 'text-gray-500'}`}>
+                                {config?.hasGeminiKey ? `Saved (${config.maskedGeminiKey})` : 'Not configured'}
                             </span>
                         </div>
-                        <Input
-                            label="Gemini API Key (Free tier at aistudio.google.com)"
-                            type="password"
-                            value={geminiKeyInput}
-                            onChange={(e) => setGeminiKeyInput(e.target.value)}
-                            placeholder={config?.hasGeminiKey ? 'Leave blank to keep saved Gemini key or paste AIza...' : 'Paste AIza... key'}
-                            className="h-9 text-xs"
-                        />
+                        {config?.hasGeminiKey && !editingGeminiKey ? (
+                            <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 dark:border-emerald-900 dark:bg-emerald-950/30 px-3 py-2 text-xs">
+                                <span className="flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                    Gemini Key Saved: <code className="font-mono">{config.maskedGeminiKey}</code>
+                                </span>
+                                <Button variant="outline" size="sm" className="h-7 text-[11px]" onClick={() => setEditingGeminiKey(true)}>
+                                    Replace Key
+                                </Button>
+                            </div>
+                        ) : (
+                            <div className="flex items-center gap-2">
+                                <Input
+                                    label="Gemini API Key (Free tier at aistudio.google.com)"
+                                    type="password"
+                                    value={geminiKeyInput}
+                                    onChange={(e) => setGeminiKeyInput(e.target.value)}
+                                    placeholder="Paste AIza... key"
+                                    className="h-9 text-xs"
+                                />
+                                {config?.hasGeminiKey && (
+                                    <Button variant="ghost" size="sm" className="mt-5" onClick={() => { setEditingGeminiKey(false); setGeminiKeyInput(''); }}>
+                                        Cancel
+                                    </Button>
+                                )}
+                            </div>
+                        )}
                         <div className="flex flex-wrap items-center gap-6 text-xs font-medium text-gray-700 dark:text-gray-300">
                             <label className="flex items-center gap-2 cursor-pointer">
                                 <input type="checkbox" checked={aiAutoCaptions} onChange={(e) => setAiAutoCaptions(e.target.checked)} className="rounded text-emerald-600" />
@@ -496,14 +552,39 @@ export const SocialAutoPostTab: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-2">
-                        <Button variant="outline" size="sm" onClick={handleTestConnection} disabled={testingConn} className="gap-1.5">
+                        <Button variant="outline" size="sm" onClick={() => handleTestConnection(false)} disabled={testingConn} className="gap-1.5">
                             <RefreshCw className={`w-3.5 h-3.5 ${testingConn ? 'animate-spin' : ''}`} />
-                            Test Connection
+                            {testingConn ? 'Testing...' : 'Test Meta + Gemini'}
                         </Button>
                         <Button size="sm" onClick={handleSaveConfig} disabled={savingConfig} className="bg-emerald-600 hover:bg-emerald-700 text-white">
                             {savingConfig ? 'Saving...' : 'Save Setup'}
                         </Button>
                     </div>
+
+                    {testResult && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800/40 p-3 text-xs">
+                            <div>
+                                <div className="font-bold text-gray-700 dark:text-gray-300">Facebook Page</div>
+                                <div className={testResult.facebook?.connected ? 'text-emerald-600 font-semibold' : 'text-red-600'}>
+                                    {testResult.facebook?.connected ? `✓ ${testResult.facebook.name}` : `✗ ${testResult.facebook?.error || 'Failed'}`}
+                                </div>
+                            </div>
+                            <div>
+                                <div className="font-bold text-gray-700 dark:text-gray-300">Instagram</div>
+                                <div className={testResult.instagram?.connected ? 'text-emerald-600 font-semibold' : 'text-red-600'}>
+                                    {testResult.instagram?.connected ? `✓ @${testResult.instagram.username}` : `✗ ${testResult.instagram?.error || 'Failed'}`}
+                                </div>
+                            </div>
+                            <div>
+                                <div className="font-bold text-gray-700 dark:text-gray-300">Gemini Vision AI</div>
+                                <div className={testResult.gemini?.connected ? 'text-emerald-600 font-semibold' : 'text-amber-600'}>
+                                    {testResult.gemini?.connected
+                                        ? `✓ Working (${testResult.gemini.model || 'gemini-2.5-flash'})`
+                                        : `✗ ${testResult.gemini?.error || 'Not configured'}`}
+                                </div>
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
 
