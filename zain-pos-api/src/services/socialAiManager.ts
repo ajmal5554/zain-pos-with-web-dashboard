@@ -45,30 +45,50 @@ function parseGeminiJson<T>(rawText: string): T {
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 
-async function discoverLatestFlashModel(apiKey: string, fetcher: typeof fetch = fetch): Promise<string | null> {
+const EXCLUDED_MODEL_KEYWORDS = [
+    'tts',
+    'audio',
+    'image',
+    'live',
+    'native',
+    'robotics',
+    'computer',
+    'embedding',
+    'aqa',
+    'bisect',
+];
+
+async function discoverFlashModelCandidates(apiKey: string, fetcher: typeof fetch = fetch): Promise<string[]> {
     try {
         const res = await fetcher(
             `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
         );
-        if (!res.ok) return null;
+        if (!res.ok) return [];
         const data: any = await res.json().catch(() => ({}));
         const models: Array<{ name?: string; supportedGenerationMethods?: string[] }> = Array.isArray(data?.models)
             ? data.models
             : [];
-        const flashCandidates = models
-            .filter(
-                (m) =>
-                    typeof m.name === 'string' &&
-                    m.name.includes('flash') &&
-                    !m.name.includes('lite') &&
+
+        return models
+            .filter((m) => {
+                if (typeof m.name !== 'string') return false;
+                const id = m.name.toLowerCase();
+                if (!id.includes('flash') || id.includes('lite')) return false;
+                if (EXCLUDED_MODEL_KEYWORDS.some((kw) => id.includes(kw))) return false;
+                return (
                     Array.isArray(m.supportedGenerationMethods) &&
                     m.supportedGenerationMethods.includes('generateContent')
-            )
+                );
+            })
             .map((m) => String(m.name).replace(/^models\//, ''))
-            .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-        return flashCandidates[0] || null;
+            .sort((a, b) => {
+                const aStable = !a.includes('exp') && !a.includes('latest');
+                const bStable = !b.includes('exp') && !b.includes('latest');
+                if (aStable !== bStable) return aStable ? -1 : 1;
+                return b.localeCompare(a, undefined, { numeric: true });
+            });
     } catch {
-        return null;
+        return [];
     }
 }
 
@@ -88,30 +108,55 @@ async function callGeminiGenerate(
         return { res, data, model };
     };
 
-    let attempt = await attemptRequest(DEFAULT_GEMINI_MODEL);
-    if (!attempt.res.ok) {
-        const errMsg = String(attempt.data?.error?.message || '').toLowerCase();
-        const shouldAutoDiscover =
-            attempt.res.status === 404 ||
-            errMsg.includes('update your code') ||
-            errMsg.includes('no longer available') ||
-            errMsg.includes('deprecated') ||
-            errMsg.includes('not found');
+    const tried = new Set<string>();
+    const initialCandidates = [DEFAULT_GEMINI_MODEL, 'gemini-flash-latest'];
+    let lastAttempt = await attemptRequest(DEFAULT_GEMINI_MODEL);
+    tried.add(DEFAULT_GEMINI_MODEL);
 
-        if (shouldAutoDiscover) {
-            const discovered = await discoverLatestFlashModel(apiKey, fetcher);
-            if (discovered && discovered !== DEFAULT_GEMINI_MODEL) {
-                attempt = await attemptRequest(discovered);
+    const isRetryableModelFailure = (res: Response, data: any) => {
+        if (res.ok) return false;
+        const msg = String(data?.error?.message || '').toLowerCase();
+        return (
+            res.status === 404 ||
+            res.status === 400 ||
+            msg.includes('update your code') ||
+            msg.includes('no longer available') ||
+            msg.includes('deprecated') ||
+            msg.includes('not found') ||
+            msg.includes('not supported')
+        );
+    };
+
+    if (isRetryableModelFailure(lastAttempt.res, lastAttempt.data)) {
+        const discovered = await discoverFlashModelCandidates(apiKey, fetcher);
+        const retryQueue = Array.from(new Set([...discovered, ...initialCandidates])).filter(
+            (m) => !tried.has(m)
+        );
+        for (const candidate of retryQueue.slice(0, 4)) {
+            tried.add(candidate);
+            const next = await attemptRequest(candidate);
+            lastAttempt = next;
+            if (next.res.ok || !isRetryableModelFailure(next.res, next.data)) {
+                break;
             }
         }
     }
 
-    if (!attempt.res.ok) {
-        const msg = attempt.data?.error?.message || `Gemini API HTTP ${attempt.res.status}`;
-        throw new Error(msg);
+    if (!lastAttempt.res.ok) {
+        const msg = lastAttempt.data?.error?.message || `Gemini API HTTP ${lastAttempt.res.status}`;
+        throw new Error(`[${lastAttempt.model}] ${msg}`);
     }
 
-    return { model: attempt.model, data: attempt.data };
+    return { model: lastAttempt.model, data: lastAttempt.data };
+}
+
+function extractGeminiText(data: any): string {
+    const parts: any[] = Array.isArray(data?.candidates?.[0]?.content?.parts)
+        ? data.candidates[0].content.parts
+        : [];
+    const outputParts = parts.filter((p) => typeof p?.text === 'string' && !p?.thought);
+    const chosen = outputParts.length ? outputParts : parts.filter((p) => typeof p?.text === 'string');
+    return chosen.map((p) => p.text).join('').trim();
 }
 
 export async function testGeminiConnection(
@@ -123,11 +168,11 @@ export async function testGeminiConnection(
             apiKey,
             {
                 contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
-                generationConfig: { maxOutputTokens: 5 },
+                generationConfig: { maxOutputTokens: 256 },
             },
             fetcher
         );
-        const reply = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || 'OK').trim();
+        const reply = extractGeminiText(data) || 'OK';
         return { connected: true, model, reply };
     } catch (err: any) {
         return { connected: false, error: err?.message || 'Invalid Gemini API key' };
@@ -151,7 +196,7 @@ async function callGeminiJson<T>(
         fetcher
     );
 
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    const text = extractGeminiText(data);
     if (!text) {
         throw new Error('Gemini returned an empty response.');
     }

@@ -262,6 +262,8 @@ test('testGeminiConnection uses gemini-3.8-flash and auto-discovers active Flash
                 status: 200,
                 json: async () => ({
                     models: [
+                        { name: 'models/gemini-live-2.5-flash-preview', supportedGenerationMethods: ['generateContent'] },
+                        { name: 'models/gemini-3.8-flash-tts', supportedGenerationMethods: ['generateContent'] },
                         { name: 'models/gemini-3.9-flash', supportedGenerationMethods: ['generateContent'] },
                     ],
                 }),
