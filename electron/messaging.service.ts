@@ -1743,7 +1743,7 @@ export async function socialCloudRequest(
             url: `${apiUrl}/api/social${normalizedPath}`,
             data: method === 'GET' ? undefined : body,
             headers: { 'x-sync-secret': syncSecret },
-            timeout: 30000,
+            timeout: 120000,
         });
         return {
             success: Boolean(res.data?.success ?? true),

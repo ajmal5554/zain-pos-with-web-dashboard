@@ -276,6 +276,7 @@ export const SocialAutoPostTab: React.FC = () => {
             await loadAll();
         } else {
             showToast(res.error || 'Could not queue post.', 'error');
+            await loadAll();
         }
     };
 

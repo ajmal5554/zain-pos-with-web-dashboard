@@ -292,7 +292,7 @@ export default function SocialAutoPost() {
                 targetInstagram,
                 publishNow,
                 photos: photos.map((p) => ({ base64Data: p.base64Data, mimeType: p.mimeType })),
-            });
+            }, { timeout: 120000 });
 
             if (res.data?.success && res.data.data) {
                 const saved: SocialQueueEntry = res.data.data;
@@ -313,7 +313,8 @@ export default function SocialAutoPost() {
                 await loadAll();
             }
         } catch (err: any) {
-            toast.error(err?.response?.data?.error || 'Could not queue post.');
+            toast.error(err?.response?.data?.error || err?.message || 'Could not queue post.');
+            await loadAll();
         } finally {
             setSubmittingMode(null);
         }
@@ -322,7 +323,7 @@ export default function SocialAutoPost() {
     const handlePublishNowExisting = async (id: string) => {
         setPublishingId(id);
         try {
-            const res = await api.post(`/social/publish-now/${id}`);
+            const res = await api.post(`/social/publish-now/${id}`, {}, { timeout: 120000 });
             const updated: SocialQueueEntry = res.data?.data;
             if (updated?.status === 'PUBLISHED') {
                 toast.success('Published to Instagram & Facebook!');

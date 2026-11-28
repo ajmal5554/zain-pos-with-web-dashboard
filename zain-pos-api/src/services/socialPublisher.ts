@@ -165,26 +165,28 @@ export async function publishToFacebookPage(
         return String(data?.post_id || data?.id || '');
     }
 
-    // Multi-photo Facebook post via unpublished photos + feed attached_media
-    const mediaIds: Array<{ media_fbid: string }> = [];
-    for (const url of imageUrls) {
-        const upRes = await fetcher(`https://graph.facebook.com/v22.0/${encodeURIComponent(pageId)}/photos`, {
-            method: 'POST',
-            headers: {
-                Authorization: `Bearer ${pageToken}`,
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-                url,
-                published: false,
-            }),
-        });
-        const upData: any = await upRes.json().catch(() => ({}));
-        if (!upRes.ok || !upData?.id) {
-            throw new Error(upData?.error?.message || `Facebook multi-photo upload failed (HTTP ${upRes.status})`);
-        }
-        mediaIds.push({ media_fbid: String(upData.id) });
-    }
+    // Multi-photo Facebook post via unpublished photos + feed attached_media (parallel upload)
+    const uploadedIds = await Promise.all(
+        imageUrls.map(async (url) => {
+            const upRes = await fetcher(`https://graph.facebook.com/v22.0/${encodeURIComponent(pageId)}/photos`, {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${pageToken}`,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    url,
+                    published: false,
+                }),
+            });
+            const upData: any = await upRes.json().catch(() => ({}));
+            if (!upRes.ok || !upData?.id) {
+                throw new Error(upData?.error?.message || `Facebook multi-photo upload failed (HTTP ${upRes.status})`);
+            }
+            return { media_fbid: String(upData.id) };
+        })
+    );
+    const mediaIds: Array<{ media_fbid: string }> = uploadedIds;
 
     const feedRes = await fetcher(`https://graph.facebook.com/v22.0/${encodeURIComponent(pageId)}/feed`, {
         method: 'POST',
@@ -234,28 +236,29 @@ export async function publishToInstagram(
         }
         creationId = String(data.id);
     } else {
-        // Carousel for 2-10 color variants (never grids)
-        const childIds: string[] = [];
-        for (const url of imageUrls.slice(0, 10)) {
-            const childRes = await fetcher(`https://graph.facebook.com/v22.0/${encodeURIComponent(igUserId)}/media`, {
-                method: 'POST',
-                headers: {
-                    Authorization: `Bearer ${token}`,
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                    image_url: url,
-                    is_carousel_item: true,
-                }),
-            });
-            const childData: any = await childRes.json().catch(() => ({}));
-            if (!childRes.ok || !childData?.id) {
-                throw new Error(childData?.error?.message || `Instagram carousel item error (HTTP ${childRes.status})`);
-            }
-            const cid = String(childData.id);
-            if (fetcher === fetch) await waitForIgContainerReady(cid, token);
-            childIds.push(cid);
-        }
+        // Carousel for 2-10 color variants (parallel slide creation)
+        const childIds = await Promise.all(
+            imageUrls.slice(0, 10).map(async (url) => {
+                const childRes = await fetcher(`https://graph.facebook.com/v22.0/${encodeURIComponent(igUserId)}/media`, {
+                    method: 'POST',
+                    headers: {
+                        Authorization: `Bearer ${token}`,
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        image_url: url,
+                        is_carousel_item: true,
+                    }),
+                });
+                const childData: any = await childRes.json().catch(() => ({}));
+                if (!childRes.ok || !childData?.id) {
+                    throw new Error(childData?.error?.message || `Instagram carousel item error (HTTP ${childRes.status})`);
+                }
+                const cid = String(childData.id);
+                if (fetcher === fetch) await waitForIgContainerReady(cid, token);
+                return cid;
+            })
+        );
 
         const parentRes = await fetcher(`https://graph.facebook.com/v22.0/${encodeURIComponent(igUserId)}/media`, {
             method: 'POST',
@@ -318,21 +321,26 @@ export async function publishSocialQueueItem(prisma: PrismaClient, postId: strin
     let igMediaId: string | null = item.igMediaId || null;
     const errors: string[] = [];
 
-    if (item.targetFacebook && !fbPostId) {
-        try {
-            fbPostId = await publishToFacebookPage(config.fbPageId, config.accessToken, imageUrls, item.caption);
-        } catch (err: any) {
-            errors.push(`Facebook: ${err.message}`);
-        }
-    }
-
-    if (item.targetInstagram && !igMediaId) {
-        try {
-            igMediaId = await publishToInstagram(config.igUserId, config.accessToken, imageUrls, item.caption);
-        } catch (err: any) {
-            errors.push(`Instagram: ${err.message}`);
-        }
-    }
+    await Promise.all([
+        item.targetFacebook && !fbPostId
+            ? publishToFacebookPage(config.fbPageId, config.accessToken, imageUrls, item.caption)
+                  .then((id) => {
+                      fbPostId = id;
+                  })
+                  .catch((err: any) => {
+                      errors.push(`Facebook: ${err.message}`);
+                  })
+            : Promise.resolve(),
+        item.targetInstagram && !igMediaId
+            ? publishToInstagram(config.igUserId, config.accessToken, imageUrls, item.caption)
+                  .then((id) => {
+                      igMediaId = id;
+                  })
+                  .catch((err: any) => {
+                      errors.push(`Instagram: ${err.message}`);
+                  })
+            : Promise.resolve(),
+    ]);
 
     const needFb = item.targetFacebook;
     const needIg = item.targetInstagram;
