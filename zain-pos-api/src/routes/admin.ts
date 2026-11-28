@@ -72,6 +72,7 @@ router.get('/users', async (req: AuthRequest, res) => {
             permBulkUpdate: true,
             permBackDateSale: true,
             permViewInsights: true,
+            permManageCashDrawer: true,
             maxDiscount: true,
             createdAt: true,
             updatedAt: true
@@ -135,7 +136,7 @@ router.patch('/users/:id', async (req: AuthRequest, res) => {
         'permEditSettings', 'permManageProducts', 'permViewSales', 'permViewGstReports',
         'permEditSales', 'permManageInventory', 'permManageUsers', 'permViewCostPrice',
         'permChangePayment', 'permDeleteAudit', 'permBulkUpdate', 'permBackDateSale',
-        'permViewInsights', 'maxDiscount'
+        'permViewInsights', 'permManageCashDrawer', 'maxDiscount'
     ] as const;
 
     const data = Object.fromEntries(
@@ -175,6 +176,7 @@ router.patch('/users/:id', async (req: AuthRequest, res) => {
             permBulkUpdate: true,
             permBackDateSale: true,
             permViewInsights: true,
+            permManageCashDrawer: true,
             maxDiscount: true
         }
     });

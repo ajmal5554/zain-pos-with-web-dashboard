@@ -1,7 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { format } from 'date-fns';
 import { useDateFilter, type DateRangeLabel, formatActiveRange } from '@/contexts/DateFilterContext';
 import { Calendar, ChevronDown, Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
+
+function parseLocalDate(dateStr: string, endOfDay = false): Date {
+    const [year, month, day] = dateStr.split('-').map(Number);
+    return endOfDay
+        ? new Date(year, (month || 1) - 1, day || 1, 23, 59, 59, 999)
+        : new Date(year, (month || 1) - 1, day || 1, 0, 0, 0, 0);
+}
 
 export function DateRangePicker() {
     const { dateRange, setPreset, setDateRange, navigatePrev, navigateNext } = useDateFilter();
@@ -38,12 +46,14 @@ export function DateRangePicker() {
 
     useEffect(() => {
         if (!isOpen) return;
+        if (dateRange.startDate) setCustomStart(format(dateRange.startDate, 'yyyy-MM-dd'));
+        if (dateRange.endDate) setCustomEnd(format(dateRange.endDate, 'yyyy-MM-dd'));
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') setIsOpen(false);
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [isOpen]);
+    }, [isOpen, dateRange.startDate, dateRange.endDate]);
 
     const handlePresetSelect = (label: DateRangeLabel) => {
         setPreset(label);
@@ -53,9 +63,13 @@ export function DateRangePicker() {
 
     const handleCustomApply = () => {
         if (customStart && customEnd) {
+            const start = parseLocalDate(customStart, false);
+            const end = parseLocalDate(customEnd, true);
+            const orderedStart = start <= end ? start : parseLocalDate(customEnd, false);
+            const orderedEnd = start <= end ? end : parseLocalDate(customStart, true);
             setDateRange({
-                startDate: new Date(customStart),
-                endDate: new Date(customEnd),
+                startDate: orderedStart,
+                endDate: orderedEnd,
                 label: 'Custom'
             });
             setIsOpen(false);
@@ -63,10 +77,12 @@ export function DateRangePicker() {
         }
     };
 
+    const canStepPeriod = dateRange.label !== 'All Time' && dateRange.label !== 'Custom';
+
     return (
         <div className="flex items-center gap-1 min-w-0 max-w-full">
             {/* Prev Period Button */}
-            {dateRange.label !== 'All Time' && (
+            {canStepPeriod && (
                 <button
                     onClick={navigatePrev}
                     title={`Previous ${dateRange.label}`}
@@ -168,7 +184,7 @@ export function DateRangePicker() {
             </div>
 
             {/* Next Period Button */}
-            {dateRange.label !== 'All Time' && (
+            {canStepPeriod && (
                 <button
                     onClick={navigateNext}
                     title={`Next ${dateRange.label}`}

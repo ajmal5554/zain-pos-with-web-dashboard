@@ -1,14 +1,14 @@
+import { useState } from 'react';
 import { LogOut } from 'lucide-react';
-import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
-import { DateRangePicker } from '@/components/shared/DateRangePicker';
 import { NotificationBell } from '@/components/notifications/NotificationBell';
+import { LogoutConfirmDialog } from './LogoutConfirmDialog';
 
 interface MobileHeaderProps {
 }
 
 export function MobileHeader({}: MobileHeaderProps = {}) {
-    const { logout, user } = useAuth();
+    const [logoutOpen, setLogoutOpen] = useState(false);
 
     return (
         <div className="flex flex-col sm:hidden sticky top-0 z-30 border-b bg-background px-4 py-3">
@@ -23,12 +23,14 @@ export function MobileHeader({}: MobileHeaderProps = {}) {
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                        onClick={() => { logout(); window.location.href = '/login'; }}
+                        onClick={() => setLogoutOpen(true)}
+                        aria-label="Sign out"
                     >
                         <LogOut className="h-4 w-4" />
                     </Button>
                 </div>
             </div>
+            <LogoutConfirmDialog open={logoutOpen} onOpenChange={setLogoutOpen} />
         </div>
     );
 }

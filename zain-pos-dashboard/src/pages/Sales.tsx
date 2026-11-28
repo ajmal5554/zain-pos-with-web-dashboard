@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Activity, AlertTriangle, Download, Eye, Receipt, Search, TrendingUp, X, FileText, Printer } from 'lucide-react';
+import { Activity, AlertTriangle, Download, Eye, Receipt, Search, TrendingUp } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { invoiceService, type Invoice, type InvoiceParams } from '@/features/invoices/services/invoice.service';
 import { PaginatedTable } from '@/components/shared/PaginatedTable';
@@ -15,7 +15,6 @@ import { Badge } from '@/components/ui/badge';
 import { ThermalReceiptModal } from '@/components/shared/ThermalReceiptModal';
 import { useDateFilter } from '@/contexts/DateFilterContext';
 import api from '@/lib/api';
-import { demoInvoices, getDemoInvoicesPage, isDemoModeEnabled } from '@/lib/demo';
 import { formatCurrency } from '@/lib/format';
 import { socket } from '@/lib/socket';
 import { StatCard } from '@/components/shared/StatCard';
@@ -30,23 +29,24 @@ export default function Sales() {
     const { dateRange } = useDateFilter();
     const [page, setPage] = useState(1);
     const [limit, setLimit] = useState(20);
-    const [totalPages, setTotalPages] = useState(1);
+    const [, setTotalPages] = useState(1);
     const [totalItems, setTotalItems] = useState(0);
     const [search, setSearch] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
+    const [statusFilter, setStatusFilter] = useState<'COMPLETED' | 'VOIDED' | 'ALL'>('COMPLETED');
+    const [paymentFilter, setPaymentFilter] = useState<string>('ALL');
     const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
     const [modalLoading, setModalLoading] = useState(false);
     const [exporting, setExporting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const inDemoMode = isDemoModeEnabled();
-
-    const totalRevenue = invoices.reduce((sum, inv) => sum + inv.total, 0);
-    const avgInvoice = invoices.length > 0 ? totalRevenue / invoices.length : 0;
+    const activeInvoicesOnPage = invoices.filter(inv => (inv.status || 'COMPLETED') !== 'VOIDED');
+    const totalRevenue = activeInvoicesOnPage.reduce((sum, inv) => sum + Math.max(0, inv.total - (inv.refundedAmount || 0)), 0);
+    const avgInvoice = activeInvoicesOnPage.length > 0 ? totalRevenue / activeInvoicesOnPage.length : 0;
 
     const handleViewInvoice = async (inv: Invoice) => {
         setSelectedInvoice(inv);
-        if (inDemoMode || inv.items?.length) return;
+        if (inv.items?.length) return;
 
         setModalLoading(true);
         try {
@@ -79,7 +79,6 @@ export default function Sales() {
     useEffect(() => {
         if (!billParam || autoOpenedRef.current === billParam) return;
 
-        // Try to find in current invoices first
         const match = invoices.find(inv => String(inv.billNo) === String(billParam));
         if (match) {
             autoOpenedRef.current = billParam;
@@ -87,63 +86,26 @@ export default function Sales() {
             return;
         }
 
-        // If in demo mode, find in demoInvoices
-        if (inDemoMode) {
-            const demoMatch = demoInvoices.find(inv => String(inv.billNo) === String(billParam));
-            if (demoMatch) {
-                autoOpenedRef.current = billParam;
-                void handleViewInvoice(demoMatch);
-            }
-            return;
-        }
-
-        // Otherwise fetch this specific bill for the modal without filtering the page list
         autoOpenedRef.current = billParam;
-        invoiceService.getInvoices({ search: billParam, limit: 1 }).then(res => {
+        invoiceService.getInvoices({ search: billParam, status: 'ALL', limit: 5 }).then(res => {
             if (res.invoices && res.invoices.length > 0) {
                 const found = res.invoices.find(inv => String(inv.billNo) === String(billParam)) || res.invoices[0];
                 void handleViewInvoice(found);
             }
         }).catch(() => { });
-    }, [billParam, invoices, inDemoMode]);
+    }, [billParam, invoices]);
 
     const fetchInvoices = useCallback(async () => {
         setLoading(true);
         setError(null);
 
         try {
-            if (inDemoMode) {
-                const filtered = demoInvoices.filter((invoice) => {
-                    const term = debouncedSearch.toLowerCase();
-                    if (!term) return true;
-                    return (
-                        String(invoice.billNo).toLowerCase().includes(term) ||
-                        invoice.customer.name.toLowerCase().includes(term) ||
-                        invoice.customer.phone.toLowerCase().includes(term)
-                    );
-                });
-
-                const paged = getDemoInvoicesPage(page, limit);
-                const invoicesPage = {
-                    ...paged,
-                    invoices: filtered.slice((page - 1) * limit, page * limit),
-                    pagination: {
-                        ...paged.pagination,
-                        total: filtered.length,
-                        pages: Math.max(1, Math.ceil(filtered.length / limit))
-                    }
-                };
-
-                setInvoices(invoicesPage.invoices);
-                setTotalPages(invoicesPage.pagination.pages);
-                setTotalItems(invoicesPage.pagination.total);
-                return;
-            }
-
             const params: InvoiceParams = {
                 page,
                 limit,
                 search: debouncedSearch,
+                status: statusFilter,
+                paymentMethod: paymentFilter !== 'ALL' ? paymentFilter : undefined,
                 startDate: dateRange.startDate?.toISOString(),
                 endDate: dateRange.endDate?.toISOString()
             };
@@ -156,13 +118,11 @@ export default function Sales() {
         } catch (err) {
             console.error('Failed to load sales', err);
             setError('Failed to load sales data.');
-            if (!inDemoMode) {
-                toast.error('Failed to load sales');
-            }
+            toast.error('Failed to load sales');
         } finally {
             setLoading(false);
         }
-    }, [page, limit, debouncedSearch, dateRange, inDemoMode]);
+    }, [page, limit, debouncedSearch, statusFilter, paymentFilter, dateRange]);
 
     useEffect(() => {
         void fetchInvoices();
@@ -170,10 +130,9 @@ export default function Sales() {
 
     useEffect(() => {
         setPage(1);
-    }, [debouncedSearch, dateRange, limit]);
+    }, [debouncedSearch, statusFilter, paymentFilter, dateRange, limit]);
 
     useEffect(() => {
-        if (inDemoMode) return;
         const refresh = () => { void fetchInvoices(); };
         socket.on('sale:batch', refresh);
         socket.on('sale:voided', refresh);
@@ -183,19 +142,16 @@ export default function Sales() {
             socket.off('sale:voided', refresh);
             socket.off('sale:updated', refresh);
         };
-    }, [fetchInvoices, inDemoMode]);
+    }, [fetchInvoices]);
 
     const handleExport = async () => {
         setExporting(true);
         const toastId = toast.loading('Exporting sales...');
         try {
-            if (inDemoMode) {
-                toast.success('Demo mode does not export real files.', { id: toastId });
-                return;
-            }
-
             const params = {
                 search: debouncedSearch,
+                status: statusFilter,
+                paymentMethod: paymentFilter !== 'ALL' ? paymentFilter : undefined,
                 startDate: dateRange.startDate?.toISOString(),
                 endDate: dateRange.endDate?.toISOString()
             };
@@ -232,7 +188,16 @@ export default function Sales() {
                     title="Click to view details"
                 >
                     <Receipt className="h-4 w-4 text-muted-foreground shrink-0" />
-                    <span className="font-medium text-sky-600 dark:text-sky-400">#{inv.billNo}</span>
+                    <span className="font-medium text-sky-600">#{inv.billNo}</span>
+                    {inv.status === 'VOIDED' && (
+                        <Badge variant="destructive" className="text-[10px] px-1.5 py-0">VOIDED</Badge>
+                    )}
+                    {(inv.refundedAmount ?? 0) > 0 && (
+                        <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-amber-300 text-amber-700 bg-amber-50">Refunded</Badge>
+                    )}
+                    {inv.hasExchange && (
+                        <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-indigo-300 text-indigo-700 bg-indigo-50">Exchanged</Badge>
+                    )}
                 </button>
             )
         },
@@ -240,10 +205,19 @@ export default function Sales() {
             header: 'Customer',
             render: (inv: Invoice) => (
                 <div>
-                    <p className="font-medium text-sm text-slate-900 dark:text-slate-100">{inv.customer.name}</p>
+                    <p className="font-medium text-sm text-slate-900">{inv.customer.name}</p>
                     <p className="text-xs text-muted-foreground">{inv.customer.phone}</p>
                 </div>
             )
+        },
+        {
+            header: 'Payment',
+            render: (inv: Invoice) => (
+                <Badge variant="secondary" className="font-medium text-[11px]">
+                    {inv.paymentMethod || 'CASH'}
+                </Badge>
+            ),
+            mobileHidden: true
         },
         {
             header: 'Date',
@@ -332,17 +306,45 @@ export default function Sales() {
                 />
             </div>
 
-            <Card className="border-slate-200/60 shadow-sm dark:border-slate-800">
-                <CardContent className="p-4">
-                    <div className="relative max-w-md">
+            <Card className="border-slate-200/60 shadow-sm">
+                <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="relative flex-1 max-w-md">
                         <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                         <input
                             type="text"
                             placeholder="Search by bill number, name, or phone..."
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
-                            className="w-full h-9 rounded-lg border border-slate-200 bg-background pl-9 pr-3 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary/40 dark:border-slate-800"
+                            className="w-full h-9 rounded-lg border border-slate-200 bg-background pl-9 pr-3 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary/40"
                         />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex rounded-lg border border-slate-200 p-0.5 bg-slate-50 text-xs">
+                            {(['COMPLETED', 'VOIDED', 'ALL'] as const).map((st) => (
+                                <button
+                                    key={st}
+                                    type="button"
+                                    onClick={() => setStatusFilter(st)}
+                                    className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                                        statusFilter === st ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-900'
+                                    }`}
+                                >
+                                    {st === 'COMPLETED' ? 'Active' : st === 'VOIDED' ? 'Voided' : 'All'}
+                                </button>
+                            ))}
+                        </div>
+                        <select
+                            value={paymentFilter}
+                            onChange={(e) => setPaymentFilter(e.target.value)}
+                            aria-label="Filter by payment method"
+                            className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700"
+                        >
+                            <option value="ALL">All Modes</option>
+                            <option value="CASH">Cash</option>
+                            <option value="UPI">UPI</option>
+                            <option value="CARD">Card</option>
+                            <option value="SPLIT">Split</option>
+                        </select>
                     </div>
                 </CardContent>
             </Card>
@@ -368,14 +370,25 @@ export default function Sales() {
                     renderMobileCard={(inv) => (
                         <div className="space-y-2">
                             <div className="flex items-start justify-between gap-2">
-                                <button
-                                    onClick={() => void handleViewInvoice(inv)}
-                                    className="flex items-center gap-1.5 hover:underline text-left outline-none min-w-0"
-                                >
-                                    <Receipt className="h-4 w-4 text-muted-foreground shrink-0" />
-                                    <span className="font-semibold text-sm text-sky-600 dark:text-sky-400">#{inv.billNo}</span>
-                                </button>
-                                <span className="font-bold text-sm text-slate-900 dark:text-slate-100 shrink-0">
+                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                    <button
+                                        onClick={() => void handleViewInvoice(inv)}
+                                        className="flex items-center gap-1.5 hover:underline text-left outline-none min-w-0"
+                                    >
+                                        <Receipt className="h-4 w-4 text-muted-foreground shrink-0" />
+                                        <span className="font-semibold text-sm text-sky-600">#{inv.billNo}</span>
+                                    </button>
+                                    {inv.status === 'VOIDED' && (
+                                        <Badge variant="destructive" className="text-[10px] px-1.5 py-0">VOIDED</Badge>
+                                    )}
+                                    {(inv.refundedAmount ?? 0) > 0 && (
+                                        <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-amber-300 text-amber-700 bg-amber-50">Refunded</Badge>
+                                    )}
+                                    {inv.hasExchange && (
+                                        <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-indigo-300 text-indigo-700 bg-indigo-50">Exchanged</Badge>
+                                    )}
+                                </div>
+                                <span className="font-bold text-sm text-slate-900 shrink-0">
                                     {formatCurrency(inv.total)}
                                 </span>
                             </div>
@@ -388,6 +401,8 @@ export default function Sales() {
                                         })}
                                         {' · '}
                                         {inv.itemCount} items
+                                        {' · '}
+                                        {inv.paymentMethod || 'CASH'}
                                     </p>
                                 </div>
                                 <Button variant="outline" size="sm" className="h-8 shrink-0" onClick={() => void handleViewInvoice(inv)}>

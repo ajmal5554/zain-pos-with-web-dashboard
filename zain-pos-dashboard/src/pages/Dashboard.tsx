@@ -1,12 +1,15 @@
 import * as React from 'react';
+import { Link } from 'react-router-dom';
 import {
   TrendingUp,
   ShoppingBag,
-  Users,
   Package,
   Banknote,
   Smartphone,
   CreditCard,
+  Vault,
+  ArrowRight,
+  AlertTriangle
 } from 'lucide-react';
 import {
   Card,
@@ -29,7 +32,11 @@ import { useDashboardStats } from '@/features/dashboard/hooks/useDashboardStats'
 import { StatCard } from '@/components/shared/StatCard';
 import { cn } from '@/lib/utils';
 import { useDateFilter } from '@/contexts/DateFilterContext';
+import { useAuth } from '@/contexts/AuthContext';
+import { hasRouteAccess } from '@/lib/permissions';
 import { DateRangePicker } from '@/components/shared/DateRangePicker';
+import { cashDrawerService, type CashDrawerSummary } from '@/features/cashDrawer/services/cashDrawer.service';
+import { socket } from '@/lib/socket';
 
 const METHOD_META: Record<string, { label: string; icon: React.ElementType; color: string; bg: string; badge: string }> = {
     CASH: { label: 'Cash',  icon: Banknote,    color: 'text-emerald-600 dark:text-emerald-400', bg: 'bg-emerald-50 dark:bg-emerald-900/20', badge: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' },
@@ -40,6 +47,27 @@ const METHOD_META: Record<string, { label: string; icon: React.ElementType; colo
 export default function DashboardPage() {
     const { stats, loading, error, refetch } = useDashboardStats();
     const { dateRange } = useDateFilter();
+    const { user } = useAuth();
+    const canViewCashDrawer = hasRouteAccess(user, '/cash-drawer');
+    const [drawerSummary, setDrawerSummary] = React.useState<CashDrawerSummary | null>(null);
+
+    React.useEffect(() => {
+        if (!canViewCashDrawer) return;
+        let active = true;
+        const loadDrawer = () => {
+            cashDrawerService.getSummary()
+                .then((res) => { if (active) setDrawerSummary(res); })
+                .catch(() => {});
+        };
+        loadDrawer();
+        socket.on('cash-drawer:updated', loadDrawer);
+        socket.on('sale:batch', loadDrawer);
+        return () => {
+            active = false;
+            socket.off('cash-drawer:updated', loadDrawer);
+            socket.off('sale:batch', loadDrawer);
+        };
+    }, [canViewCashDrawer]);
 
     const effectiveGstRate = React.useMemo(() => {
         if (!stats?.summary?.totalSales || !stats?.summary?.totalTax) return 5;
@@ -59,18 +87,7 @@ export default function DashboardPage() {
         return combined.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     }, [stats?.paymentAudit]);
 
-    // Chart data — use real trend or fall back to placeholder
-    const chartData = stats?.salesTrend?.length
-        ? stats.salesTrend
-        : [
-            { label: 'Mon', sales: 0, orders: 0 },
-            { label: 'Tue', sales: 0, orders: 0 },
-            { label: 'Wed', sales: 0, orders: 0 },
-            { label: 'Thu', sales: 0, orders: 0 },
-            { label: 'Fri', sales: 0, orders: 0 },
-            { label: 'Sat', sales: 0, orders: 0 },
-            { label: 'Sun', sales: 0, orders: 0 },
-        ];
+    const chartData = stats?.salesTrend ?? [];
 
     if (error) return <div role="alert" className="rounded-md border border-destructive p-5 text-destructive"><p>{error}</p><button className="mt-3 underline font-semibold" onClick={() => void refetch()}>Retry dashboard</button></div>;
 
@@ -90,22 +107,22 @@ export default function DashboardPage() {
             {/* Stat Cards — 2 col on mobile, 4 col on desktop */}
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <StatCard
-                    title="Today's Sales"
-                    value={`₹${stats?.summary.totalSales.toLocaleString() || '0'}`}
+                    title={dateRange.label === 'Today' ? "Today's Sales" : `Sales (${dateRange.label})`}
+                    value={`₹${stats?.summary.totalSales.toLocaleString('en-IN') || '0'}`}
                     subtitle="Total revenue"
                     icon={<TrendingUp className="h-4 w-4" />}
                     loading={loading}
                     variant={(stats?.summary.totalSales || 0) > 0 ? 'success' : 'default'}
                 />
                 <StatCard
-                    title="Total Bills (Today)"
+                    title={`Total Bills (${dateRange.label})`}
                     value={stats?.summary.totalOrders.toString() || '0'}
                     subtitle={stats?.summary.totalOrders ? `₹${(stats.summary.totalSales / stats.summary.totalOrders).toFixed(0)} avg` : undefined}
                     icon={<ShoppingBag className="h-4 w-4" />}
                     loading={loading}
                 />
                 <StatCard
-                    title="Tax Collected (Today)"
+                    title={`Tax Collected (${dateRange.label})`}
                     value={`₹${stats?.summary?.totalTax?.toLocaleString('en-IN') || '0'}`}
                     subtitle={`GST @ ${effectiveGstRate}% (Effective)`}
                     icon={<Banknote className="h-4 w-4" />}
@@ -132,6 +149,11 @@ export default function DashboardPage() {
                     </CardDescription>
                 </CardHeader>
                 <CardContent className="h-[220px] pl-0">
+                    {chartData.length === 0 ? (
+                        <div className="flex h-full items-center justify-center pl-6 text-sm text-muted-foreground">
+                            {loading ? 'Loading sales trend...' : `No sales recorded for ${dateRange.label.toLowerCase()}.`}
+                        </div>
+                    ) : (
                     <ResponsiveContainer width="100%" height="100%">
                         <AreaChart data={chartData} margin={{ top: 4, right: 12, bottom: 0, left: 0 }}>
                             <defs>
@@ -171,6 +193,7 @@ export default function DashboardPage() {
                             />
                         </AreaChart>
                     </ResponsiveContainer>
+                    )}
                 </CardContent>
             </Card>
 
@@ -207,7 +230,7 @@ export default function DashboardPage() {
                                         ))}
                                     </div>
                                 ) : txList.length === 0 ? (
-                                    <p className="text-xs text-muted-foreground text-center py-6">No {meta.label} sales today</p>
+                                    <p className="text-xs text-muted-foreground text-center py-6">No {meta.label} sales in {dateRange.label === 'Today' ? 'today' : 'selected period'}</p>
                                 ) : (
                                     <div className="divide-y max-h-[280px] overflow-y-auto">
                                         {txList.map((tx: any) => {
@@ -271,6 +294,73 @@ export default function DashboardPage() {
                     )}
                 </CardContent>
             </Card>
+
+            {canViewCashDrawer && drawerSummary && (
+                <Card className="border-slate-200/80">
+                    <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-700 shrink-0">
+                                <Vault className="h-4 w-4" />
+                            </span>
+                            <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    <CardTitle className="text-base">Live Cash Drawer</CardTitle>
+                                    {drawerSummary.register ? (
+                                        <Badge
+                                            variant="outline"
+                                            className={cn(
+                                                'text-[10px] font-semibold',
+                                                drawerSummary.register.status === 'OPEN'
+                                                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                                                    : 'border-slate-200 bg-slate-100 text-slate-700'
+                                            )}
+                                        >
+                                            {drawerSummary.register.status} ({drawerSummary.register.date})
+                                        </Badge>
+                                    ) : (
+                                        <Badge variant="secondary" className="text-[10px]">No shift synced yet</Badge>
+                                    )}
+                                </div>
+                                <CardDescription className="text-xs">
+                                    Counter cash breakdown & shift status
+                                </CardDescription>
+                            </div>
+                        </div>
+                        <Link
+                            to="/cash-drawer"
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline shrink-0"
+                        >
+                            Details <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                    </CardHeader>
+                    <CardContent>
+                        {drawerSummary.isPreviousDayUnclosed && (
+                            <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 flex items-center gap-2">
+                                <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                                <span>Shift from {drawerSummary.unclosedRegisterDate} is still open on Desktop POS.</span>
+                            </div>
+                        )}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+                            <div className="rounded-lg border bg-slate-50/70 p-2.5">
+                                <p className="text-[11px] text-muted-foreground">Opening Float</p>
+                                <p className="font-bold text-slate-900">₹{drawerSummary.openingFloat.toLocaleString('en-IN')}</p>
+                            </div>
+                            <div className="rounded-lg border bg-emerald-50/60 p-2.5">
+                                <p className="text-[11px] text-emerald-700">Net Cash Sales</p>
+                                <p className="font-bold text-emerald-800">₹{drawerSummary.netCashSales.toLocaleString('en-IN')}</p>
+                            </div>
+                            <div className="rounded-lg border bg-rose-50/60 p-2.5">
+                                <p className="text-[11px] text-rose-700">Paid Out</p>
+                                <p className="font-bold text-rose-800">₹{drawerSummary.cashOut.toLocaleString('en-IN')}</p>
+                            </div>
+                            <div className="rounded-lg border bg-slate-900 text-white p-2.5">
+                                <p className="text-[11px] text-slate-300">Expected Cash</p>
+                                <p className="font-bold">₹{drawerSummary.expectedCash.toLocaleString('en-IN')}</p>
+                            </div>
+                        </div>
+                    </CardContent>
+                </Card>
+            )}
 
             {/* Recent Bills */}
             <Card>

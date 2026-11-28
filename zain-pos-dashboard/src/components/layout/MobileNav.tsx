@@ -1,6 +1,8 @@
 import { Link, useLocation } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { navigation } from './navigation';
+import { useAuth } from '@/contexts/AuthContext';
+import { hasRouteAccess } from '@/lib/permissions';
 import { Menu } from 'lucide-react';
 import {
   Sheet,
@@ -13,16 +15,19 @@ import { useState } from 'react';
 
 export function MobileNav() {
     const location = useLocation();
+    const { user } = useAuth();
     const [open, setOpen] = useState(false);
     
+    const visibleNav = navigation.filter((item) => hasRouteAccess(user, item.href));
+
     // Pick the most important 4 tabs for standard mobile navigation bottom bar
-    const primaryNavHrefs = ['/', '/sales', '/inventory', '/reports'];
+    const primaryNavHrefs = ['/', '/sales', '/cash-drawer', '/reports'];
     const primaryNav = primaryNavHrefs
-        .map(href => navigation.find(n => n.href === href))
+        .map(href => visibleNav.find(n => n.href === href))
         .filter((item): item is typeof navigation[number] => !!item);
 
     return (
-        <div className="sm:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200 bg-white px-2 pb-safe dark:border-slate-800 dark:bg-slate-950">
+        <div className="sm:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200 bg-white px-2 pb-safe">
             <nav className="flex justify-between items-center px-1 py-1.5 min-h-[60px]">
                 {primaryNav.map((item) => {
                     const Icon = item.icon;
@@ -34,13 +39,13 @@ export function MobileNav() {
                             className={cn(
                                 "flex min-w-[64px] flex-col items-center justify-center gap-1 rounded-2xl p-1 transition-all",
                                 isActive
-                                    ? "text-primary dark:text-sky-400 font-bold"
-                                    : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-300"
+                                    ? "text-primary font-bold"
+                                    : "text-slate-500 hover:text-slate-900"
                             )}
                         >
                             <div className={cn(
                                 "flex items-center justify-center rounded-xl p-1",
-                                isActive && "bg-primary/10 dark:bg-sky-400/10"
+                                isActive && "bg-primary/10"
                             )}>
                                 <Icon size={22} strokeWidth={isActive ? 2.5 : 2} />
                             </div>
@@ -56,13 +61,13 @@ export function MobileNav() {
                     <SheetTrigger asChild>
                         <button
                             className={cn(
-                                "flex min-w-[64px] flex-col items-center justify-center gap-1 rounded-2xl p-1 transition-all text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-300",
-                                open && "text-primary dark:text-sky-400 font-bold"
+                                "flex min-w-[64px] flex-col items-center justify-center gap-1 rounded-2xl p-1 transition-all text-slate-500 hover:text-slate-900",
+                                open && "text-primary font-bold"
                             )}
                         >
                             <div className={cn(
                                 "flex items-center justify-center rounded-xl p-1",
-                                open && "bg-primary/10 dark:bg-sky-400/10"
+                                open && "bg-primary/10"
                             )}>
                                 <Menu size={22} strokeWidth={open ? 2.5 : 2} />
                             </div>
@@ -77,7 +82,7 @@ export function MobileNav() {
                             <SheetTitle className="text-xl font-bold">Menu</SheetTitle>
                         </SheetHeader>
                         <div className="grid grid-cols-4 gap-y-6 gap-x-2 pt-6">
-                            {navigation.map((item) => {
+                            {visibleNav.map((item) => {
                                 const Icon = item.icon;
                                 const isActive = location.pathname === item.href;
                                 return (
@@ -87,14 +92,14 @@ export function MobileNav() {
                                         onClick={() => setOpen(false)}
                                         className={cn(
                                             "flex flex-col items-center gap-2 group",
-                                            isActive ? "text-primary" : "text-slate-500 hover:text-foreground dark:text-slate-400"
+                                            isActive ? "text-primary" : "text-slate-500 hover:text-foreground"
                                         )}
                                     >
                                         <div className={cn(
                                             "flex h-14 w-14 items-center justify-center rounded-2xl transition-all shadow-sm",
                                             isActive 
                                                 ? "bg-primary/10 text-primary ring-1 ring-primary/20" 
-                                                : "bg-slate-100 dark:bg-slate-800/60 text-muted-foreground group-hover:bg-slate-200 dark:group-hover:bg-slate-800"
+                                                : "bg-slate-100 text-muted-foreground group-hover:bg-slate-200"
                                         )}>
                                             <Icon size={26} strokeWidth={isActive ? 2.5 : 2} />
                                         </div>

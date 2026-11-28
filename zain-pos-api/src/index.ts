@@ -17,6 +17,7 @@ import adminRoutes from './routes/admin';
 import customersRoutes from './routes/customers';
 import whatsappRoutes from './routes/whatsapp';
 import socialRoutes from './routes/social';
+import cashDrawerRoutes from './routes/cashDrawer';
 import { ensureLocalDefaults } from './bootstrap';
 import { PrismaClient } from '@prisma/client';
 import { processDueSocialPosts } from './services/socialPublisher';
@@ -61,6 +62,7 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/customers', customersRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/social', socialRoutes);
+app.use('/api/cash-drawer', cashDrawerRoutes);
 
 const socialSchedulerPrisma = new PrismaClient();
 let lastInsightsSyncMs = 0;

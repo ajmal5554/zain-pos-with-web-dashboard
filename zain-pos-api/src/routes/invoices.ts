@@ -47,11 +47,21 @@ router.get('/', async (req, res) => {
         const limit = parseInt(req.query.limit as string) || 20; // Default lower limit for better performance
         const page = parseInt(req.query.page as string) || 1;
         const search = req.query.search as string;
+        const statusParam = ((req.query.status as string) || 'COMPLETED').toUpperCase();
+        const paymentMethodParam = ((req.query.paymentMethod as string) || 'ALL').toUpperCase();
         const startDate = parseDate(req.query.startDate as string);
         const endDate = parseDate(req.query.endDate as string);
         const skip = (page - 1) * limit;
 
         const where: any = {};
+
+        if (statusParam !== 'ALL') {
+            where.status = statusParam;
+        }
+
+        if (paymentMethodParam !== 'ALL') {
+            where.paymentMethod = paymentMethodParam;
+        }
 
         // Search filter
         if (search) {
@@ -75,11 +85,15 @@ router.get('/', async (req, res) => {
                     id: true,
                     billNo: true,
                     grandTotal: true,
+                    paymentMethod: true,
+                    status: true,
                     createdAt: true,
                     actualSaleDate: true,
                     customerName: true,
                     customerPhone: true,
-                    _count: { select: { items: true } }
+                    _count: { select: { items: true } },
+                    refunds: { select: { totalRefundAmount: true } },
+                    exchanges: { select: { id: true } },
                 },
                 orderBy: { createdAt: 'desc' },
                 take: limit,
@@ -93,6 +107,10 @@ router.get('/', async (req, res) => {
             id: s.id,
             billNo: s.billNo,
             total: s.grandTotal,
+            paymentMethod: s.paymentMethod,
+            status: s.status,
+            refundedAmount: (s.refunds || []).reduce((sum, r) => sum + Number(r.totalRefundAmount || 0), 0),
+            hasExchange: (s.exchanges || []).length > 0,
             createdAt: s.actualSaleDate || s.createdAt,
             customer: {
                 name: s.customerName || 'Walk-in Customer',
@@ -124,8 +142,12 @@ router.get('/export', async (req, res) => {
         const startDate = parseDate(req.query.startDate as string);
         const endDate = parseDate(req.query.endDate as string);
         const paymentMethod = req.query.paymentMethod as string;
+        const statusParam = ((req.query.status as string) || 'COMPLETED').toUpperCase();
 
         const where: any = {};
+        if (statusParam !== 'ALL') {
+            where.status = statusParam;
+        }
 
         if (search) {
             where.OR = [

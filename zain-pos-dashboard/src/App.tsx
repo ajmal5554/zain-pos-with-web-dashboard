@@ -1,11 +1,14 @@
 import * as React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { ShieldAlert } from 'lucide-react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { DateFilterProvider } from './contexts/DateFilterContext';
 import { DashboardLayout } from './components/layout/DashboardLayout';
+import { hasRouteAccess } from './lib/permissions';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Sales from './pages/Sales';
+import CashDrawerPage from './pages/CashDrawer';
 import Inventory from './pages/Inventory';
 import Reports from './pages/Reports';
 import ActivityPage from './pages/Activity';
@@ -36,14 +39,30 @@ function AppBootScreen() {
   );
 }
 
-function PrivateRoute({ children }: { children: React.ReactNode }) {
+function PrivateRoute({ children, routePath }: { children: React.ReactNode; routePath?: string }) {
   const { user, isLoading } = useAuth();
 
   if (isLoading) {
     return <AppBootScreen />;
   }
 
-  return user ? <>{children}</> : <Navigate to="/login" />;
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (routePath && !hasRouteAccess(user, routePath)) {
+    return (
+      <div className="flex flex-col items-center justify-center rounded-xl border bg-white p-10 text-center max-w-md mx-auto mt-12">
+        <ShieldAlert className="h-10 w-10 text-amber-600 mb-3" />
+        <h2 className="text-lg font-semibold text-slate-900">Access Restricted</h2>
+        <p className="text-sm text-muted-foreground mt-1">
+          Your account does not have permission to view this section. Ask the store owner to enable access in Permissions.
+        </p>
+      </div>
+    );
+  }
+
+  return <>{children}</>;
 }
 
 function AppRoutes() {
@@ -68,7 +87,7 @@ function AppRoutes() {
       <Route
         path="/sales"
         element={
-          <PrivateRoute>
+          <PrivateRoute routePath="/sales">
             <DashboardLayout>
               <Sales />
             </DashboardLayout>
@@ -76,9 +95,19 @@ function AppRoutes() {
         }
       />
       <Route
+        path="/cash-drawer"
+        element={
+          <PrivateRoute routePath="/cash-drawer">
+            <DashboardLayout>
+              <CashDrawerPage />
+            </DashboardLayout>
+          </PrivateRoute>
+        }
+      />
+      <Route
         path="/inventory"
         element={
-          <PrivateRoute>
+          <PrivateRoute routePath="/inventory">
             <DashboardLayout>
               <Inventory />
             </DashboardLayout>
@@ -88,7 +117,7 @@ function AppRoutes() {
       <Route
         path="/products"
         element={
-          <PrivateRoute>
+          <PrivateRoute routePath="/products">
             <DashboardLayout>
               <ProductsPage />
             </DashboardLayout>
@@ -98,7 +127,7 @@ function AppRoutes() {
       <Route
         path="/customers"
         element={
-          <PrivateRoute>
+          <PrivateRoute routePath="/customers">
             <DashboardLayout>
               <CustomersPage />
             </DashboardLayout>
@@ -108,7 +137,7 @@ function AppRoutes() {
       <Route
         path="/social"
         element={
-          <PrivateRoute>
+          <PrivateRoute routePath="/social">
             <DashboardLayout>
               <SocialAutoPostPage />
             </DashboardLayout>
@@ -118,7 +147,7 @@ function AppRoutes() {
       <Route
         path="/invoices"
         element={
-          <PrivateRoute>
+          <PrivateRoute routePath="/invoices">
             <DashboardLayout>
               <Sales />
             </DashboardLayout>
@@ -128,7 +157,7 @@ function AppRoutes() {
       <Route
         path="/reports"
         element={
-          <PrivateRoute>
+          <PrivateRoute routePath="/reports">
             <DashboardLayout>
               <Reports />
             </DashboardLayout>
@@ -138,7 +167,7 @@ function AppRoutes() {
       <Route
         path="/forecasting"
         element={
-          <PrivateRoute>
+          <PrivateRoute routePath="/forecasting">
             <DashboardLayout>
               <ForecastingPage />
             </DashboardLayout>
@@ -148,7 +177,7 @@ function AppRoutes() {
       <Route
         path="/users"
         element={
-          <PrivateRoute>
+          <PrivateRoute routePath="/users">
             <DashboardLayout>
               <UsersPage />
             </DashboardLayout>
@@ -158,7 +187,7 @@ function AppRoutes() {
       <Route
         path="/permissions"
         element={
-          <PrivateRoute>
+          <PrivateRoute routePath="/permissions">
             <DashboardLayout>
               <PermissionsPage />
             </DashboardLayout>
@@ -168,7 +197,7 @@ function AppRoutes() {
       <Route
         path="/settings"
         element={
-          <PrivateRoute>
+          <PrivateRoute routePath="/settings">
             <DashboardLayout>
               <SettingsPage />
             </DashboardLayout>

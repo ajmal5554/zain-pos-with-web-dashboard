@@ -2,9 +2,38 @@ import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
+import { authMiddleware, type AuthRequest } from '../middleware/auth';
 
 const router = Router();
 const prisma = new PrismaClient();
+
+const USER_PROFILE_SELECT = {
+    id: true,
+    username: true,
+    name: true,
+    role: true,
+    isActive: true,
+    permPrintSticker: true,
+    permAddItem: true,
+    permDeleteProduct: true,
+    permVoidSale: true,
+    permViewReports: true,
+    permEditSettings: true,
+    permManageProducts: true,
+    permViewSales: true,
+    permViewGstReports: true,
+    permEditSales: true,
+    permManageInventory: true,
+    permManageUsers: true,
+    permViewCostPrice: true,
+    permChangePayment: true,
+    permDeleteAudit: true,
+    permBulkUpdate: true,
+    permBackDateSale: true,
+    permViewInsights: true,
+    permManageCashDrawer: true,
+    maxDiscount: true,
+} as const;
 
 router.post('/login', async (req, res) => {
     try {
@@ -58,9 +87,14 @@ router.post('/login', async (req, res) => {
             }
         });
 
+        const safeUser = await prisma.user.findUnique({
+            where: { id: user.id },
+            select: USER_PROFILE_SELECT
+        });
+
         res.json({
             token,
-            user: {
+            user: safeUser || {
                 id: user.id,
                 username: user.username,
                 role: user.role,
@@ -70,6 +104,23 @@ router.post('/login', async (req, res) => {
     } catch (error) {
         console.error('Login error:', error);
         res.status(500).json({ error: 'Login failed' });
+    }
+});
+
+router.get('/me', authMiddleware, async (req: AuthRequest, res) => {
+    try {
+        if (!req.userId) return res.status(401).json({ error: 'Unauthorized' });
+        const user = await prisma.user.findUnique({
+            where: { id: req.userId },
+            select: USER_PROFILE_SELECT
+        });
+        if (!user || !user.isActive) {
+            return res.status(401).json({ error: 'Account is unavailable' });
+        }
+        res.json({ user });
+    } catch (error) {
+        console.error('Auth me error:', error);
+        res.status(500).json({ error: 'Failed to load user profile' });
     }
 });
 

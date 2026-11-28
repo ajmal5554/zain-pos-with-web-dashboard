@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { Eye, EyeOff, Plus, Search, Fingerprint, Lock, ShieldCheck, AlertTriangle, User } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { adminService, type AdminUser } from '@/features/admin/services/admin.service';
-import { isDemoModeEnabled } from '@/lib/demo';
 import { Button } from '@/components/ui/button';
 import { 
   Table, 
@@ -41,7 +40,6 @@ export default function UsersPage() {
     async function loadUsers() {
         try {
             setLoading(true);
-            if (isDemoModeEnabled()) return;
             setUsers(await adminService.getUsers());
         } catch (error: any) {
             toast.error(error?.response?.data?.error || 'Failed to load users');
@@ -98,12 +96,10 @@ export default function UsersPage() {
                         Manage users and system access.
                     </p>
                 </div>
-                {!isDemoModeEnabled() && (
-                    <Button onClick={() => setFormOpen(true)} className="shrink-0">
-                        <Plus className="mr-2 h-4 w-4" />
-                        Add User
-                    </Button>
-                )}
+                <Button onClick={() => setFormOpen(true)} className="shrink-0">
+                    <Plus className="mr-2 h-4 w-4" />
+                    Add User
+                </Button>
             </div>
 
             <Card>

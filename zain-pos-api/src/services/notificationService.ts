@@ -60,8 +60,8 @@ export const notificationService = {
             let actionTitle = 'View Details';
 
             if (type === 'sale') {
-                finalTitle = 'New Sale';
-                if (billNumber && amount !== undefined && amount !== null) {
+                finalTitle = title || 'New Sale';
+                if (!finalBody && billNumber && amount !== undefined && amount !== null) {
                     const num = Number(amount);
                     const formatted = isNaN(num) ? String(amount) : (num % 1 === 0 ? num.toFixed(0) : num.toFixed(2));
                     finalBody = `Bill #${billNumber} • ₹${formatted}`;
@@ -70,20 +70,22 @@ export const notificationService = {
                 targetUrl = billNumber ? `/sales?billNo=${encodeURIComponent(billNumber)}` : '/sales';
                 actionTitle = 'View Bill';
             } else if (type === 'invoice_updated') {
-                finalTitle = 'Invoice Updated';
-                if (billNumber && amount !== undefined && amount !== null) {
-                    const num = Number(amount);
-                    const formatted = isNaN(num) ? String(amount) : (num % 1 === 0 ? num.toFixed(0) : num.toFixed(2));
-                    finalBody = `Bill #${billNumber} was updated. New Total: ₹${formatted}`;
-                } else if (billNumber) {
-                    finalBody = `Bill #${billNumber} was updated`;
+                finalTitle = title || 'Invoice Updated';
+                if (!finalBody) {
+                    if (billNumber && amount !== undefined && amount !== null) {
+                        const num = Number(amount);
+                        const formatted = isNaN(num) ? String(amount) : (num % 1 === 0 ? num.toFixed(0) : num.toFixed(2));
+                        finalBody = `Bill #${billNumber} was updated. New Total: ₹${formatted}`;
+                    } else if (billNumber) {
+                        finalBody = `Bill #${billNumber} was updated`;
+                    }
                 }
-                tag = billNumber ? `invoice-update-${billNumber}` : `update-${referenceId || Date.now()}`;
+                tag = billNumber ? `invoice-update-${referenceId || billNumber}` : `update-${referenceId || Date.now()}`;
                 targetUrl = billNumber ? `/sales?billNo=${encodeURIComponent(billNumber)}` : '/sales';
                 actionTitle = 'View Bill';
             } else if (type === 'invoice_deleted') {
-                finalTitle = 'Invoice Voided';
-                if (billNumber) {
+                finalTitle = title || 'Invoice Voided';
+                if (!finalBody && billNumber) {
                     finalBody = `Bill #${billNumber} was voided`;
                 }
                 tag = billNumber ? `invoice-void-${billNumber}` : `void-${referenceId || Date.now()}`;
@@ -92,26 +94,36 @@ export const notificationService = {
             } else if (type === 'product_added') {
                 finalTitle = title || 'New Product Added';
                 const pName = metadata?.name || metadata?.productName;
-                const pPrice = metadata?.sellingPrice !== undefined ? metadata.sellingPrice : metadata?.price;
-                if (pName && pPrice !== undefined && pPrice !== null) {
-                    finalBody = `${pName} • ₹${pPrice}`;
-                } else if (pName) {
-                    finalBody = `${pName} added to inventory`;
+                const pPrice = metadata?.sellingPrice !== undefined ? metadata?.sellingPrice : metadata?.price;
+                if (!finalBody) {
+                    if (pName && pPrice !== undefined && pPrice !== null) {
+                        finalBody = `${pName} • ₹${pPrice}`;
+                    } else if (pName) {
+                        finalBody = `${pName} added to inventory`;
+                    }
                 }
                 tag = `product-${referenceId || metadata?.productId || Date.now()}`;
                 targetUrl = '/products';
                 actionTitle = 'View Products';
             } else if (type === 'low_stock') {
-                finalTitle = title || '⚠️ Low Stock Alert';
-                const pName = metadata?.productName || metadata?.name || 'Product';
-                const vInfo = metadata?.variantInfo ? ` (${metadata.variantInfo})` : '';
-                const stock = metadata?.stock ?? 0;
-                const minStock = metadata?.minStock ?? 5;
-                finalBody = `${pName}${vInfo}: only ${stock} left (Min: ${minStock})`;
+                finalTitle = title || 'Low Stock Alert';
+                if (!finalBody) {
+                    const pName = metadata?.productName || metadata?.name || 'Product';
+                    const vInfo = metadata?.variantInfo ? ` (${metadata.variantInfo})` : '';
+                    const stock = metadata?.stock ?? 0;
+                    const minStock = metadata?.minStock ?? 5;
+                    finalBody = `${pName}${vInfo}: only ${stock} left (Min: ${minStock})`;
+                }
                 tag = `lowstock-${referenceId || metadata?.variantId || Date.now()}`;
                 targetUrl = '/inventory';
                 actionTitle = 'View Inventory';
+            } else if (type === 'cash_drawer') {
+                finalTitle = title || 'Cash Drawer Update';
+                tag = `drawer-${referenceId || Date.now()}`;
+                targetUrl = '/cash-drawer';
+                actionTitle = 'View Drawer';
             } else {
+                tag = `audit-${referenceId || Date.now()}`;
                 targetUrl = '/activity';
                 actionTitle = 'View Activity';
             }

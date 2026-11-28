@@ -1,6 +1,5 @@
 import * as React from 'react';
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
-import { io } from 'socket.io-client';
 import { FileSpreadsheet, FileText, Calendar, Layers, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
 import { formatCurrency } from '@/lib/format';
 import {
@@ -20,21 +19,20 @@ import {
 } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import api from '@/lib/api';
-import { isDemoModeEnabled } from '@/lib/demo';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { format, subMonths, addMonths, startOfMonth, endOfMonth } from 'date-fns';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
-import { useAuth } from '@/contexts/AuthContext';
-import { API_URL } from '@/lib/config';
+import { socket } from '@/lib/socket';
 import { toast } from 'react-hot-toast';
 
 interface GstSummary {
     count: number;
     subtotal: number;
     discount: number;
+    netAmount?: number;
     taxableValue: number;
     cgst: number;
     sgst: number;
@@ -51,12 +49,14 @@ interface GstInvoiceRow {
     grossAmount?: number;
     subtotal?: number;
     discount?: number;
+    netAmount?: number;
     amount?: number;
     grandTotal?: number;
 }
 
 interface GstResponse {
     summary: GstSummary;
+    refundSummary?: { count: number; totalRefunded: number };
     daily: Array<{
         date: string;
         bills: number;
@@ -64,6 +64,7 @@ interface GstResponse {
         billTo?: string;
         subtotal?: number;
         discount?: number;
+        netAmount?: number;
         taxableValue: number;
         cgst: number;
         sgst: number;
@@ -80,11 +81,22 @@ interface GstResponse {
         sgst: number;
         totalTax: number;
     }>;
+    hsnSummary?: Array<{
+        hsn: string;
+        taxRate: number;
+        quantity: number;
+        taxableValue: number;
+        cgst: number;
+        sgst: number;
+        totalTax: number;
+        totalAmount: number;
+    }>;
     sales: Array<
         GstInvoiceRow & {
             customerName?: string;
             subtotal: number;
             discount: number;
+            netAmount?: number;
             taxableValue: number;
             cgst: number;
             sgst: number;
@@ -94,37 +106,18 @@ interface GstResponse {
     cancelledInvoices?: GstInvoiceRow[];
 }
 
-const shopSettings = {
-    shopName: 'ZAIN GENTS PALACE',
-    address: 'CHIRAMMAL TOWER, BEHIND CANARA BANK\nRAJA ROAD, NILESHWAR',
-    phone: '9037106449, 7907026827',
-    gstin: '32PVGPS0686J1ZV',
-    email: '',
-};
+interface ShopProfile {
+    shopName: string;
+    address: string;
+    phone: string;
+    gstin: string;
+}
 
-const demoReport: GstResponse = {
-    summary: {
-        count: 7,
-        subtotal: 5306,
-        discount: 0,
-        taxableValue: 5306,
-        cgst: 131.58,
-        sgst: 131.58,
-        totalTax: 263.15,
-        grandTotal: 5306
-    },
-    daily: [
-        { date: '2026-07-01', bills: 1, billFrom: '1835', billTo: '1835', taxableValue: 478, cgst: 11.38, sgst: 11.38, totalTax: 22.76, grandTotal: 478, cash: 0, upi: 478, card: 0 },
-        { date: '2026-07-02', bills: 2, billFrom: '1836', billTo: '1837', taxableValue: 1200, cgst: 30, sgst: 30, totalTax: 60, grandTotal: 1200, cash: 400, upi: 800, card: 0 },
-        { date: '2026-07-03', bills: 4, billFrom: '1838', billTo: '1841', taxableValue: 3628, cgst: 90.2, sgst: 90.2, totalTax: 180.39, grandTotal: 3628, cash: 1200, upi: 1428, card: 1000 }
-    ],
-    slabs: [
-        { rate: 5, taxableValue: 5306, cgst: 131.58, sgst: 131.58, totalTax: 263.15 }
-    ],
-    sales: [
-        { id: '1', billNo: '1835', createdAt: '2026-07-01T10:00:00.000Z', customerName: 'Walk-in', subtotal: 478, discount: 0, taxableValue: 478, cgst: 11.38, sgst: 11.38, totalTax: 22.76, grandTotal: 478, paymentMethod: 'UPI' }
-    ],
-    cancelledInvoices: []
+const FALLBACK_SHOP_PROFILE: ShopProfile = {
+    shopName: 'Zain Gents Palace',
+    address: '',
+    phone: '',
+    gstin: '',
 };
 
 function isCancelledStatus(status?: string) {
@@ -199,7 +192,6 @@ function MonthHeader({ selectedMonth, onPrevMonth, onNextMonth, onSelectMonth }:
 }
 
 export default function Reports() {
-    const { token } = useAuth();
     const [selectedMonth, setSelectedMonth] = useState<Date>(() => startOfMonth(new Date()));
     const dateRange = useMemo(() => {
         return {
@@ -212,6 +204,7 @@ export default function Reports() {
     const handlePrevMonth = () => setSelectedMonth(prev => subMonths(prev, 1));
     const handleNextMonth = () => setSelectedMonth(prev => addMonths(prev, 1));
 
+    const [shopSettings, setShopSettings] = useState<ShopProfile>(FALLBACK_SHOP_PROFILE);
     const [report, setReport] = useState<GstResponse | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -219,15 +212,19 @@ export default function Reports() {
     const [sortBy, setSortBy] = useState<'date' | 'billNo'>('date');
     const requestRef = useRef(0);
 
+    useEffect(() => {
+        api.get<ShopProfile>('/reports/shop-settings')
+            .then((res) => {
+                if (res.data?.shopName) setShopSettings(res.data);
+            })
+            .catch(() => {});
+    }, []);
+
     const loadReport = useCallback(async () => {
         const request = ++requestRef.current;
         try {
             setLoading(true);
             setError(null);
-            if (isDemoModeEnabled()) {
-                setReport(demoReport);
-                return;
-            }
 
             const params = new URLSearchParams();
             if (dateRange.startDate) params.append('startDate', dateRange.startDate.toISOString());
@@ -253,24 +250,23 @@ export default function Reports() {
         return () => { requestRef.current++; };
     }, [loadReport]);
 
-    // Auto-refresh when POS syncs new sales or voids an invoice
+    // Auto-refresh on shared socket when POS syncs new sales or voids an invoice
     useEffect(() => {
-        if (!token || isDemoModeEnabled()) return;
-        const socket = io(API_URL, {
-            auth: { token },
-            transports: ['websocket', 'polling'],
-            reconnection: true,
-            reconnectionAttempts: Infinity,
-        });
         const refresh = () => { void loadReport(); };
+        const onNotification = (n: any) => {
+            if (n.type === 'invoice_deleted' || n.type === 'invoice_updated') refresh();
+        };
         socket.on('sale:batch', refresh);
         socket.on('sale:voided', refresh);
         socket.on('sale:updated', refresh);
-        socket.on('notification', (n: any) => {
-            if (n.type === 'invoice_deleted' || n.type === 'invoice_updated') refresh();
-        });
-        return () => { socket.disconnect(); };
-    }, [token, loadReport]);
+        socket.on('notification', onNotification);
+        return () => {
+            socket.off('sale:batch', refresh);
+            socket.off('sale:voided', refresh);
+            socket.off('sale:updated', refresh);
+            socket.off('notification', onNotification);
+        };
+    }, [loadReport]);
 
     const totals = React.useMemo(() => {
         if (!report) return null;
@@ -301,7 +297,7 @@ export default function Reports() {
 
         doc.setFontSize(10);
         doc.setFont('helvetica', 'normal');
-        const addressLines = shopSettings.address.split('\n');
+        const addressLines = (shopSettings.address || '').split('\n').filter(Boolean);
         let currentY = 22;
         addressLines.forEach(line => {
             const lineWidth = doc.getTextWidth(line);
@@ -309,10 +305,16 @@ export default function Reports() {
             currentY += 4;
         });
 
-        const contactInfo = `Ph: ${shopSettings.phone}  |  GSTIN: ${shopSettings.gstin}`;
-        const contactWidth = doc.getTextWidth(contactInfo);
-        doc.text(contactInfo, (pageWidth - contactWidth) / 2, currentY);
-        currentY += 2;
+        const contactParts = [
+            shopSettings.phone ? `Ph: ${shopSettings.phone}` : '',
+            shopSettings.gstin ? `GSTIN: ${shopSettings.gstin}` : ''
+        ].filter(Boolean);
+        if (contactParts.length > 0) {
+            const contactInfo = contactParts.join('  |  ');
+            const contactWidth = doc.getTextWidth(contactInfo);
+            doc.text(contactInfo, (pageWidth - contactWidth) / 2, currentY);
+            currentY += 2;
+        }
 
         doc.setLineWidth(0.5);
         doc.line(14, currentY, pageWidth - 14, currentY);
@@ -327,7 +329,7 @@ export default function Reports() {
         if (reportType === 'summary') {
             doc.setFontSize(11);
             doc.setFont('helvetica', 'bold');
-            doc.text('DAILY SALES SUMMARY', 14, currentY);
+            doc.text('DAILY SALES SUMMARY (NET OF REFUNDS)', 14, currentY);
             currentY += 5;
 
             const summaryColumns = ['DATE', 'BILL FROM', 'BILL TO', 'BILLS', 'GROSS AMOUNT\n(incl. GST)', 'DISCOUNT', 'NET AMOUNT\n(incl. GST)', 'TAXABLE AMOUNT\n(excl. GST)', 'CGST', 'SGST', 'TOTAL GST', 'AMOUNT PAID', 'CASH', 'UPI', 'CARD'];
@@ -340,6 +342,7 @@ export default function Reports() {
             });
 
             const a = totals;
+            const summaryNet = a.netAmount ?? (a.subtotal - a.discount);
             const grandTotalRow = [
                 'GRAND TOTAL',
                 '',
@@ -347,8 +350,8 @@ export default function Reports() {
                 a.count.toString(),
                 a.subtotal.toFixed(2),
                 a.discount.toFixed(2),
+                summaryNet.toFixed(2),
                 a.taxableValue.toFixed(2),
-                (a.taxableValue - a.totalTax).toFixed(2),
                 a.cgst.toFixed(2),
                 a.sgst.toFixed(2),
                 a.totalTax.toFixed(2),
@@ -361,23 +364,26 @@ export default function Reports() {
             autoTable(doc, {
                 startY: currentY,
                 head: [summaryColumns],
-                body: [...sortedSummaries.map((d) => [
-                    formatDate(d.date),
-                    (d.billFrom || '').toString(),
-                    (d.billTo || '').toString(),
-                    d.bills.toString(),
-                    (d.subtotal ?? 0).toFixed(2),
-                    (d.discount ?? 0).toFixed(2),
-                    (d.taxableValue ?? 0).toFixed(2),
-                    ((d.taxableValue ?? 0) - (d.totalTax ?? 0)).toFixed(2),
-                    d.cgst.toFixed(2),
-                    d.sgst.toFixed(2),
-                    d.totalTax.toFixed(2),
-                    d.grandTotal.toFixed(2),
-                    (d.cash ?? 0).toFixed(2),
-                    (d.upi ?? 0).toFixed(2),
-                    (d.card ?? 0).toFixed(2),
-                ]), grandTotalRow],
+                body: [...sortedSummaries.map((d) => {
+                    const dayNet = d.netAmount ?? ((d.subtotal ?? 0) - (d.discount ?? 0));
+                    return [
+                        formatDate(d.date),
+                        (d.billFrom || '').toString(),
+                        (d.billTo || '').toString(),
+                        d.bills.toString(),
+                        (d.subtotal ?? 0).toFixed(2),
+                        (d.discount ?? 0).toFixed(2),
+                        dayNet.toFixed(2),
+                        (d.taxableValue ?? 0).toFixed(2),
+                        d.cgst.toFixed(2),
+                        d.sgst.toFixed(2),
+                        d.totalTax.toFixed(2),
+                        d.grandTotal.toFixed(2),
+                        (d.cash ?? 0).toFixed(2),
+                        (d.upi ?? 0).toFixed(2),
+                        (d.card ?? 0).toFixed(2),
+                    ];
+                }), grandTotalRow],
                 theme: 'grid',
                 styles: { fontSize: 7, cellPadding: 1 },
                 headStyles: { fillColor: [240, 240, 240], textColor: [0, 0, 0], fontStyle: 'bold' },
@@ -400,13 +406,14 @@ export default function Reports() {
             });
 
             const a = totals;
+            const summaryNet = a.netAmount ?? (a.subtotal - a.discount);
             const grandTotalRow = [
                 'GRAND TOTAL',
                 `${a.count} bills`,
                 a.subtotal.toFixed(2),
                 a.discount.toFixed(2),
+                summaryNet.toFixed(2),
                 a.taxableValue.toFixed(2),
-                (a.taxableValue - a.totalTax).toFixed(2),
                 a.cgst.toFixed(2),
                 a.sgst.toFixed(2),
                 a.totalTax.toFixed(2),
@@ -418,11 +425,11 @@ export default function Reports() {
                 startY: currentY,
                 head: [saleColumns],
                 body: [...sortedSales.map((sale) => {
-                    const netAmount = sale.subtotal - sale.discount;
-                    const taxableAmount = parseFloat((netAmount / 1.05).toFixed(2));
-                    const totalGst = parseFloat((netAmount - taxableAmount).toFixed(2));
-                    const cgst = parseFloat((totalGst / 2).toFixed(2));
-                    const sgst = parseFloat((totalGst / 2).toFixed(2));
+                    const netAmount = sale.netAmount ?? (sale.subtotal - sale.discount);
+                    const totalGst = sale.totalTax ?? 0;
+                    const taxableAmount = sale.taxableValue ?? (netAmount - totalGst);
+                    const cgst = sale.cgst ?? (totalGst / 2);
+                    const sgst = sale.sgst ?? (totalGst / 2);
 
                     return [
                         formatDate(sale.createdAt),
@@ -465,6 +472,7 @@ export default function Reports() {
         const wb = XLSX.utils.book_new();
         const dateRangeText = `From ${dateRange.startDate ? format(dateRange.startDate, 'dd/MM/yyyy') : 'All Time'} To ${dateRange.endDate ? format(dateRange.endDate, 'dd/MM/yyyy') : 'All Time'}`;
         const a = totals;
+        const summaryNet = a.netAmount ?? (a.subtotal - a.discount);
 
         const sortedSales = [...report.sales].sort((x, y) => {
             if (sortBy === 'billNo') {
@@ -472,6 +480,11 @@ export default function Reports() {
             }
             return new Date(x.createdAt).getTime() - new Date(y.createdAt).getTime();
         });
+
+        const contactLine = [
+            shopSettings.phone ? `Ph: ${shopSettings.phone}` : '',
+            shopSettings.gstin ? `GSTIN: ${shopSettings.gstin}` : ''
+        ].filter(Boolean).join('  |  ');
 
         if (reportType === 'summary') {
             const summaryHeader = ['DATE', 'BILL FROM', 'BILL TO', 'BILLS', 'GROSS AMOUNT (incl. GST)', 'DISCOUNT', 'NET AMOUNT (incl. GST)', 'TAXABLE AMOUNT (excl. GST)', 'CGST', 'SGST', 'TOTAL GST', 'AMOUNT PAID', 'CASH', 'UPI', 'CARD'];
@@ -485,22 +498,22 @@ export default function Reports() {
 
             const data = [
                 [shopSettings.shopName],
-                [shopSettings.address.replace('\n', ', ')],
-                [`Ph: ${shopSettings.phone}  |  GSTIN: ${shopSettings.gstin}`],
+                ...(shopSettings.address ? [[shopSettings.address.replace('\n', ', ')]] : []),
+                ...(contactLine ? [[contactLine]] : []),
                 [],
                 [dateRangeText],
                 [],
-                ['DAILY SALES SUMMARY'],
+                ['DAILY SALES SUMMARY (NET OF REFUNDS)'],
                 summaryHeader,
                 ...sortedSummaries.map((d) => [
                     formatDate(d.date),
                     d.billFrom || '', d.billTo || '', d.bills,
-                    d.subtotal ?? 0, d.discount ?? 0, d.taxableValue,
-                    (d.taxableValue - d.totalTax),
+                    d.subtotal ?? 0, d.discount ?? 0, d.netAmount ?? ((d.subtotal ?? 0) - (d.discount ?? 0)),
+                    d.taxableValue,
                     d.cgst, d.sgst, d.totalTax, d.grandTotal,
                     d.cash ?? 0, d.upi ?? 0, d.card ?? 0,
                 ]),
-                ['GRAND TOTAL', '', '', a.count, a.subtotal, a.discount, a.taxableValue, (a.taxableValue - a.totalTax), a.cgst, a.sgst, a.totalTax, a.grandTotal, a.payment.cash, a.payment.upi, a.payment.card],
+                ['GRAND TOTAL', '', '', a.count, a.subtotal, a.discount, summaryNet, a.taxableValue, a.cgst, a.sgst, a.totalTax, a.grandTotal, a.payment.cash, a.payment.upi, a.payment.card],
             ];
 
             const ws = XLSX.utils.aoa_to_sheet(data);
@@ -510,19 +523,19 @@ export default function Reports() {
 
             const data = [
                 [shopSettings.shopName],
-                [shopSettings.address.replace('\n', ', ')],
-                [`Ph: ${shopSettings.phone}  |  GSTIN: ${shopSettings.gstin}`],
+                ...(shopSettings.address ? [[shopSettings.address.replace('\n', ', ')]] : []),
+                ...(contactLine ? [[contactLine]] : []),
                 [],
                 [dateRangeText],
                 [],
                 ['DETAILED INVOICE REPORT'],
                 header,
                 ...sortedSales.map((sale) => {
-                    const netAmount = sale.subtotal - sale.discount;
-                    const taxableAmount = parseFloat((netAmount / 1.05).toFixed(2));
-                    const totalGst = parseFloat((netAmount - taxableAmount).toFixed(2));
-                    const cgst = parseFloat((totalGst / 2).toFixed(2));
-                    const sgst = parseFloat((totalGst / 2).toFixed(2));
+                    const netAmount = sale.netAmount ?? (sale.subtotal - sale.discount);
+                    const totalGst = sale.totalTax ?? 0;
+                    const taxableAmount = sale.taxableValue ?? (netAmount - totalGst);
+                    const cgst = sale.cgst ?? (totalGst / 2);
+                    const sgst = sale.sgst ?? (totalGst / 2);
 
                     return [
                         formatDate(sale.createdAt),
@@ -541,7 +554,7 @@ export default function Reports() {
                             : sale.paymentMethod,
                     ];
                 }),
-                ['GRAND TOTAL', '', '', a.subtotal, a.discount, a.taxableValue, (a.taxableValue - a.totalTax), a.cgst, a.sgst, a.totalTax, a.grandTotal, ''],
+                ['GRAND TOTAL', '', '', a.subtotal, a.discount, summaryNet, a.taxableValue, a.cgst, a.sgst, a.totalTax, a.grandTotal, ''],
                 [],
                 ['PAYMENT BREAKDOWN'],
                 ['Cash', a.payment.cash],
@@ -551,6 +564,14 @@ export default function Reports() {
 
             const ws = XLSX.utils.aoa_to_sheet(data);
             XLSX.utils.book_append_sheet(wb, ws, 'Detailed Report');
+        }
+
+        if (report.hsnSummary && report.hsnSummary.length > 0) {
+            const hsnSheet = XLSX.utils.aoa_to_sheet([
+                ['HSN CODE', 'GST RATE %', 'QTY', 'TAXABLE VALUE', 'CGST', 'SGST', 'TOTAL TAX', 'TOTAL AMOUNT'],
+                ...report.hsnSummary.map(h => [h.hsn, h.taxRate, h.quantity, h.taxableValue, h.cgst, h.sgst, h.totalTax, h.totalAmount])
+            ]);
+            XLSX.utils.book_append_sheet(wb, hsnSheet, 'HSN Summary');
         }
 
         XLSX.writeFile(wb, `GST-${reportType === 'summary' ? 'Summary' : 'Detailed'}-${dateRange.startDate ? format(dateRange.startDate, 'dd-MM-yyyy') : 'AllTime'}-to-${dateRange.endDate ? format(dateRange.endDate, 'dd-MM-yyyy') : 'AllTime'}.xlsx`);
@@ -711,6 +732,15 @@ export default function Reports() {
                 </Card>
             </div>
 
+            {report.refundSummary && report.refundSummary.count > 0 && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                        <strong>Refund Adjustments Applied:</strong> {report.refundSummary.count} refund(s) totaling{' '}
+                        {formatCurrency(report.refundSummary.totalRefunded)} have been deducted from the net GST figures above.
+                    </span>
+                </div>
+            )}
+
             {/* Daily Sales Summary */}
             <Card className="overflow-hidden w-full max-w-full">
                 <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -862,6 +892,47 @@ export default function Reports() {
                     </CardContent>
                 </Card>
             </div>
+
+            {report.hsnSummary && report.hsnSummary.length > 0 && (
+                <Card className="overflow-hidden w-full max-w-full">
+                    <CardHeader className="flex flex-row items-center justify-between pb-2">
+                        <div className="space-y-1">
+                            <CardTitle className="text-base font-semibold">HSN / GSTR-1 Summary</CardTitle>
+                            <CardDescription className="text-xs">Item-wise net taxable value and GST grouped by HSN code and slab.</CardDescription>
+                        </div>
+                    </CardHeader>
+                    <CardContent className="p-0 w-full">
+                        <div className="overflow-x-auto w-full">
+                            <Table className="min-w-[680px] w-full">
+                                <TableHeader>
+                                    <TableRow>
+                                        <TableHead className="pl-6">HSN Code</TableHead>
+                                        <TableHead className="text-center">Rate</TableHead>
+                                        <TableHead className="text-right">Qty</TableHead>
+                                        <TableHead className="text-right">Taxable Value</TableHead>
+                                        <TableHead className="text-right">CGST</TableHead>
+                                        <TableHead className="text-right">SGST</TableHead>
+                                        <TableHead className="pr-6 text-right font-semibold">Total Value</TableHead>
+                                    </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                    {report.hsnSummary.map((hsn) => (
+                                        <TableRow key={`${hsn.hsn}-${hsn.taxRate}`}>
+                                            <TableCell className="pl-6 font-medium text-sm">{hsn.hsn || 'N/A'}</TableCell>
+                                            <TableCell className="text-center text-xs">{hsn.taxRate}%</TableCell>
+                                            <TableCell className="text-right text-sm">{hsn.quantity}</TableCell>
+                                            <TableCell className="text-right text-sm">{formatCurrency(hsn.taxableValue)}</TableCell>
+                                            <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(hsn.cgst)}</TableCell>
+                                            <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(hsn.sgst)}</TableCell>
+                                            <TableCell className="pr-6 text-right font-semibold text-sm">{formatCurrency(hsn.totalAmount)}</TableCell>
+                                        </TableRow>
+                                    ))}
+                                </TableBody>
+                            </Table>
+                        </div>
+                    </CardContent>
+                </Card>
+            )}
 
             {/* Transaction Matrix */}
             <Card className="overflow-hidden w-full max-w-full">

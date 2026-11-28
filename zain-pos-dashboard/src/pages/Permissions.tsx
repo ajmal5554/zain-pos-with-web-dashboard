@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { ShieldCheck, ShieldAlert, Lock, Unlock, Settings2, Info, Percent } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { adminService, type AdminUser } from '@/features/admin/services/admin.service';
-import { isDemoModeEnabled } from '@/lib/demo';
 import { 
   Table, 
   TableBody, 
@@ -31,6 +30,8 @@ const permissionColumns: Array<{ key: keyof AdminUser; label: string }> = [
     { key: 'permViewGstReports', label: 'GST' },
     { key: 'permEditSettings', label: 'Config' },
     { key: 'permManageInventory', label: 'Stock' },
+    { key: 'permManageCashDrawer', label: 'Drawer' },
+    { key: 'permViewInsights', label: 'Forecast' },
     { key: 'permManageUsers', label: 'Users' }
 ];
 
@@ -45,7 +46,6 @@ export default function PermissionsPage() {
     async function loadUsers() {
         try {
             setLoading(true);
-            if (isDemoModeEnabled()) return;
             setUsers(await adminService.getUsers());
         } catch (error: any) {
             toast.error(error?.response?.data?.error || 'Failed to load permissions');

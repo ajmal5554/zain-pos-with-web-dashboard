@@ -10,13 +10,14 @@ import {
     Share2,
     Users,
     UserRoundSearch,
-    Receipt,
-    ShoppingBag
+    ShoppingBag,
+    Vault
 } from 'lucide-react';
 
 export const navigation = [
     { name: 'Home', href: '/', icon: Home, shortLabel: 'Home' },
     { name: 'Sales', href: '/sales', icon: ShoppingBag, shortLabel: 'Sales' },
+    { name: 'Cash Drawer', href: '/cash-drawer', icon: Vault, shortLabel: 'Drawer' },
     { name: 'Stock', href: '/inventory', icon: Boxes, shortLabel: 'Stock' },
     { name: 'Products', href: '/products', icon: PackageSearch, shortLabel: 'Products' },
     { name: 'Customers', href: '/customers', icon: UserRoundSearch, shortLabel: 'Customers' },

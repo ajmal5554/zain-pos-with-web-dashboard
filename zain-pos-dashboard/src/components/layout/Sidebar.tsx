@@ -1,17 +1,19 @@
+import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import {
-    LogOut
-} from 'lucide-react';
+import { LogOut } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { hasRouteAccess } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { navigation } from './navigation';
+import { LogoutConfirmDialog } from './LogoutConfirmDialog';
 
-
-
-export function Sidebar({ isOpen }: { isOpen: boolean }) {
-    const { logout } = useAuth();
+export function Sidebar({ isOpen: _isOpen }: { isOpen: boolean }) {
+    const { user } = useAuth();
     const location = useLocation();
+    const [logoutOpen, setLogoutOpen] = useState(false);
+
+    const visibleNav = navigation.filter((item) => hasRouteAccess(user, item.href));
 
     return (
         <aside
@@ -26,7 +28,7 @@ export function Sidebar({ isOpen }: { isOpen: boolean }) {
 
             <div className="flex-1 overflow-auto py-2">
                 <nav className="grid items-start px-2 text-sm font-medium lg:px-4 space-y-1">
-                    {navigation.map((item) => {
+                    {visibleNav.map((item) => {
                         const Icon = item.icon;
                         const isActive = location.pathname === item.href;
 
@@ -51,12 +53,13 @@ export function Sidebar({ isOpen }: { isOpen: boolean }) {
                 <Button
                     variant="ghost"
                     className="w-full justify-start gap-2 text-muted-foreground hover:text-foreground"
-                    onClick={() => { logout(); window.location.href = '/login'; }}
+                    onClick={() => setLogoutOpen(true)}
                 >
                     <LogOut className="h-4 w-4" />
                     Logout
                 </Button>
             </div>
+            <LogoutConfirmDialog open={logoutOpen} onOpenChange={setLogoutOpen} />
         </aside>
     );
 }

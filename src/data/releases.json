@@ -7,6 +7,11 @@
     "changes": [
       {
         "type": "fix",
+        "title": "Desktop IPC Handler Registration for Product Catalogue & Messaging",
+        "description": "Removed duplicate 'social:request' handler registrations in the desktop main process that interrupted Electron startup and prevented downstream catalogue, stock, and messaging channels (such as 'catalogue:listVariants') from registering."
+      },
+      {
+        "type": "fix",
         "title": "POS Refund Due Display, Bill Total Clarity & Cash Paid Auto-Sync",
         "description": "Fixed a bug where reducing a saved bill's net total displayed 'Refund Due ₹0' instead of the actual refund amount, kept 'Bill Total' visible in post-save edit mode, and automatically synced Cash Amount Paid when applying discounts unless manually overridden."
       },

@@ -31,6 +31,8 @@ export interface Invoice {
     paidAmount?: number;
     changeAmount?: number;
     status?: string;
+    refundedAmount?: number;
+    hasExchange?: boolean;
     cashierName?: string;
     payments?: InvoicePayment[];
     createdAt: string;
@@ -46,6 +48,8 @@ export interface InvoiceParams {
     page?: number;
     limit?: number;
     search?: string;
+    status?: 'COMPLETED' | 'VOIDED' | 'ALL';
+    paymentMethod?: string;
     startDate?: string; // ISO string
     endDate?: string;   // ISO string
 }

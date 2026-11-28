@@ -88,12 +88,17 @@ router.get('/', async (req, res) => {
 // Get sales summary (flexible date range)
 router.get('/summary', async (req, res) => {
     try {
-        const startDate = req.query.startDate ? new Date(req.query.startDate as string) : new Date();
-        const endDate = req.query.endDate ? new Date(req.query.endDate as string) : new Date();
+        const isAllTime = req.query.allTime === 'true';
+        const startDate = isAllTime
+            ? null
+            : (req.query.startDate ? new Date(req.query.startDate as string) : new Date());
+        const endDate = isAllTime
+            ? null
+            : (req.query.endDate ? new Date(req.query.endDate as string) : new Date());
 
-        // If no time specified, set to start/end of day
-        if (!req.query.startDate) startDate.setHours(0, 0, 0, 0);
-        if (!req.query.endDate) endDate.setHours(23, 59, 59, 999);
+        // If no time specified on non-AllTime default, set to start/end of today
+        if (startDate && !req.query.startDate) startDate.setHours(0, 0, 0, 0);
+        if (endDate && !req.query.endDate) endDate.setHours(23, 59, 59, 999);
 
         // Use aggregate — no need to load every sale row into memory
         const agg = await prisma.sale.aggregate({
@@ -125,9 +130,17 @@ router.get('/summary', async (req, res) => {
 // Get daily sales trend
 router.get('/daily', async (req, res) => {
     try {
-        // Default to last 30 days if not provided
-        const endDate = req.query.endDate ? new Date(req.query.endDate as string) : new Date();
-        const startDate = req.query.startDate ? new Date(req.query.startDate as string) : new Date(new Date().setDate(endDate.getDate() - 30));
+        const isAllTime = req.query.allTime === 'true';
+        const endDate = isAllTime
+            ? null
+            : (req.query.endDate ? new Date(req.query.endDate as string) : new Date());
+        const startDate = isAllTime
+            ? null
+            : (req.query.startDate
+                ? new Date(req.query.startDate as string)
+                : new Date(new Date().setDate((endDate as Date).getDate() - 30)));
+        const parsedOffset = req.query.timezoneOffset !== undefined ? parseInt(req.query.timezoneOffset as string, 10) : NaN;
+        const timezoneOffset = Number.isFinite(parsedOffset) ? parsedOffset : -330;
 
         const sales = await prisma.sale.findMany({
             where: {
@@ -142,7 +155,7 @@ router.get('/daily', async (req, res) => {
 
         sales.forEach(sale => {
             const effectiveDate = sale.actualSaleDate ?? sale.createdAt;
-            const date = new Date(effectiveDate.getTime() + 330 * 60 * 1000).toISOString().split('T')[0];
+            const date = new Date(effectiveDate.getTime() - (timezoneOffset * 60 * 1000)).toISOString().split('T')[0];
             if (!dailySales[date]) {
                 dailySales[date] = { date, sales: 0, orders: 0 };
             }
@@ -207,15 +220,19 @@ router.get('/hourly', async (req, res) => {
     }
 });
 
-// Get payment mode audit for today
+// Get payment mode audit for selected period
 router.get('/audit-payment-modes', async (req, res) => {
     try {
-        const startDate = req.query.startDate ? new Date(req.query.startDate as string) : new Date();
-        const endDate = req.query.endDate ? new Date(req.query.endDate as string) : new Date();
+        const isAllTime = req.query.allTime === 'true';
+        const startDate = isAllTime
+            ? null
+            : (req.query.startDate ? new Date(req.query.startDate as string) : new Date());
+        const endDate = isAllTime
+            ? null
+            : (req.query.endDate ? new Date(req.query.endDate as string) : new Date());
 
-        // If no time specified, set to start/end of day
-        if (!req.query.startDate) startDate.setHours(0, 0, 0, 0);
-        if (!req.query.endDate) endDate.setHours(23, 59, 59, 999);
+        if (startDate && !req.query.startDate) startDate.setHours(0, 0, 0, 0);
+        if (endDate && !req.query.endDate) endDate.setHours(23, 59, 59, 999);
 
         const sales = await prisma.sale.findMany({
             where: {
@@ -230,7 +247,8 @@ router.get('/audit-payment-modes', async (req, res) => {
                 createdAt: true,
                 payments: true
             },
-            orderBy: { createdAt: 'desc' }
+            orderBy: { createdAt: 'desc' },
+            take: isAllTime ? 200 : undefined
         });
 
         // Group by payment mode

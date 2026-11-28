@@ -54,7 +54,7 @@ export default function LoginPage() {
     };
 
     return (
-        <div className="fixed inset-0 w-full h-[100dvh] overflow-hidden overscroll-none touch-none flex items-center justify-center p-4 bg-gradient-to-br from-gray-50 via-blue-50/50 to-indigo-100/60 select-none">
+        <div className="fixed inset-0 w-full h-[100dvh] overflow-y-auto overscroll-contain flex items-center justify-center p-4 bg-gradient-to-br from-gray-50 via-blue-50/50 to-indigo-100/60 select-none">
             {/* Subtle Radial Dots Overlay like POS app */}
             <div 
                 className="absolute inset-0 opacity-[0.035] pointer-events-none" 
@@ -94,7 +94,7 @@ export default function LoginPage() {
 
                         <div className="space-y-1.5 sm:space-y-2">
                             <label className="block text-xs sm:text-sm font-semibold text-gray-700">
-                                Select User
+                                Username
                             </label>
                             <div className="relative">
                                 <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 sm:w-5 sm:h-5 text-gray-400 pointer-events-none" strokeWidth={2} />

@@ -168,39 +168,79 @@ export function NotificationBell() {
                                                 {notification.message}
                                             </p>
                                             <div className="flex items-center justify-between pt-1.5 gap-2">
-                                                {notification.type === 'product_added' ? (
-                                                    <Link
-                                                        to="/products"
-                                                        className="text-xs font-medium text-primary hover:underline flex items-center gap-1"
-                                                        onClick={() => setIsOpen(false)}
-                                                    >
-                                                        View Product
-                                                    </Link>
-                                                ) : notification.type === 'low_stock' ? (
-                                                    <Link
-                                                        to="/inventory"
-                                                        className="text-xs font-medium text-destructive hover:underline flex items-center gap-1"
-                                                        onClick={() => setIsOpen(false)}
-                                                    >
-                                                        View Inventory
-                                                    </Link>
-                                                ) : notification.referenceId ? (
-                                                    <Link
-                                                        to="/sales"
-                                                        className="text-xs font-medium text-primary hover:underline flex items-center gap-1"
-                                                        onClick={() => setIsOpen(false)}
-                                                    >
-                                                        View Bill
-                                                    </Link>
-                                                ) : (
-                                                    <Link
-                                                        to="/sales"
-                                                        className="text-xs font-medium text-muted-foreground hover:underline flex items-center gap-1"
-                                                        onClick={() => setIsOpen(false)}
-                                                    >
-                                                        Sales Activity
-                                                    </Link>
-                                                )}
+                                                {(() => {
+                                                    let parsedMeta: any = notification.metadata;
+                                                    if (typeof parsedMeta === 'string') {
+                                                        try { parsedMeta = JSON.parse(parsedMeta); } catch { parsedMeta = null; }
+                                                    }
+                                                    const billNo = parsedMeta?.billNo;
+
+                                                    if (notification.type === 'product_added') {
+                                                        return (
+                                                            <Link
+                                                                to="/products"
+                                                                className="text-xs font-medium text-primary hover:underline flex items-center gap-1"
+                                                                onClick={() => setIsOpen(false)}
+                                                            >
+                                                                View Product
+                                                            </Link>
+                                                        );
+                                                    }
+                                                    if (notification.type === 'low_stock') {
+                                                        return (
+                                                            <Link
+                                                                to="/inventory"
+                                                                className="text-xs font-medium text-destructive hover:underline flex items-center gap-1"
+                                                                onClick={() => setIsOpen(false)}
+                                                            >
+                                                                View Inventory
+                                                            </Link>
+                                                        );
+                                                    }
+                                                    if (notification.type === 'cash_drawer') {
+                                                        return (
+                                                            <Link
+                                                                to="/cash-drawer"
+                                                                className="text-xs font-medium text-primary hover:underline flex items-center gap-1"
+                                                                onClick={() => setIsOpen(false)}
+                                                            >
+                                                                View Cash Drawer
+                                                            </Link>
+                                                        );
+                                                    }
+                                                    if (notification.type === 'audit_alert') {
+                                                        return (
+                                                            <Link
+                                                                to="/activity"
+                                                                className="text-xs font-medium text-amber-600 hover:underline flex items-center gap-1"
+                                                                onClick={() => setIsOpen(false)}
+                                                            >
+                                                                View Logs
+                                                            </Link>
+                                                        );
+                                                    }
+                                                    if (billNo || notification.referenceId) {
+                                                        const target = billNo ? `/sales?billNo=${encodeURIComponent(String(billNo))}` : '/sales';
+                                                        return (
+                                                            <Link
+                                                                to={target}
+                                                                className="text-xs font-medium text-primary hover:underline flex items-center gap-1"
+                                                                onClick={() => setIsOpen(false)}
+                                                            >
+                                                                View Bill
+                                                            </Link>
+                                                        );
+                                                    }
+                                                    return (
+                                                        <Link
+                                                            to="/sales"
+                                                            className="text-xs font-medium text-muted-foreground hover:underline flex items-center gap-1"
+                                                            onClick={() => setIsOpen(false)}
+                                                        >
+                                                            Sales Activity
+                                                        </Link>
+                                                    );
+                                                })()}
                                                 {!notification.read && (
                                                     <Button
                                                         variant="ghost"

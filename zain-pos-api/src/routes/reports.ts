@@ -1,11 +1,33 @@
 import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, type AuthRequest } from '../middleware/auth';
+import { requireAnyPermission } from '../lib/rbac';
 
 const router = Router();
 const prisma = new PrismaClient();
 
 router.use(authMiddleware);
+router.use(async (req: AuthRequest, res, next) => {
+    if (req.path === '/shop-settings') return next();
+    if (req.path === '/gst') {
+        const actor = await requireAnyPermission(
+            req,
+            res,
+            (u) => Boolean(u.permViewGstReports || u.permViewReports),
+            'Missing permission to view GST reports'
+        );
+        if (!actor) return;
+        return next();
+    }
+    const actor = await requireAnyPermission(
+        req,
+        res,
+        (u) => Boolean(u.permViewReports || u.permViewGstReports || u.permViewInsights),
+        'Missing permission to view reports'
+    );
+    if (!actor) return;
+    return next();
+});
 
 const buildEffectiveSaleDateWhere = (startDate: Date | null, endDate?: Date | null) => {
     if (!startDate && !endDate) return undefined;
@@ -125,6 +147,26 @@ router.get('/performance', async (req, res) => {
     }
 });
 
+router.get('/shop-settings', async (_req, res) => {
+    try {
+        const setting = await prisma.setting.findUnique({ where: { key: 'SHOP_SETTINGS' } });
+        let parsed: any = {};
+        if (setting?.value) {
+            try { parsed = JSON.parse(setting.value); } catch { parsed = {}; }
+        }
+        res.json({
+            shopName: parsed.shopName || parsed.name || 'ZAIN GENTS PALACE',
+            address: parsed.address || '',
+            phone: parsed.phone || '',
+            gstin: parsed.gstin || '',
+            email: parsed.email || '',
+        });
+    } catch (error) {
+        console.error('Shop settings fetch error:', error);
+        res.status(500).json({ error: 'Failed to load shop settings' });
+    }
+});
+
 router.get('/gst', async (req, res) => {
     try {
         const startDate = req.query.startDate ? new Date(req.query.startDate as string) : new Date();
@@ -133,30 +175,54 @@ router.get('/gst', async (req, res) => {
         if (!req.query.startDate) startDate.setHours(0, 0, 0, 0);
         if (!req.query.endDate) endDate.setHours(23, 59, 59, 999);
 
-        const sales = await prisma.sale.findMany({
-            where: {
-                status: { in: ['COMPLETED', 'VOIDED'] },
-                ...(req.query.allTime === 'true' ? {} : buildEffectiveSaleDateWhere(startDate, endDate) || {})
-            },
-            include: {
-                items: {
-                    select: {
-                        productName: true,
-                        quantity: true,
-                        taxRate: true,
-                        taxAmount: true,
-                        total: true
-                    }
+        const isAllTime = req.query.allTime === 'true';
+        const round2 = (n: number) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+
+        const [sales, refunds] = await Promise.all([
+            prisma.sale.findMany({
+                where: {
+                    status: { in: ['COMPLETED', 'VOIDED'] },
+                    ...(isAllTime ? {} : buildEffectiveSaleDateWhere(startDate, endDate) || {})
                 },
-                payments: true
-            },
-            orderBy: { createdAt: 'asc' }
-        });
+                include: {
+                    items: {
+                        include: {
+                            variant: {
+                                select: {
+                                    product: { select: { hsn: true } }
+                                }
+                            }
+                        }
+                    },
+                    payments: true
+                },
+                orderBy: { createdAt: 'asc' }
+            }),
+            prisma.refund.findMany({
+                where: isAllTime ? {} : { refundDate: { gte: startDate, lte: endDate } },
+                include: {
+                    invoice: {
+                        select: {
+                            billNo: true,
+                            subtotal: true,
+                            discount: true,
+                            grandTotal: true,
+                            taxAmount: true,
+                            items: { select: { variantId: true, taxRate: true } }
+                        }
+                    },
+                    items: true,
+                    payments: true
+                },
+                orderBy: { refundDate: 'asc' }
+            })
+        ]);
 
         const summary = {
             count: 0,
             subtotal: 0,
             discount: 0,
+            netAmount: 0,
             taxableValue: 0,
             cgst: 0,
             sgst: 0,
@@ -171,6 +237,7 @@ router.get('/gst', async (req, res) => {
             billTo: string;
             subtotal: number;
             discount: number;
+            netAmount: number;
             taxableValue: number;
             cgst: number;
             sgst: number;
@@ -188,6 +255,42 @@ router.get('/gst', async (req, res) => {
             sgst: number;
             totalTax: number;
         }>();
+
+        const hsnMap = new Map<string, {
+            hsn: string;
+            taxRate: number;
+            quantity: number;
+            taxableValue: number;
+            cgst: number;
+            sgst: number;
+            totalTax: number;
+            totalAmount: number;
+        }>();
+
+        const ensureDaily = (dateKey: string) => {
+            if (!dailyMap.has(dateKey)) {
+                dailyMap.set(dateKey, {
+                    date: dateKey,
+                    bills: 0,
+                    billFrom: '',
+                    billTo: '',
+                    subtotal: 0,
+                    discount: 0,
+                    netAmount: 0,
+                    taxableValue: 0,
+                    cgst: 0,
+                    sgst: 0,
+                    totalTax: 0,
+                    grandTotal: 0,
+                    cash: 0,
+                    upi: 0,
+                    card: 0
+                });
+            }
+            return dailyMap.get(dateKey)!;
+        };
+
+        const completedSaleRows: any[] = [];
 
         for (const sale of sales) {
             if (sale.status === 'VOIDED') continue;
@@ -216,54 +319,38 @@ router.get('/gst', async (req, res) => {
             }
 
             const effectiveRatio = isReplacement ? (netFreshPaid / Math.max(sale.grandTotal, 0.01)) : 1;
-            const subtotal = parseFloat((sale.subtotal * effectiveRatio).toFixed(2));
-            const discount = parseFloat((sale.discount * effectiveRatio).toFixed(2));
-            const grandTotal = isReplacement ? netFreshPaid : sale.grandTotal;
-            const taxableValue = parseFloat((subtotal - discount).toFixed(2));
-            const totalTax = parseFloat((sale.taxAmount * effectiveRatio).toFixed(2));
-            const cgst = parseFloat((totalTax / 2).toFixed(2));
-            const sgst = parseFloat((totalTax / 2).toFixed(2));
+            const subtotal = round2(sale.subtotal * effectiveRatio);
+            const discount = round2(sale.discount * effectiveRatio);
+            const grandTotal = isReplacement ? round2(netFreshPaid) : round2(sale.grandTotal);
+            const netAmount = round2(subtotal - discount);
+            const totalTax = round2(sale.taxAmount * effectiveRatio);
+            const taxableValue = round2(netAmount - totalTax);
+            const cgst = round2(totalTax / 2);
+            const sgst = round2(totalTax - cgst);
 
             const effectiveDate = sale.actualSaleDate ?? sale.createdAt;
             const dateKey = effectiveDate.toISOString().split('T')[0];
 
             summary.count += 1;
-            summary.subtotal += subtotal;
-            summary.discount += discount;
-            summary.taxableValue += taxableValue;
-            summary.cgst += cgst;
-            summary.sgst += sgst;
-            summary.totalTax += totalTax;
-            summary.grandTotal += grandTotal;
+            summary.subtotal = round2(summary.subtotal + subtotal);
+            summary.discount = round2(summary.discount + discount);
+            summary.netAmount = round2(summary.netAmount + netAmount);
+            summary.taxableValue = round2(summary.taxableValue + taxableValue);
+            summary.cgst = round2(summary.cgst + cgst);
+            summary.sgst = round2(summary.sgst + sgst);
+            summary.totalTax = round2(summary.totalTax + totalTax);
+            summary.grandTotal = round2(summary.grandTotal + grandTotal);
 
-            if (!dailyMap.has(dateKey)) {
-                dailyMap.set(dateKey, {
-                    date: dateKey,
-                    bills: 0,
-                    billFrom: sale.billNo,
-                    billTo: sale.billNo,
-                    subtotal: 0,
-                    discount: 0,
-                    taxableValue: 0,
-                    cgst: 0,
-                    sgst: 0,
-                    totalTax: 0,
-                    grandTotal: 0,
-                    cash: 0,
-                    upi: 0,
-                    card: 0
-                });
-            }
-
-            const daily = dailyMap.get(dateKey)!;
+            const daily = ensureDaily(dateKey);
             daily.bills += 1;
-            daily.subtotal += subtotal;
-            daily.discount += discount;
-            daily.taxableValue += taxableValue;
-            daily.cgst += cgst;
-            daily.sgst += sgst;
-            daily.totalTax += totalTax;
-            daily.grandTotal += grandTotal;
+            daily.subtotal = round2(daily.subtotal + subtotal);
+            daily.discount = round2(daily.discount + discount);
+            daily.netAmount = round2(daily.netAmount + netAmount);
+            daily.taxableValue = round2(daily.taxableValue + taxableValue);
+            daily.cgst = round2(daily.cgst + cgst);
+            daily.sgst = round2(daily.sgst + sgst);
+            daily.totalTax = round2(daily.totalTax + totalTax);
+            daily.grandTotal = round2(daily.grandTotal + grandTotal);
 
             if (sale.billNo) {
                 if (!daily.billFrom || sale.billNo < daily.billFrom) daily.billFrom = sale.billNo;
@@ -271,71 +358,151 @@ router.get('/gst', async (req, res) => {
             }
 
             if (isReplacement) {
-                daily.cash += freshCash;
-                daily.upi += freshUpi;
-                daily.card += freshCard;
+                daily.cash = round2(daily.cash + freshCash);
+                daily.upi = round2(daily.upi + freshUpi);
+                daily.card = round2(daily.card + freshCard);
             } else if (sale.paymentMethod === 'SPLIT' && sale.payments && sale.payments.length > 0) {
                 for (const payment of sale.payments) {
                     const pMode = (payment.paymentMode || 'CASH').toUpperCase();
-                    if (pMode === 'CASH') daily.cash += payment.amount;
-                    else if (pMode === 'UPI') daily.upi += payment.amount;
-                    else if (pMode === 'CARD') daily.card += payment.amount;
+                    if (pMode === 'CASH') daily.cash = round2(daily.cash + payment.amount);
+                    else if (pMode === 'UPI') daily.upi = round2(daily.upi + payment.amount);
+                    else if (pMode === 'CARD') daily.card = round2(daily.card + payment.amount);
                 }
             } else if (sale.paymentMethod === 'CASH') {
-                daily.cash += sale.grandTotal;
+                daily.cash = round2(daily.cash + sale.grandTotal);
             } else if (sale.paymentMethod === 'UPI') {
-                daily.upi += sale.grandTotal;
+                daily.upi = round2(daily.upi + sale.grandTotal);
             } else if (sale.paymentMethod === 'CARD') {
-                daily.card += sale.grandTotal;
+                daily.card = round2(daily.card + sale.grandTotal);
             }
 
+            const billDiscountRatio = sale.subtotal > 0 ? Math.max(0, 1 - (sale.discount / sale.subtotal)) : 1;
             for (const item of sale.items) {
-                const rate = item.taxRate || 0;
-                const itemTotal = parseFloat((item.total * effectiveRatio).toFixed(2));
-                const itemTax = parseFloat((item.taxAmount * effectiveRatio).toFixed(2));
-                const itemTaxable = itemTotal - itemTax;
-                const halfTax = itemTax / 2;
+                const rate = Number(item.taxRate || 0);
+                const itemNet = round2(item.total * billDiscountRatio * effectiveRatio);
+                const itemTax = rate > 0 ? round2((itemNet * rate) / (100 + rate)) : 0;
+                const itemTaxable = round2(itemNet - itemTax);
+                const halfTax = round2(itemTax / 2);
+
                 if (!slabMap.has(rate)) {
-                    slabMap.set(rate, {
-                        rate,
+                    slabMap.set(rate, { rate, taxableValue: 0, cgst: 0, sgst: 0, totalTax: 0 });
+                }
+                const slab = slabMap.get(rate)!;
+                slab.taxableValue = round2(slab.taxableValue + itemTaxable);
+                slab.cgst = round2(slab.cgst + halfTax);
+                slab.sgst = round2(slab.sgst + (itemTax - halfTax));
+                slab.totalTax = round2(slab.totalTax + itemTax);
+
+                const hsnCode = (item.variant?.product?.hsn || 'N/A').trim() || 'N/A';
+                const hsnKey = `${hsnCode}__${rate}`;
+                if (!hsnMap.has(hsnKey)) {
+                    hsnMap.set(hsnKey, {
+                        hsn: hsnCode,
+                        taxRate: rate,
+                        quantity: 0,
                         taxableValue: 0,
                         cgst: 0,
                         sgst: 0,
-                        totalTax: 0
+                        totalTax: 0,
+                        totalAmount: 0
                     });
                 }
-                const slab = slabMap.get(rate)!;
-                slab.taxableValue += itemTaxable;
-                slab.cgst += halfTax;
-                slab.sgst += halfTax;
-                slab.totalTax += itemTax;
+                const hsnEntry = hsnMap.get(hsnKey)!;
+                hsnEntry.quantity += Number(item.quantity || 0);
+                hsnEntry.taxableValue = round2(hsnEntry.taxableValue + itemTaxable);
+                hsnEntry.cgst = round2(hsnEntry.cgst + halfTax);
+                hsnEntry.sgst = round2(hsnEntry.sgst + (itemTax - halfTax));
+                hsnEntry.totalTax = round2(hsnEntry.totalTax + itemTax);
+                hsnEntry.totalAmount = round2(hsnEntry.totalAmount + itemNet);
             }
-        }
 
-        const completedSales = sales.filter(s => s.status !== 'VOIDED');
-        const voidedSales = sales.filter(s => s.status === 'VOIDED');
-
-        res.json({
-            summary,
-            daily: Array.from(dailyMap.values()),
-            slabs: Array.from(slabMap.values()).sort((a, b) => a.rate - b.rate),
-            sales: completedSales.map((sale) => ({
+            completedSaleRows.push({
                 id: sale.id,
                 billNo: sale.billNo,
-                createdAt: sale.actualSaleDate ?? sale.createdAt,
+                createdAt: effectiveDate,
                 customerName: sale.customerName,
-                subtotal: sale.subtotal,
-                discount: sale.discount,
-                taxableValue: sale.subtotal - sale.discount,
-                cgst: sale.cgst,
-                sgst: sale.sgst,
-                totalTax: sale.taxAmount,
-                grandTotal: sale.grandTotal,
+                subtotal,
+                discount,
+                netAmount,
+                taxableValue,
+                cgst,
+                sgst,
+                totalTax,
+                grandTotal,
                 paymentMethod: sale.paymentMethod,
                 payments: sale.paymentMethod === 'SPLIT' && sale.payments?.length
                     ? sale.payments.map(p => ({ paymentMode: p.paymentMode, amount: p.amount }))
                     : undefined
-            })),
+            });
+        }
+
+        // Deduct refunds from net totals, daily collections, and tax slabs
+        let totalRefunded = 0;
+        const refundRows: any[] = [];
+        for (const refund of refunds) {
+            const amt = round2(Number(refund.totalRefundAmount || 0));
+            if (amt <= 0) continue;
+            totalRefunded = round2(totalRefunded + amt);
+
+            const origTotal = Number(refund.invoice?.grandTotal || 0);
+            const origTax = Number(refund.invoice?.taxAmount || 0);
+            const taxReversed = origTotal > 0
+                ? round2((amt / origTotal) * origTax)
+                : round2((amt * 5) / 105);
+            const taxableReversed = round2(amt - taxReversed);
+            const halfReversed = round2(taxReversed / 2);
+
+            summary.netAmount = round2(summary.netAmount - amt);
+            summary.grandTotal = round2(summary.grandTotal - amt);
+            summary.totalTax = round2(summary.totalTax - taxReversed);
+            summary.cgst = round2(summary.cgst - halfReversed);
+            summary.sgst = round2(summary.sgst - (taxReversed - halfReversed));
+            summary.taxableValue = round2(summary.taxableValue - taxableReversed);
+
+            const dateKey = refund.refundDate.toISOString().split('T')[0];
+            const daily = ensureDaily(dateKey);
+            daily.netAmount = round2(daily.netAmount - amt);
+            daily.grandTotal = round2(daily.grandTotal - amt);
+            daily.totalTax = round2(daily.totalTax - taxReversed);
+            daily.cgst = round2(daily.cgst - halfReversed);
+            daily.sgst = round2(daily.sgst - (taxReversed - halfReversed));
+            daily.taxableValue = round2(daily.taxableValue - taxableReversed);
+
+            for (const p of refund.payments || []) {
+                const mode = (p.paymentMode || '').toUpperCase();
+                if (mode === 'CASH') daily.cash = round2(daily.cash - p.amount);
+                else if (mode === 'UPI') daily.upi = round2(daily.upi - p.amount);
+                else if (mode === 'CARD') daily.card = round2(daily.card - p.amount);
+            }
+
+            const defaultRate = refund.invoice?.items?.[0]?.taxRate ?? 5;
+            if (slabMap.has(defaultRate)) {
+                const slab = slabMap.get(defaultRate)!;
+                slab.taxableValue = round2(slab.taxableValue - taxableReversed);
+                slab.cgst = round2(slab.cgst - halfReversed);
+                slab.sgst = round2(slab.sgst - (taxReversed - halfReversed));
+                slab.totalTax = round2(slab.totalTax - taxReversed);
+            }
+
+            refundRows.push({
+                id: refund.id,
+                billNo: refund.invoice?.billNo || '',
+                refundDate: refund.refundDate,
+                amount: amt,
+                reason: refund.reason,
+            });
+        }
+
+        const voidedSales = sales.filter(s => s.status === 'VOIDED');
+
+        res.json({
+            summary,
+            refundSummary: { count: refundRows.length, totalRefunded },
+            refunds: refundRows,
+            daily: Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
+            slabs: Array.from(slabMap.values()).sort((a, b) => a.rate - b.rate),
+            hsnSummary: Array.from(hsnMap.values()).sort((a, b) => a.hsn.localeCompare(b.hsn)),
+            sales: completedSaleRows,
             cancelledInvoices: voidedSales.map((sale) => ({
                 id: sale.id,
                 billNo: sale.billNo,

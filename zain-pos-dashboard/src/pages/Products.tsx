@@ -25,7 +25,6 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { productService, type ManagedProduct, type ProductCategory, type ProductVariantForm } from '@/features/products/services/product.service';
 import { formatCurrency } from '@/lib/format';
-import { isDemoModeEnabled } from '@/lib/demo';
 import { cn } from '@/lib/utils';
 
 const emptyVariant: ProductVariantForm = {
@@ -65,7 +64,6 @@ export default function ProductsPage() {
     async function loadData(query?: string) {
         try {
             setLoading(true);
-            if (isDemoModeEnabled()) return;
             const [productsData, categoriesData] = await Promise.all([
                 productService.getProducts(query),
                 productService.getCategories()
@@ -161,12 +159,10 @@ export default function ProductsPage() {
                         Manage your shop stock and items
                     </p>
                 </div>
-                {!isDemoModeEnabled() && (
-                    <Button onClick={openCreateModal} className="shrink-0">
-                        <Plus className="mr-2 h-4 w-4" />
-                        Add Product
-                    </Button>
-                )}
+                <Button onClick={openCreateModal} className="shrink-0">
+                    <Plus className="mr-2 h-4 w-4" />
+                    Add Product
+                </Button>
             </div>
 
             <Card>

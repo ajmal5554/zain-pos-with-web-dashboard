@@ -421,19 +421,21 @@ router.post('/sales', async (req, res) => {
             const prevSale = existingSalesMap.get(sale.id);
             const isNew = !prevSale;
             
-            // Voided check: either it's voided in this sync and wasn't voided before, OR it is a brand-new voided invoice synced for the first time
-            const isNowVoided = sale.status === 'VOIDED' && 
-                                (!prevSale || prevSale.status !== 'VOIDED') && 
-                                (sales.length === 1 || new Date(sale.updatedAt || sale.createdAt) > twentyFourHoursAgo);
+            // Voided check: either it's voided in this sync and wasn't voided before, OR it is a brand-new voided invoice synced for the first time (only within last 24h)
+            const isNowVoided = sale.status === 'VOIDED' &&
+                                !sale.isHistorical &&
+                                (!prevSale || prevSale.status !== 'VOIDED') &&
+                                new Date(sale.updatedAt || sale.createdAt) > twentyFourHoursAgo;
 
-            // Updated check: was COMPLETED, is still COMPLETED, but grandTotal, paymentMethod, or other key fields changed
-            const isUpdated = prevSale && 
-                              prevSale.status === 'COMPLETED' && 
-                              sale.status === 'COMPLETED' && 
+            // Updated check: was COMPLETED, is still COMPLETED, and grandTotal or paymentMethod changed within 24h
+            const isUpdated = prevSale &&
+                              !sale.isHistorical &&
+                              prevSale.status === 'COMPLETED' &&
+                              sale.status === 'COMPLETED' &&
                               (prevSale.grandTotal !== sale.grandTotal || prevSale.paymentMethod !== sale.paymentMethod) &&
-                              (sales.length === 1 || new Date(sale.updatedAt || sale.createdAt) > twentyFourHoursAgo);
+                              new Date(sale.updatedAt || sale.createdAt) > twentyFourHoursAgo;
 
-            if (isNew && sale.status === 'COMPLETED' && !sale.isHistorical && (sales.length === 1 || new Date(sale.createdAt) > twentyFourHoursAgo)) {
+            if (isNew && sale.status === 'COMPLETED' && !sale.isHistorical && new Date(sale.createdAt) > twentyFourHoursAgo) {
                 newSales.push(sale);
             } else if (isNowVoided) {
                 newlyVoided.push(sale);
@@ -562,6 +564,23 @@ router.post('/users', async (req, res) => {
             const isBcrypt = rawPassword.startsWith('$2a$') || rawPassword.startsWith('$2b$') || rawPassword.startsWith('$2y$');
             const passwordToStore = isBcrypt ? rawPassword : await bcrypt.hash(rawPassword, 10);
 
+            const permKeys = [
+                'permPrintSticker', 'permAddItem', 'permDeleteProduct', 'permVoidSale', 'permViewReports',
+                'permEditSettings', 'permManageProducts', 'permViewSales', 'permViewGstReports',
+                'permEditSales', 'permManageInventory', 'permManageUsers', 'permViewCostPrice',
+                'permChangePayment', 'permDeleteAudit', 'permBulkUpdate', 'permBackDateSale',
+                'permViewInsights', 'permManageCashDrawer'
+            ] as const;
+            const syncedPerms: Record<string, boolean | number> = {};
+            for (const key of permKeys) {
+                if (typeof user?.[key] === 'boolean') {
+                    syncedPerms[key] = user[key];
+                }
+            }
+            if (typeof user?.maxDiscount === 'number') {
+                syncedPerms.maxDiscount = user.maxDiscount;
+            }
+
             const existingUser = await prisma.user.findUnique({ where: { username } });
             if (existingUser) {
                 await prisma.user.update({
@@ -570,7 +589,8 @@ router.post('/users', async (req, res) => {
                         name: user.name || username,
                         role: user.role || 'CASHIER',
                         password: passwordToStore,
-                        isActive: user.isActive !== false
+                        isActive: user.isActive !== false,
+                        ...syncedPerms
                     }
                 });
             } else {
@@ -580,7 +600,8 @@ router.post('/users', async (req, res) => {
                         name: user.name || username,
                         role: user.role || 'CASHIER',
                         password: passwordToStore,
-                        isActive: user.isActive !== false
+                        isActive: user.isActive !== false,
+                        ...syncedPerms
                     }
                 });
             }
@@ -711,6 +732,25 @@ router.post('/inventory', async (req, res) => {
 
         console.log(`📦 Syncing ${products.length} products...`);
         const newProducts: any[] = [];
+        const lowStockAlerts: Array<{
+            variantId: string;
+            productName: string;
+            variantInfo: string;
+            stock: number;
+            minStock: number;
+        }> = [];
+
+        const incomingVariantIds = products
+            .flatMap((p: any) => (Array.isArray(p.variants) ? p.variants : []))
+            .map((v: any) => v.id)
+            .filter(Boolean);
+        const existingVariants = incomingVariantIds.length > 0
+            ? await prisma.productVariant.findMany({
+                where: { id: { in: incomingVariantIds } },
+                select: { id: true, stock: true, minStock: true }
+            })
+            : [];
+        const prevVariantMap = new Map(existingVariants.map(v => [v.id, v]));
 
         for (const p of products) {
             // 1. Sync Category
@@ -792,6 +832,25 @@ router.post('/inventory', async (req, res) => {
 
             // 3. Sync Variants
             for (const v of p.variants) {
+                const prevVariant = prevVariantMap.get(v.id);
+                const nextMinStock = Number(v.minStock ?? prevVariant?.minStock ?? 5);
+                const nextStock = Number(v.stock ?? 0);
+                if (
+                    prevVariant &&
+                    (v.isActive ?? true) &&
+                    prevVariant.stock > nextMinStock &&
+                    nextStock <= nextMinStock
+                ) {
+                    const variantLabel = [v.size, v.color].filter(Boolean).join(' / ');
+                    lowStockAlerts.push({
+                        variantId: v.id,
+                        productName: p.name,
+                        variantInfo: variantLabel,
+                        stock: nextStock,
+                        minStock: nextMinStock,
+                    });
+                }
+
                 await prisma.productVariant.upsert({
                     where: { id: v.id },
                     update: {
@@ -873,6 +932,29 @@ router.post('/inventory', async (req, res) => {
                     metadata: { count: newProducts.length }
                 });
                 console.log(`📱 Batch product added notification: ${newProducts.length} products`);
+            }
+
+            // Low Stock Alerts (triggered only when variant newly crosses below minStock)
+            if (lowStockAlerts.length >= 1 && lowStockAlerts.length <= 3) {
+                for (const alert of lowStockAlerts) {
+                    const vSuffix = alert.variantInfo ? ` (${alert.variantInfo})` : '';
+                    await notificationService.send({
+                        shopId,
+                        type: 'low_stock',
+                        title: 'Low Stock Alert',
+                        message: `${alert.productName}${vSuffix}: only ${alert.stock} left (Min: ${alert.minStock})`,
+                        referenceId: alert.variantId,
+                        metadata: alert
+                    });
+                }
+            } else if (lowStockAlerts.length > 3) {
+                await notificationService.send({
+                    shopId,
+                    type: 'low_stock',
+                    title: 'Low Stock Alert',
+                    message: `${lowStockAlerts.length} items dropped to low stock levels`,
+                    metadata: { count: lowStockAlerts.length, items: lowStockAlerts.slice(0, 5) }
+                });
             }
         } catch (notifErr) {
             console.error('Inventory notification trigger error:', notifErr);
@@ -1167,15 +1249,17 @@ router.post('/refunds', async (req, res) => {
                     });
 
                     // Send OS-level push notification
+                    const refundAmtNum = Number(refund.totalRefundAmount ?? refund.amount ?? 0);
                     await notificationService.send({
                         shopId,
                         type: 'invoice_updated',
-                        title: '↩️ Invoice Refunded',
-                        message: `Bill #${sale.billNo} - Refunded ₹${refund.totalRefundAmount.toFixed(2)}`,
+                        title: 'Invoice Refunded',
+                        message: `Bill #${sale.billNo} • Refunded ₹${refundAmtNum.toFixed(2)}`,
                         referenceId: sale.id,
                         metadata: {
                             billNo: sale.billNo,
-                            refundAmount: refund.totalRefundAmount,
+                            amount: sale.grandTotal,
+                            refundAmount: refundAmtNum,
                             reason: refund.reason
                         }
                     });
@@ -1271,13 +1355,40 @@ router.post('/audit', async (req, res) => {
         });
         const existingLogIds = new Set(existingLogs.map(l => l.id));
 
+        const newlyAddedLogs: any[] = [];
         const newlyAddedSecurityLogs: any[] = [];
+        const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-        // Security relevant actions pattern matching
+        // Actions that warrant dedicated security alerts (exclude SALE_VOID/REFUND/EXCHANGE/SALE_UPDATE already notified cleanly by their sync endpoints)
         const SECURITY_ACTIONS = [
-            'VOID', 'DELETE', 'REFUND', 'RETURN', 'OVERRIDE', 'ADJUSTMENT', 
+            'DELETE', 'OVERRIDE', 'ADJUSTMENT',
             'PASSWORD', 'PERMISSION', 'DRAWER', 'SHIFT', 'RECONCILIATION'
         ];
+
+        const formatAuditNotificationMessage = (userName: string, rawDetails: unknown): string => {
+            const text = String(rawDetails ?? '').trim();
+            if (!text) return `${userName} recorded an event`;
+            if (text.startsWith('{') || text.startsWith('[')) {
+                try {
+                    const parsed = JSON.parse(text);
+                    if (typeof parsed?.summary === 'string' && parsed.summary.trim()) {
+                        return `${userName}: ${parsed.summary.trim()}`;
+                    }
+                    if (typeof parsed?.details === 'string' && parsed.details.trim()) {
+                        return `${userName}: ${parsed.details.trim()}`;
+                    }
+                    if (typeof parsed?.reason === 'string' && parsed.reason.trim()) {
+                        return `${userName}: ${parsed.reason.trim()}`;
+                    }
+                    if (parsed?.billNo) {
+                        return `${userName} modified Bill #${parsed.billNo}`;
+                    }
+                } catch {
+                    // Fall through to raw text
+                }
+            }
+            return `${userName}: ${text}`;
+        };
 
         for (const log of logs) {
             let finalUserId: string | null = null;
@@ -1324,7 +1435,7 @@ router.post('/audit', async (req, res) => {
 
             const isNewLog = !existingLogIds.has(log.id);
 
-            await prisma.auditLog.upsert({
+            const createdRow = await prisma.auditLog.upsert({
                 where: { id: log.id },
                 update: {},
                 create: {
@@ -1333,54 +1444,58 @@ router.post('/audit', async (req, res) => {
                     details: log.details,
                     userId: finalUserId,
                     createdAt: new Date(log.createdAt)
+                },
+                include: {
+                    user: { select: { name: true, username: true, role: true } }
                 }
             });
 
             if (isNewLog) {
-                const isSecurityAction = SECURITY_ACTIONS.some(act => 
-                    log.action.toUpperCase().includes(act)
-                );
-                if (isSecurityAction) {
-                    newlyAddedSecurityLogs.push(log);
+                newlyAddedLogs.push(createdRow);
+                const isRecent = new Date(log.createdAt) > twentyFourHoursAgo;
+                const actionUpper = String(log.action || '').toUpperCase();
+                const isSecurityAction = SECURITY_ACTIONS.some(act => actionUpper.includes(act));
+                if (isSecurityAction && isRecent) {
+                    newlyAddedSecurityLogs.push({ ...log, user: createdRow.user || log.user });
                 }
             }
         }
 
         // Trigger notifications and sockets
-        if (newlyAddedSecurityLogs.length > 0) {
+        if (newlyAddedLogs.length > 0) {
             try {
                 const { getIO } = require('../socket');
                 const { notificationService } = require('../services/notificationService');
                 const io = getIO();
                 const shopId = getShopId();
 
-                // Emit live socket to refresh Activity Log page
+                // Emit full newly synced audit logs so Activity Log UI can prepend directly
                 io.to(`shop_${shopId}`).emit('audit:new', {
-                    count: newlyAddedSecurityLogs.length,
+                    count: newlyAddedLogs.length,
+                    logs: newlyAddedLogs,
                     timestamp: new Date()
                 });
 
                 for (const log of newlyAddedSecurityLogs) {
                     const userName = log.user?.name || 'Staff';
-                    // Format action name nicely (e.g. SALE_VOID -> Sale Void)
-                    const formattedAction = log.action
+                    const formattedAction = String(log.action || 'AUDIT')
                         .replace(/_/g, ' ')
                         .toLowerCase()
                         .replace(/\b\w/g, (c: string) => c.toUpperCase());
 
                     await notificationService.send({
                         shopId,
-                        type: 'invoice_deleted', // standard type for dashboard alerts
-                        title: `⚠️ ${formattedAction}`,
-                        message: `${userName}: ${log.details}`,
+                        type: 'audit_alert',
+                        title: `Security Alert: ${formattedAction}`,
+                        message: formatAuditNotificationMessage(userName, log.details),
                         referenceId: log.id,
                         metadata: {
                             action: log.action,
-                            details: log.details,
-                            userName
+                            userName,
+                            route: 'activity'
                         }
                     });
-                    console.log(`📱 Audit notification triggered: ${log.action} - ${log.details}`);
+                    console.log(`📱 Audit notification triggered: ${log.action}`);
                 }
             } catch (e) {
                 console.error("Audit log notification trigger error:", e);
@@ -1390,6 +1505,166 @@ router.post('/audit', async (req, res) => {
         res.json({ success: true, count: logs.length });
     } catch (error: any) {
         console.error('Audit Log Sync Error:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Sync cash registers and manual cash drawer transactions from Desktop POS
+router.post('/cash-drawer', async (req, res) => {
+    try {
+        const { registers } = req.body;
+        if (!Array.isArray(registers)) {
+            return res.status(400).json({ error: 'Invalid registers payload' });
+        }
+
+        const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+        const closedAlerts: Array<{
+            id: string;
+            date: string;
+            closingExpected: number;
+            closingActual: number;
+            difference: number;
+        }> = [];
+        let latestReg: { date: string; status: string; difference: number | null } | null = null;
+
+        for (const reg of registers) {
+            if (!reg?.id || !reg?.date) continue;
+
+            const prev = await prisma.cashRegister.findUnique({
+                where: { id: reg.id },
+                select: { status: true, closingActual: true }
+            });
+
+            const txs = Array.isArray(reg.transactions) ? reg.transactions : [];
+            const txIds = txs.map((t: any) => String(t.id)).filter(Boolean);
+
+            await prisma.$transaction(async (tx) => {
+                await tx.cashRegister.upsert({
+                    where: { id: reg.id },
+                    update: {
+                        date: String(reg.date),
+                        openedAt: reg.openedAt ? new Date(reg.openedAt) : new Date(),
+                        closedAt: reg.closedAt ? new Date(reg.closedAt) : null,
+                        openingFloat: Number(reg.openingFloat || 0),
+                        closingExpected: reg.closingExpected != null ? Number(reg.closingExpected) : null,
+                        closingActual: reg.closingActual != null ? Number(reg.closingActual) : null,
+                        difference: reg.difference != null ? Number(reg.difference) : null,
+                        status: String(reg.status || 'OPEN'),
+                        notes: reg.notes ? String(reg.notes) : null
+                    },
+                    create: {
+                        id: reg.id,
+                        date: String(reg.date),
+                        openedAt: reg.openedAt ? new Date(reg.openedAt) : new Date(),
+                        closedAt: reg.closedAt ? new Date(reg.closedAt) : null,
+                        openingFloat: Number(reg.openingFloat || 0),
+                        closingExpected: reg.closingExpected != null ? Number(reg.closingExpected) : null,
+                        closingActual: reg.closingActual != null ? Number(reg.closingActual) : null,
+                        difference: reg.difference != null ? Number(reg.difference) : null,
+                        status: String(reg.status || 'OPEN'),
+                        notes: reg.notes ? String(reg.notes) : null
+                    }
+                });
+
+                await tx.cashDrawerTx.deleteMany({
+                    where: {
+                        registerId: reg.id,
+                        ...(txIds.length > 0 ? { id: { notIn: txIds } } : {})
+                    }
+                });
+
+                for (const entry of txs) {
+                    if (!entry?.id) continue;
+                    await tx.cashDrawerTx.upsert({
+                        where: { id: String(entry.id) },
+                        update: {
+                            type: String(entry.type || 'CASH_OUT'),
+                            category: String(entry.category || 'EXPENSE'),
+                            amount: Number(entry.amount || 0),
+                            note: String(entry.note || ''),
+                            createdAt: entry.createdAt ? new Date(entry.createdAt) : new Date()
+                        },
+                        create: {
+                            id: String(entry.id),
+                            registerId: reg.id,
+                            type: String(entry.type || 'CASH_OUT'),
+                            category: String(entry.category || 'EXPENSE'),
+                            amount: Number(entry.amount || 0),
+                            note: String(entry.note || ''),
+                            createdAt: entry.createdAt ? new Date(entry.createdAt) : new Date()
+                        }
+                    });
+                }
+            });
+
+            if (!latestReg || String(reg.date) > latestReg.date) {
+                latestReg = {
+                    date: String(reg.date),
+                    status: String(reg.status || 'OPEN'),
+                    difference: reg.difference != null ? Number(reg.difference) : null
+                };
+            }
+
+            const closedDate = reg.closedAt ? new Date(reg.closedAt) : null;
+            const justClosed =
+                String(reg.status || '').toUpperCase() === 'CLOSED' &&
+                prev?.status !== 'CLOSED' &&
+                closedDate &&
+                closedDate > twentyFourHoursAgo;
+
+            if (justClosed) {
+                closedAlerts.push({
+                    id: String(reg.id),
+                    date: String(reg.date),
+                    closingExpected: Number(reg.closingExpected || 0),
+                    closingActual: Number(reg.closingActual || 0),
+                    difference: Number(reg.difference || 0)
+                });
+            }
+        }
+
+        if (registers.length > 0) {
+            try {
+                const { getIO } = require('../socket');
+                const { notificationService } = require('../services/notificationService');
+                const io = getIO();
+                const shopId = getShopId();
+
+                io.to(`shop_${shopId}`).emit('cash-drawer:updated', {
+                    count: registers.length,
+                    latestDate: latestReg?.date,
+                    latestStatus: latestReg?.status,
+                    timestamp: new Date()
+                });
+
+                for (const closed of closedAlerts) {
+                    const diffAbs = Math.abs(closed.difference);
+                    const diffLabel = diffAbs < 1
+                        ? 'Matched expected cash'
+                        : `${closed.difference > 0 ? 'Excess' : 'Shortage'} of ₹${diffAbs.toFixed(2)}`;
+
+                    await notificationService.send({
+                        shopId,
+                        type: 'cash_drawer',
+                        title: `Register Closed (${closed.date})`,
+                        message: `Actual ₹${closed.closingActual.toFixed(2)} vs Expected ₹${closed.closingExpected.toFixed(2)} — ${diffLabel}`,
+                        referenceId: closed.id,
+                        metadata: {
+                            registerId: closed.id,
+                            date: closed.date,
+                            difference: closed.difference,
+                            route: 'cash-drawer'
+                        }
+                    });
+                }
+            } catch (e) {
+                console.error('Cash drawer sync notification error:', e);
+            }
+        }
+
+        res.json({ success: true, count: registers.length });
+    } catch (error: any) {
+        console.error('Cash drawer sync error:', error);
         res.status(500).json({ error: error.message });
     }
 });

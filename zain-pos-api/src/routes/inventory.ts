@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { authMiddleware, type AuthRequest } from '../middleware/auth';
+import { getShopId } from '../lib/runtime';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -26,8 +27,11 @@ async function requireManageProducts(req: AuthRequest, res: any) {
 }
 
 // Get all products with variants and stock levels
-router.get('/products', async (req, res) => {
+router.get('/products', async (req: AuthRequest, res) => {
     try {
+        const actor = await getActor(req);
+        const canViewCost = Boolean(actor && (actor.role === 'ADMIN' || actor.permViewCostPrice));
+
         const products = await prisma.product.findMany({
             include: {
                 category: true,
@@ -50,6 +54,7 @@ router.get('/products', async (req, res) => {
                 id: `${product.id}-${variant.id}`,
                 name: product.name + (variant.size ? ` (${variant.size}${variant.color ? ` ${variant.color}` : ''})` : ''),
                 price: variant.sellingPrice,
+                ...(canViewCost ? { costPrice: variant.costPrice } : {}),
                 stock: variant.stock,
                 barcode: variant.barcode,
                 minStock: variant.minStock,
@@ -68,11 +73,11 @@ router.get('/products', async (req, res) => {
 // Get low stock product variants
 router.get('/low-stock', async (req, res) => {
     try {
-        const threshold = parseInt(req.query.threshold as string) || 5;
+        const explicitThreshold = req.query.threshold !== undefined ? parseInt(req.query.threshold as string, 10) : null;
 
         const variants = await prisma.productVariant.findMany({
             where: {
-                stock: { lte: threshold },
+                ...(explicitThreshold !== null && !isNaN(explicitThreshold) ? { stock: { lte: explicitThreshold } } : {}),
                 isActive: true,
                 product: { isActive: true }
             },
@@ -84,11 +89,18 @@ router.get('/low-stock', async (req, res) => {
             orderBy: { stock: 'asc' }
         });
 
-        const lowStock = variants.map(v => ({
+        const filteredVariants = explicitThreshold !== null && !isNaN(explicitThreshold)
+            ? variants
+            : variants.filter(v => v.stock <= (v.minStock ?? 5));
+
+        const lowStock = filteredVariants.map(v => ({
             id: `${v.product.id}-${v.id}`,
-            name: v.product.name + (v.size ? ` (${v.size})` : ''),
+            name: v.product.name + (v.size ? ` (${v.size}${v.color ? ` ${v.color}` : ''})` : ''),
             price: v.sellingPrice,
             stock: v.stock,
+            minStock: v.minStock,
+            barcode: v.barcode,
+            threshold: explicitThreshold !== null && !isNaN(explicitThreshold) ? explicitThreshold : v.minStock,
             category: v.product.category
         }));
 
@@ -199,7 +211,7 @@ router.post('/products', async (req: AuthRequest, res) => {
         const firstPrice = product.variants?.[0]?.sellingPrice ?? 0;
         const formattedPrice = firstPrice % 1 === 0 ? firstPrice.toFixed(0) : firstPrice.toFixed(2);
         await notificationService.send({
-            shopId: 'main-shop',
+            shopId: getShopId(),
             type: 'product_added',
             title: 'New Product Added',
             message: `${product.name} • ₹${formattedPrice}`,

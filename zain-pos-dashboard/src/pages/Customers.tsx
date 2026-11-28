@@ -43,6 +43,7 @@ import * as XLSX from 'xlsx';
 export default function CustomersPage() {
     const [page, setPage] = useState(1);
     const [search, setSearch] = useState('');
+    const [debouncedSearch, setDebouncedSearch] = useState('');
     const [data, setData] = useState<{ customers: Customer[]; total: number }>({ customers: [], total: 0 });
     const [stats, setStats] = useState<CustomerStats>({ total: 0, repeatBuyers: 0, totalRevenue: 0, gstinCount: 0 });
     const [loading, setLoading] = useState(true);
@@ -69,8 +70,15 @@ export default function CustomersPage() {
     const [isDeleting, setIsDeleting] = useState(false);
 
     useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedSearch(search);
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [search]);
+
+    useEffect(() => {
         void loadCustomers();
-    }, [page, search]);
+    }, [page, debouncedSearch]);
 
     useEffect(() => {
         void loadStats();
@@ -91,7 +99,7 @@ export default function CustomersPage() {
     async function loadCustomers() {
         try {
             setLoading(true);
-            const response = await customerService.getCustomers(page, 10, search);
+            const response = await customerService.getCustomers(page, 10, debouncedSearch);
             setData({ customers: response.customers, total: response.pagination.total });
         } catch (error: any) {
             toast.error('Failed to load customers');
@@ -182,24 +190,27 @@ export default function CustomersPage() {
         }
     }
 
-    function handleExportExcel() {
+    async function handleExportExcel() {
+        const toastId = toast.loading('Exporting customers...');
         try {
-            const exportData = data.customers.map(c => ({
+            const fullResponse = await customerService.getCustomers(1, 5000, debouncedSearch);
+            const rowsToExport = fullResponse.customers.length > 0 ? fullResponse.customers : data.customers;
+            const exportData = rowsToExport.map(c => ({
                 'Name': c.name,
                 'Phone': c.phone || '',
                 'Email': c.email || '',
                 'GSTIN': c.gstin || '',
                 'Address': c.address || '',
-                'Registered Date': c.createdAt ? new Date(c.createdAt).toLocaleDateString() : ''
+                'Registered Date': c.createdAt ? new Date(c.createdAt).toLocaleDateString('en-IN') : ''
             }));
 
             const ws = XLSX.utils.json_to_sheet(exportData);
             const wb = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(wb, ws, 'Customers');
             XLSX.writeFile(wb, `customers_${new Date().toISOString().slice(0, 10)}.xlsx`);
-            toast.success(`Exported ${exportData.length} customers to Excel`);
+            toast.success(`Exported ${exportData.length} customers to Excel`, { id: toastId });
         } catch (err: any) {
-            toast.error('Failed to export Excel: ' + err.message);
+            toast.error('Failed to export Excel: ' + (err?.message || 'Unknown error'), { id: toastId });
         }
     }
 

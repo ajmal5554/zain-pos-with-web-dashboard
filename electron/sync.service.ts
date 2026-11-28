@@ -435,6 +435,11 @@ class CloudSyncService {
                 refundsCount += unsyncedRefunds.length;
             }
 
+            // 7. Delta Sync: Cash Registers & Drawer Transactions
+            await this.syncCashDrawer(30).catch((err: any) =>
+                console.warn('Cash drawer sync skipped:', err?.message || err)
+            );
+
             const totalSynced = salesCount + productsCount + exchangesCount + refundsCount;
             const baseMessage = totalSynced === 0
                 ? 'All data is fully synchronized with cloud.'
@@ -532,6 +537,35 @@ class CloudSyncService {
             });
             return { success: true };
         } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    }
+
+    async syncCashDrawer(limit = 30) {
+        if (!this.apiUrl || !prisma) return { success: false, error: 'Sync not configured' };
+        try {
+            const registers: any[] = await prisma.$queryRawUnsafe(
+                `SELECT * FROM "CashRegister" ORDER BY date DESC, "openedAt" DESC LIMIT ?`,
+                limit
+            );
+            if (!registers.length) return { success: true, count: 0 };
+
+            const payload = await Promise.all(
+                registers.map(async (reg: any) => {
+                    const transactions: any[] = await prisma.$queryRawUnsafe(
+                        `SELECT * FROM "CashDrawerTx" WHERE "registerId" = ? ORDER BY "createdAt" ASC`,
+                        reg.id
+                    );
+                    return { ...reg, transactions };
+                })
+            );
+
+            await axios.post(`${this.apiUrl}/api/sync/cash-drawer`, { registers: payload }, {
+                headers: this.getSyncHeaders()
+            });
+            return { success: true, count: payload.length };
+        } catch (error: any) {
+            console.warn('Cash drawer sync failed:', error.message);
             return { success: false, error: error.message };
         }
     }
@@ -732,6 +766,10 @@ class CloudSyncService {
                     updateProgress(`Syncing inventory... ${syncedRecords}/${totalRecords}`);
                 }
             }
+
+            await this.syncCashDrawer(90).catch((err: any) =>
+                console.warn('Bulk cash drawer sync skipped:', err?.message || err)
+            );
 
             updateProgress(cataloguePending > 0 ? 'Sales sync complete; catalogue update pending.' : 'Bulk sync complete!');
             this.bulkSyncProgress = null;

@@ -1,10 +1,11 @@
 import api from '@/lib/api';
 
 export interface Product {
-    id: number;
+    id: string | number;
     name: string;
     description?: string;
     price: number;
+    costPrice?: number;
     stock: number;
     minStock: number;
     barcode: string;

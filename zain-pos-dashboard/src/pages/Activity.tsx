@@ -26,7 +26,6 @@ import {
     ArrowUpRight
 } from 'lucide-react';
 import api from '@/lib/api';
-import { demoActivityLogs, isDemoModeEnabled } from '@/lib/demo';
 import { 
     Card, 
     CardContent, 
@@ -557,11 +556,6 @@ export default function ActivityPage() {
     const fetchLogs = useCallback(async () => {
         setLoading(true);
         try {
-            if (isDemoModeEnabled()) {
-                setRawLogs(demoActivityLogs as AuditLog[]);
-                return;
-            }
-
             const response = await api.get('/activity', {
                 params: {
                     limit: 1000,
@@ -588,19 +582,34 @@ export default function ActivityPage() {
 
     // Socket listener for live updates
     useEffect(() => {
-        if (isDemoModeEnabled()) return;
-        const handleNewAudit = (newLog: AuditLog) => {
-            setRawLogs(prev => [newLog, ...prev]);
+        const handleNewAudit = (payload: any) => {
+            const incomingLogs: AuditLog[] = Array.isArray(payload?.logs)
+                ? payload.logs
+                : (payload?.id ? [payload as AuditLog] : []);
+
+            if (incomingLogs.length > 0) {
+                setRawLogs(prev => {
+                    const existingIds = new Set(prev.map(l => l.id));
+                    const fresh = incomingLogs.filter(l => l?.id && !existingIds.has(l.id));
+                    return fresh.length > 0 ? [...fresh, ...prev] : prev;
+                });
+            } else {
+                void fetchLogs();
+            }
+        };
+
+        const handleSaleRefresh = () => {
+            void fetchLogs();
         };
 
         socket.on('audit:new', handleNewAudit);
-        socket.on('sale:voided', () => void fetchLogs());
-        socket.on('sale:updated', () => void fetchLogs());
+        socket.on('sale:voided', handleSaleRefresh);
+        socket.on('sale:updated', handleSaleRefresh);
 
         return () => {
             socket.off('audit:new', handleNewAudit);
-            socket.off('sale:voided');
-            socket.off('sale:updated');
+            socket.off('sale:voided', handleSaleRefresh);
+            socket.off('sale:updated', handleSaleRefresh);
         };
     }, [fetchLogs]);
 
@@ -622,10 +631,14 @@ export default function ActivityPage() {
                 return { start: startOfMonth(now), end: endOfMonth(now) };
             case 'CUSTOM':
                 if (customStartDate && customEndDate) {
-                    return {
-                        start: startOfDay(new Date(customStartDate)),
-                        end: endOfDay(new Date(customEndDate))
-                    };
+                    const [sy, sm, sd] = customStartDate.split('-').map(Number);
+                    const [ey, em, ed] = customEndDate.split('-').map(Number);
+                    if (sy && sm && sd && ey && em && ed) {
+                        return {
+                            start: startOfDay(new Date(sy, sm - 1, sd)),
+                            end: endOfDay(new Date(ey, em - 1, ed))
+                        };
+                    }
                 }
                 return null;
             case 'ALL_TIME':
@@ -741,13 +754,16 @@ export default function ActivityPage() {
             ];
         });
 
-        const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-        const encodedUri = encodeURI(csvContent);
+        const csvString = [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+        const blob = new Blob(['\uFEFF' + csvString], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
-        link.setAttribute('href', encodedUri);
+        link.setAttribute('href', url);
         link.setAttribute('download', `activity_log_${format(new Date(), 'yyyy-MM-dd')}.csv`);
         document.body.appendChild(link);
         link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
         document.body.removeChild(link);
         toast.success(`Exported ${filteredLogs.length} activity records`);
     };

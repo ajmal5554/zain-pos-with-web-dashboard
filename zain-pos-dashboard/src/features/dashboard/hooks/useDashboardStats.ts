@@ -4,7 +4,6 @@ import { useSocket } from '@/hooks/useSocket';
 import { useDateFilter } from '@/contexts/DateFilterContext';
 import { socket } from '@/lib/socket';
 import { toast } from 'react-hot-toast';
-import { demoDashboardStats, isDemoModeEnabled } from '@/lib/demo';
 
 export function useDashboardStats() {
     const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -23,12 +22,10 @@ export function useDashboardStats() {
         setError(null);
 
         try {
-            if (isDemoModeEnabled()) {
-                setStats(demoDashboardStats);
-                return;
-            }
-
-            const data = await dashboardService.getStats(dateRange.startDate!, dateRange.endDate!);
+            const data = await dashboardService.getStats(
+                dateRange.startDate ?? undefined,
+                dateRange.endDate ?? undefined
+            );
             if (request !== requestRef.current) return;
             setStats(data);
         } catch (err: any) {
@@ -52,7 +49,7 @@ export function useDashboardStats() {
     }, [fetchStats, dateRange.startDate, dateRange.endDate]);
 
     useEffect(() => {
-        if (isDemoModeEnabled() || !isConnected) return;
+        if (!isConnected) return;
 
         function onSaleBatch(data: { count?: number }) {
             latestFetchRef.current();

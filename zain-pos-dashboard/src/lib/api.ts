@@ -1,6 +1,5 @@
 import axios from 'axios';
 import { API_URL } from './config';
-import { DEMO_MODE_KEY } from './demo';
 
 const api = axios.create({
     baseURL: `${API_URL}/api`,
@@ -23,7 +22,7 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
     (response) => response,
     (error) => {
-        if (error.response?.status === 401 && localStorage.getItem(DEMO_MODE_KEY) !== 'true' && error.config?.url !== '/auth/login') {
+        if (error.response?.status === 401 && error.config?.url !== '/auth/login') {
             localStorage.removeItem('token');
             localStorage.removeItem('user');
             if (window.location.pathname !== '/login') window.location.replace('/login');

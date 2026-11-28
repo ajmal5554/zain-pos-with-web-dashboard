@@ -37,6 +37,7 @@ model User {
   permBulkUpdate      Boolean @default(false)
   permBackDateSale    Boolean @default(false)
   permViewInsights    Boolean @default(false)
+  permManageCashDrawer Boolean @default(true)
   maxDiscount         Float   @default(0.0)
 
   createdAt DateTime @default(now())
@@ -439,4 +440,35 @@ model SocialMediaAsset {
 
   @@index([postId, sortOrder])
   @@map("social_media_assets")
+}
+
+// Cash Drawer / Daily Register Reconciliation (synced from Desktop POS)
+model CashRegister {
+  id              String         @id @default(uuid())
+  date            String         // Local YYYY-MM-DD (IST)
+  openedAt        DateTime       @default(now())
+  closedAt        DateTime?
+  openingFloat    Float          @default(0.0)
+  closingExpected Float?
+  closingActual   Float?
+  difference      Float?         // closingActual - closingExpected
+  status          String         @default("OPEN") // "OPEN" | "CLOSED"
+  notes           String?
+  transactions    CashDrawerTx[]
+
+  @@index([date])
+  @@index([status])
+}
+
+model CashDrawerTx {
+  id         String       @id @default(uuid())
+  registerId String
+  register   CashRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  type       String       // "CASH_OUT" | "CASH_IN"
+  category   String       // "OWNER_WITHDRAWAL" | "FREIGHT" | "MUNICIPALITY" | "EXPENSE" | "CHANGE_FLOAT" | "TOP_UP"
+  amount     Float
+  note       String
+  createdAt  DateTime     @default(now())
+
+  @@index([registerId])
 }

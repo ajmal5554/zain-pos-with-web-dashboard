@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { inventoryService, type Product } from '../services/inventory.service';
-import { demoProducts, isDemoModeEnabled } from '@/lib/demo';
 
 export function useInventoryMetrics() {
     const [products, setProducts] = useState<Product[]>([]);
@@ -10,6 +9,7 @@ export function useInventoryMetrics() {
     // Derived state
     const [metrics, setMetrics] = useState({
         totalValue: 0,
+        totalCostValue: null as number | null,
         lowStockCount: 0,
         outOfStockCount: 0,
         totalItems: 0,
@@ -24,12 +24,14 @@ export function useInventoryMetrics() {
         try {
             setLoading(true);
             setError(null);
-            const data = isDemoModeEnabled()
-                ? demoProducts
-                : await inventoryService.getProducts();
+            const data: Product[] = await inventoryService.getProducts();
 
-            // Calculate metrics
-            const totalValue = data.reduce((sum: number, p: Product) => sum + (p.price * p.stock), 0);
+            // Calculate retail & cost metrics (ignore negative stock in valuation totals)
+            const totalValue = data.reduce((sum: number, p: Product) => sum + (p.price * Math.max(0, p.stock)), 0);
+            const hasCostAccess = data.some((p) => typeof p.costPrice === 'number');
+            const totalCostValue = hasCostAccess
+                ? data.reduce((sum: number, p: Product) => sum + ((p.costPrice ?? 0) * Math.max(0, p.stock)), 0)
+                : null;
             const lowStockCount = data.filter((p: Product) => p.stock > 0 && p.stock <= p.minStock).length;
             const outOfStockCount = data.filter((p: Product) => p.stock <= 0).length;
             const healthyStockCount = data.length - lowStockCount - outOfStockCount;
@@ -37,6 +39,7 @@ export function useInventoryMetrics() {
             setProducts(data);
             setMetrics({
                 totalValue,
+                totalCostValue,
                 lowStockCount,
                 outOfStockCount,
                 totalItems: data.length,

@@ -11,7 +11,6 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { adminService, type AdminSetting } from '@/features/admin/services/admin.service';
-import { isDemoModeEnabled, demoSettings } from '@/lib/demo';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 
@@ -58,11 +57,6 @@ export default function SettingsPage() {
     async function loadSettings() {
         try {
             setLoading(true);
-            if (isDemoModeEnabled()) {
-                setSettings(demoSettings);
-                setDrafts(Object.fromEntries(demoSettings.map((s) => [s.key, s.value])));
-                return;
-            }
             const data = await adminService.getSettings([...editableKeys]);
             setSettings(data);
             setDrafts(Object.fromEntries(data.map((setting) => [setting.key, setting.value])));
@@ -76,10 +70,6 @@ export default function SettingsPage() {
     const settingsMap = useMemo(() => new Map(settings.map((setting) => [setting.key, setting])), [settings]);
 
     async function saveSetting(key: string) {
-        if (isDemoModeEnabled()) {
-            toast.success('Simulation: Setting saved locally.');
-            return;
-        }
         try {
             setSavingKey(key);
             const updated = await adminService.setSetting(key, drafts[key] ?? '');

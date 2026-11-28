@@ -1,55 +1,67 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import api from '../lib/api';
-import { DEMO_MODE_KEY, DEMO_TOKEN } from '@/lib/demo';
 
-interface User {
+export interface User {
     id: string;
     username: string;
     name: string;
     role: string;
+    permPrintSticker?: boolean;
+    permAddItem?: boolean;
+    permDeleteProduct?: boolean;
+    permVoidSale?: boolean;
+    permViewReports?: boolean;
+    permEditSettings?: boolean;
+    permManageProducts?: boolean;
+    permViewSales?: boolean;
+    permViewGstReports?: boolean;
+    permEditSales?: boolean;
+    permManageInventory?: boolean;
+    permManageUsers?: boolean;
+    permViewCostPrice?: boolean;
+    permChangePayment?: boolean;
+    permDeleteAudit?: boolean;
+    permBulkUpdate?: boolean;
+    permBackDateSale?: boolean;
+    permViewInsights?: boolean;
+    permManageCashDrawer?: boolean;
+    maxDiscount?: number;
 }
 
 interface AuthContextType {
     user: User | null;
     token: string | null;
     login: (username: string, password: string) => Promise<boolean>;
-    enterDemoMode: () => void;
     logout: () => void;
     isLoading: boolean;
-    isDemoMode: boolean;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const DEMO_USER: User = {
-    id: 'demo-user',
-    username: 'demo',
-    name: 'Demo Admin',
-    role: 'ADMIN'
-};
 export function AuthProvider({ children }: { children: ReactNode }) {
     const [user, setUser] = useState<User | null>(null);
     const [token, setToken] = useState<string | null>(null);
     const [isLoading, setIsLoading] = useState(true);
-    const [isDemoMode, setIsDemoMode] = useState(false);
 
     useEffect(() => {
-        const demoMode = localStorage.getItem(DEMO_MODE_KEY) === 'true';
+        let active = true;
         const savedToken = localStorage.getItem('token');
         const savedUser = localStorage.getItem('user');
-
-        if (demoMode) {
-            setUser(DEMO_USER);
-            setToken(DEMO_TOKEN);
-            setIsDemoMode(true);
-            setIsLoading(false);
-            return;
-        }
 
         if (savedToken && savedUser) {
             try {
                 setUser(JSON.parse(savedUser));
                 setToken(savedToken);
+                // Refresh latest permissions & active status silently
+                api.get<{ user: User }>('/auth/me')
+                    .then((res) => {
+                        if (!active || !res.data?.user) return;
+                        setUser(res.data.user);
+                        localStorage.setItem('user', JSON.stringify(res.data.user));
+                    })
+                    .catch(() => {
+                        // 401 is handled by api interceptor
+                    });
             } catch (e) {
                 console.error('Failed to parse saved user', e);
                 localStorage.removeItem('user');
@@ -57,41 +69,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
         }
         setIsLoading(false);
+        return () => { active = false; };
     }, []);
 
     const login = async (username: string, password: string) => {
         const response = await api.post('/auth/login', { username, password });
-        const { token, user } = response.data;
- 
-        localStorage.setItem('token', token);
-        localStorage.setItem('user', JSON.stringify(user));
-        setUser(user);
-        setToken(token);
-        setIsDemoMode(false);
-        localStorage.removeItem(DEMO_MODE_KEY);
-        return true;
-    };
+        const { token: nextToken, user: nextUser } = response.data;
 
-    const enterDemoMode = () => {
-        localStorage.setItem(DEMO_MODE_KEY, 'true');
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        setUser(DEMO_USER);
-        setToken(DEMO_TOKEN);
-        setIsDemoMode(true);
+        localStorage.setItem('token', nextToken);
+        localStorage.setItem('user', JSON.stringify(nextUser));
+        setUser(nextUser);
+        setToken(nextToken);
+        return true;
     };
 
     const logout = () => {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
-        localStorage.removeItem(DEMO_MODE_KEY);
         setUser(null);
         setToken(null);
-        setIsDemoMode(false);
     };
 
     return (
-        <AuthContext.Provider value={{ user, token, login, enterDemoMode, logout, isLoading, isDemoMode }}>
+        <AuthContext.Provider value={{ user, token, login, logout, isLoading }}>
             {children}
         </AuthContext.Provider>
     );

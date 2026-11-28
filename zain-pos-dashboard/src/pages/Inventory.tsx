@@ -29,7 +29,8 @@ export default function Inventory() {
 
     const filteredProducts = products.filter((product) =>
         product.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        product.barcode?.toLowerCase().includes(searchTerm.toLowerCase())
+        product.barcode?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        product.category?.name?.toLowerCase().includes(searchTerm.toLowerCase())
     );
 
     return (
@@ -45,7 +46,13 @@ export default function Inventory() {
 
             {error && <div role="alert" className="rounded-md border border-destructive p-4 text-destructive">{error} <button className="underline font-semibold" onClick={() => void refresh()}>Retry</button></div>}
             {!error && <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <StatCard title="Total Stock Value" value={formatCurrency(metrics.totalValue)} icon={<DollarSign className="h-4 w-4" />} loading={loading} />
+                <StatCard
+                    title="Total Retail Value"
+                    value={formatCurrency(metrics.totalValue)}
+                    subtitle={metrics.totalCostValue !== null ? `Cost: ${formatCurrency(metrics.totalCostValue)}` : 'At selling price'}
+                    icon={<DollarSign className="h-4 w-4" />}
+                    loading={loading}
+                />
                 <StatCard title="Low Stock Items" value={metrics.lowStockCount} icon={<AlertTriangle className="h-4 w-4" />} loading={loading} />
                 <StatCard title="Out of Stock" value={metrics.outOfStockCount} icon={<TrendingDown className="h-4 w-4" />} loading={loading} />
                 <StatCard title="Product Types" value={metrics.totalItems} icon={<Layers className="h-4 w-4" />} loading={loading} />
