@@ -579,7 +579,7 @@ export const SocialAutoPostTab: React.FC = () => {
                                 <div className="font-bold text-gray-700 dark:text-gray-300">Gemini Vision AI</div>
                                 <div className={testResult.gemini?.connected ? 'text-emerald-600 font-semibold' : 'text-amber-600'}>
                                     {testResult.gemini?.connected
-                                        ? `✓ Working (${testResult.gemini.model || 'gemini-2.5-flash'})`
+                                        ? `✓ Working (${testResult.gemini.model || 'gemini-3.8-flash'})`
                                         : `✗ ${testResult.gemini?.error || 'Not configured'}`}
                                 </div>
                             </div>

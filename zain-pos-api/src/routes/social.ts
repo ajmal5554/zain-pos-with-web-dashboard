@@ -11,7 +11,7 @@ import {
     processDueSocialPosts,
     publishSocialQueueItem,
 } from '../services/socialPublisher';
-import { analyzePhotosAndWriteCaption } from '../services/socialAiManager';
+import { analyzePhotosAndWriteCaption, testGeminiConnection } from '../services/socialAiManager';
 import { reconcileDeletedSocialPosts, sendCommentReply, syncAllPostInsights } from '../services/socialInsights';
 
 const router = express.Router();
@@ -171,7 +171,7 @@ router.post('/test-connection', requireSyncOrJwtAuth, async (req, res) => {
             return res.status(400).json({ success: false, error: 'Please paste a Meta Access Token or Gemini API Key first.' });
         }
 
-        const [fbRes, igRes, geminiRes] = await Promise.all([
+        const [fbRes, igRes, geminiStatus] = await Promise.all([
             token
                 ? fetch(`https://graph.facebook.com/v22.0/${encodeURIComponent(fbPageId)}?fields=id,name`, {
                       headers: { Authorization: `Bearer ${token}` },
@@ -183,22 +183,12 @@ router.post('/test-connection', requireSyncOrJwtAuth, async (req, res) => {
                   }).then(async (r) => ({ ok: r.ok, data: (await r.json().catch(() => ({}))) as any }))
                 : Promise.resolve(null),
             geminiKey
-                ? fetch(
-                      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-                      {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({
-                              contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
-                              generationConfig: { maxOutputTokens: 5 },
-                          }),
-                      }
-                  ).then(async (r) => ({ ok: r.ok, data: (await r.json().catch(() => ({}))) as any }))
-                : Promise.resolve(null),
+                ? testGeminiConnection(geminiKey)
+                : Promise.resolve({ connected: false, error: 'Not configured' }),
         ]);
 
         const metaOk = Boolean(fbRes?.ok && igRes?.ok);
-        const geminiOk = !geminiKey || Boolean(geminiRes?.ok);
+        const geminiOk = !geminiKey || Boolean(geminiStatus.connected);
 
         res.json({
             success: (token ? metaOk : true) && geminiOk,
@@ -213,15 +203,7 @@ router.post('/test-connection', requireSyncOrJwtAuth, async (req, res) => {
                         ? { connected: true, username: igRes.data?.username, id: igRes.data?.id }
                         : { connected: false, error: igRes.data?.error?.message || 'Permission missing' }
                     : { connected: false, error: 'Not configured' },
-                gemini: geminiRes
-                    ? geminiRes.ok
-                        ? {
-                              connected: true,
-                              model: 'gemini-2.5-flash',
-                              reply: String(geminiRes.data?.candidates?.[0]?.content?.parts?.[0]?.text || 'OK').trim(),
-                          }
-                        : { connected: false, error: geminiRes.data?.error?.message || 'Invalid Gemini API key' }
-                    : { connected: false, error: 'Not configured' },
+                gemini: geminiStatus,
             },
         });
     } catch (err: any) {

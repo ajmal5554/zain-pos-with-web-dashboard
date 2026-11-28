@@ -243,6 +243,45 @@ test('draftOrClassifyComment handles fallback buying inquiries cleanly without G
     assert.ok(res.replyText.includes('wa.me/919037106449'));
 });
 
+test('testGeminiConnection uses gemini-3.8-flash and auto-discovers active Flash model if deprecated', async () => {
+    assert.equal(aiManagerMod.DEFAULT_GEMINI_MODEL, 'gemini-3.8-flash');
+
+    const requestedUrls = [];
+    const mockFetch = async (url) => {
+        requestedUrls.push(String(url));
+        if (requestedUrls.length === 1) {
+            return {
+                ok: false,
+                status: 404,
+                json: async () => ({ error: { message: 'Model deprecated, update your code' } }),
+            };
+        }
+        if (String(url).includes('/v1beta/models?key=')) {
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    models: [
+                        { name: 'models/gemini-3.9-flash', supportedGenerationMethods: ['generateContent'] },
+                    ],
+                }),
+            };
+        }
+        return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+                candidates: [{ content: { parts: [{ text: 'OK' }] } }],
+            }),
+        };
+    };
+
+    const res = await aiManagerMod.testGeminiConnection('AIzaTest', mockFetch);
+    assert.equal(res.connected, true);
+    assert.equal(res.model, 'gemini-3.9-flash');
+    assert.ok(requestedUrls[0].includes('models/gemini-3.8-flash:generateContent'));
+});
+
 test('fetchInstagramMediaMetrics & reconcileDeletedSocialPosts detect posts deleted on Instagram/Facebook', async () => {
     const mockDeletedFetch = async () => ({
         ok: false,

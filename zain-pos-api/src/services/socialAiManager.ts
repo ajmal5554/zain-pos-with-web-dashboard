@@ -43,31 +43,113 @@ function parseGeminiJson<T>(rawText: string): T {
     return JSON.parse(cleaned) as T;
 }
 
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+
+async function discoverLatestFlashModel(apiKey: string, fetcher: typeof fetch = fetch): Promise<string | null> {
+    try {
+        const res = await fetcher(
+            `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+        );
+        if (!res.ok) return null;
+        const data: any = await res.json().catch(() => ({}));
+        const models: Array<{ name?: string; supportedGenerationMethods?: string[] }> = Array.isArray(data?.models)
+            ? data.models
+            : [];
+        const flashCandidates = models
+            .filter(
+                (m) =>
+                    typeof m.name === 'string' &&
+                    m.name.includes('flash') &&
+                    !m.name.includes('lite') &&
+                    Array.isArray(m.supportedGenerationMethods) &&
+                    m.supportedGenerationMethods.includes('generateContent')
+            )
+            .map((m) => String(m.name).replace(/^models\//, ''))
+            .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+        return flashCandidates[0] || null;
+    } catch {
+        return null;
+    }
+}
+
+async function callGeminiGenerate(
+    apiKey: string,
+    payload: Record<string, any>,
+    fetcher: typeof fetch = fetch
+): Promise<{ model: string; data: any }> {
+    const attemptRequest = async (model: string) => {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const res = await fetcher(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const data: any = await res.json().catch(() => ({}));
+        return { res, data, model };
+    };
+
+    let attempt = await attemptRequest(DEFAULT_GEMINI_MODEL);
+    if (!attempt.res.ok) {
+        const errMsg = String(attempt.data?.error?.message || '').toLowerCase();
+        const shouldAutoDiscover =
+            attempt.res.status === 404 ||
+            errMsg.includes('update your code') ||
+            errMsg.includes('no longer available') ||
+            errMsg.includes('deprecated') ||
+            errMsg.includes('not found');
+
+        if (shouldAutoDiscover) {
+            const discovered = await discoverLatestFlashModel(apiKey, fetcher);
+            if (discovered && discovered !== DEFAULT_GEMINI_MODEL) {
+                attempt = await attemptRequest(discovered);
+            }
+        }
+    }
+
+    if (!attempt.res.ok) {
+        const msg = attempt.data?.error?.message || `Gemini API HTTP ${attempt.res.status}`;
+        throw new Error(msg);
+    }
+
+    return { model: attempt.model, data: attempt.data };
+}
+
+export async function testGeminiConnection(
+    apiKey: string,
+    fetcher: typeof fetch = fetch
+): Promise<{ connected: boolean; model?: string; reply?: string; error?: string }> {
+    try {
+        const { model, data } = await callGeminiGenerate(
+            apiKey,
+            {
+                contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
+                generationConfig: { maxOutputTokens: 5 },
+            },
+            fetcher
+        );
+        const reply = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || 'OK').trim();
+        return { connected: true, model, reply };
+    } catch (err: any) {
+        return { connected: false, error: err?.message || 'Invalid Gemini API key' };
+    }
+}
+
 async function callGeminiJson<T>(
     apiKey: string,
     parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>,
     fetcher: typeof fetch = fetch
 ): Promise<T> {
-    const model = 'gemini-2.5-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-    const res = await fetcher(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+    const { data } = await callGeminiGenerate(
+        apiKey,
+        {
             contents: [{ role: 'user', parts }],
             generationConfig: {
                 temperature: 0.85,
                 responseMimeType: 'application/json',
             },
-        }),
-    });
-
-    const data: any = await res.json().catch(() => ({}));
-    if (!res.ok) {
-        const msg = data?.error?.message || `Gemini API HTTP ${res.status}`;
-        throw new Error(msg);
-    }
+        },
+        fetcher
+    );
 
     const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!text) {

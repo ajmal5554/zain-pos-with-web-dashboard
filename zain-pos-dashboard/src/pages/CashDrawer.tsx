@@ -12,7 +12,7 @@ import {
     Receipt,
     Scale,
     Unlock,
-    Vault,
+    Wallet,
     Eye
 } from 'lucide-react';
 import { StatCard } from '@/components/shared/StatCard';
@@ -198,7 +198,7 @@ export default function CashDrawerPage() {
                     subtitle={isClosed && activeReg?.closingActual != null
                         ? `Counted: ${formatCurrency(activeReg.closingActual)}`
                         : 'Opening + Net Cash + In - Out'}
-                    icon={<Vault className="h-4 w-4" />}
+                    icon={<Wallet className="h-4 w-4" />}
                     loading={loading}
                     variant={!isClosed && activeReg ? 'success' : 'default'}
                 />

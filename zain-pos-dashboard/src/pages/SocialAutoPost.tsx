@@ -9,11 +9,11 @@ import {
     ChevronLeft,
     ChevronRight,
     Layers,
+    Megaphone,
     MessageCircle,
     RefreshCw,
     Send,
     Settings2,
-    Share2,
     Shuffle,
     SlidersHorizontal,
     Trash2,
@@ -459,7 +459,7 @@ export default function SocialAutoPost() {
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <h1 className="flex items-center gap-2 text-xl font-bold text-slate-900 dark:text-white">
-                        <Share2 className="h-5 w-5 text-emerald-600" />
+                        <Megaphone className="h-5 w-5 text-emerald-600" />
                         AI Social Media Manager
                     </h1>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -720,7 +720,7 @@ export default function SocialAutoPost() {
                                 <div className="font-bold text-slate-700 dark:text-slate-300">Gemini Vision AI</div>
                                 <div className={testResult.gemini?.connected ? 'text-emerald-600 font-semibold' : 'text-amber-600'}>
                                     {testResult.gemini?.connected
-                                        ? `✓ Working (${testResult.gemini.model || 'gemini-2.5-flash'})`
+                                        ? `✓ Working (${testResult.gemini.model || 'gemini-3.8-flash'})`
                                         : `✗ ${testResult.gemini?.error || 'Not configured'}`}
                                 </div>
                             </div>
