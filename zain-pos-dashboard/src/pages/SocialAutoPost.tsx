@@ -2,18 +2,24 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast';
 import {
     AlertCircle,
+    BarChart3,
     CalendarClock,
     Camera,
     CheckCircle2,
     ChevronLeft,
     ChevronRight,
     Layers,
+    MessageCircle,
     RefreshCw,
     Send,
     Settings2,
     Share2,
     Shuffle,
+    SlidersHorizontal,
     Trash2,
+    TrendingUp,
+    Video,
+    Wand2,
     X,
 } from 'lucide-react';
 import api from '@/lib/api';
@@ -22,9 +28,16 @@ import {
     SOCIAL_CATEGORIES,
     SOCIAL_FABRICS,
     SOCIAL_SIZE_PRESETS,
+    buildBrowserReelMp4,
+    formatIstDateTime,
     generateSocialCaption,
     normalizeSocialImageForMeta,
     type NormalizedSocialImage,
+    type SocialAnalyticsData,
+    type SocialCommentMode,
+    type SocialConfigData,
+    type SocialPostFormat,
+    type SocialQueueItemData,
 } from '@/lib/socialCaptions';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -38,88 +51,51 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 
-interface SocialConfigState {
-    fbPageId: string;
-    igUserId: string;
-    publicApiBaseUrl: string;
-    postTimeIst: string;
-    defaultTargetFacebook: boolean;
-    defaultTargetInstagram: boolean;
-    hasAccessToken: boolean;
-    maskedAccessToken: string;
-}
-
-interface SocialQueueMediaItem {
-    id: string;
-    sortOrder: number;
-    mimeType: string;
-}
-
-interface SocialQueueEntry {
-    id: string;
-    category: string;
-    fabric: string;
-    sizes: string;
-    caption: string;
-    targetFacebook: boolean;
-    targetInstagram: boolean;
-    scheduledFor: string;
-    status: 'QUEUED' | 'PUBLISHING' | 'PUBLISHED' | 'PARTIAL' | 'FAILED' | 'CANCELLED';
-    fbPostId?: string | null;
-    igMediaId?: string | null;
-    error?: string | null;
-    publishedAt?: string | null;
-    media: SocialQueueMediaItem[];
-}
-
-function formatIstDateTime(iso: string): string {
-    try {
-        return new Date(iso).toLocaleString('en-IN', {
-            timeZone: 'Asia/Kolkata',
-            day: '2-digit',
-            month: 'short',
-            hour: '2-digit',
-            minute: '2-digit',
-            hour12: true,
-        });
-    } catch {
-        return iso;
-    }
-}
-
 export default function SocialAutoPost() {
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     // Config state
-    const [config, setConfig] = useState<SocialConfigState | null>(null);
+    const [config, setConfig] = useState<SocialConfigData | null>(null);
     const [showSetup, setShowSetup] = useState(false);
     const [fbPageId, setFbPageId] = useState('1468991686301716');
     const [igUserId, setIgUserId] = useState('17841466690676911');
     const [publicApiBaseUrl, setPublicApiBaseUrl] = useState(API_URL || 'https://zain-pos-with-web-dashboard.onrender.com');
     const [postTimeIst, setPostTimeIst] = useState('18:30');
     const [accessTokenInput, setAccessTokenInput] = useState('');
+    const [geminiKeyInput, setGeminiKeyInput] = useState('');
+    const [aiAutoCaptions, setAiAutoCaptions] = useState(true);
+    const [aiAutoOptimizeTime, setAiAutoOptimizeTime] = useState(true);
+    const [aiCommentMode, setAiCommentMode] = useState<SocialCommentMode>('DRAFT');
     const [savingConfig, setSavingConfig] = useState(false);
     const [testingConn, setTestingConn] = useState(false);
 
     // Composer state
     const [photos, setPhotos] = useState<NormalizedSocialImage[]>([]);
     const [processingPhotos, setProcessingPhotos] = useState(false);
+    const [postFormat, setPostFormat] = useState<SocialPostFormat>('CAROUSEL');
     const [category, setCategory] = useState<string>('Shirt');
     const [fabric, setFabric] = useState<string>('Pure Cotton');
     const [customFabric, setCustomFabric] = useState('');
     const [selectedSizes, setSelectedSizes] = useState<string[]>(['M', 'L', 'XL']);
     const [captionSeed, setCaptionSeed] = useState<number>(0);
     const [customCaption, setCustomCaption] = useState<string | null>(null);
+    const [aiHookStyle, setAiHookStyle] = useState<string | null>(null);
+    const [aiVisualSummary, setAiVisualSummary] = useState<string | null>(null);
+    const [aiGenerating, setAiGenerating] = useState(false);
     const [showCaptionEditor, setShowCaptionEditor] = useState(false);
     const [targetInstagram, setTargetInstagram] = useState(true);
     const [targetFacebook, setTargetFacebook] = useState(true);
     const [submittingMode, setSubmittingMode] = useState<'QUEUE' | 'NOW' | null>(null);
 
-    // Queue state
-    const [queue, setQueue] = useState<SocialQueueEntry[]>([]);
+    // Queue & AI Manager Analytics state
+    const [queue, setQueue] = useState<SocialQueueItemData[]>([]);
+    const [analytics, setAnalytics] = useState<SocialAnalyticsData | null>(null);
+    const [syncingInsights, setSyncingInsights] = useState(false);
+    const [commentDraftEdits, setCommentDraftEdits] = useState<Record<string, string>>({});
+    const [replyingCommentId, setReplyingCommentId] = useState<string | null>(null);
     const [loadingQueue, setLoadingQueue] = useState(true);
     const [publishingId, setPublishingId] = useState<string | null>(null);
-    const [deleteTarget, setDeleteTarget] = useState<SocialQueueEntry | null>(null);
+    const [deleteTarget, setDeleteTarget] = useState<SocialQueueItemData | null>(null);
     const [deleting, setDeleting] = useState(false);
 
     const activeFabric = customFabric.trim() || fabric;
@@ -141,12 +117,13 @@ export default function SocialAutoPost() {
 
     const loadAll = useCallback(async () => {
         try {
-            const [cfgRes, qRes] = await Promise.all([
+            const [cfgRes, qRes, anaRes] = await Promise.all([
                 api.get('/social/config'),
-                api.get('/social/queue'),
+                api.get('/social/queue?verify=1'),
+                api.get('/social/analytics').catch(() => ({ data: null })),
             ]);
             if (cfgRes.data?.success && cfgRes.data.data) {
-                const c: SocialConfigState = cfgRes.data.data;
+                const c: SocialConfigData = cfgRes.data.data;
                 setConfig(c);
                 setFbPageId(c.fbPageId);
                 setIgUserId(c.igUserId);
@@ -154,12 +131,18 @@ export default function SocialAutoPost() {
                 setPostTimeIst(c.postTimeIst || '18:30');
                 setTargetFacebook(c.defaultTargetFacebook);
                 setTargetInstagram(c.defaultTargetInstagram);
+                setAiAutoCaptions(c.aiAutoCaptions !== false);
+                setAiAutoOptimizeTime(c.aiAutoOptimizeTime !== false);
+                setAiCommentMode(c.aiCommentMode || 'DRAFT');
                 if (!c.hasAccessToken) {
                     setShowSetup(true);
                 }
             }
             if (qRes.data?.success && Array.isArray(qRes.data.data)) {
                 setQueue(qRes.data.data);
+            }
+            if (anaRes?.data?.success && anaRes.data.data) {
+                setAnalytics(anaRes.data.data);
             }
         } catch (err: any) {
             toast.error(err?.response?.data?.error || 'Could not load Social Auto-Post data.');
@@ -171,6 +154,39 @@ export default function SocialAutoPost() {
     useEffect(() => {
         loadAll();
     }, [loadAll]);
+
+    const runAiVisionCaption = useCallback(
+        async (photoList: NormalizedSocialImage[]) => {
+            if (!photoList.length) return;
+            setAiGenerating(true);
+            try {
+                const res = await api.post('/social/ai/generate-caption', {
+                    category,
+                    fabric: activeFabric,
+                    sizes: selectedSizes.join(', '),
+                    photos: photoList.slice(0, 4).map((p) => ({
+                        base64Data: p.base64Data,
+                        mimeType: p.mimeType,
+                    })),
+                });
+                const result = res.data?.data;
+                if (result?.caption) {
+                    setCustomCaption(result.caption);
+                    setAiHookStyle(result.hookStyle || null);
+                    setAiVisualSummary(result.visualSummary || null);
+                    if (result.suggestedFormat === 'REEL' || result.suggestedFormat === 'CAROUSEL') {
+                        setPostFormat(result.suggestedFormat);
+                    }
+                    toast.success('AI analyzed your photos & wrote a fresh caption!');
+                }
+            } catch (err: any) {
+                toast.error(err?.response?.data?.error || 'Could not generate AI caption.');
+            } finally {
+                setAiGenerating(false);
+            }
+        },
+        [category, activeFabric, selectedSizes]
+    );
 
     const handlePickPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = Array.from(e.target.files || []);
@@ -190,9 +206,13 @@ export default function SocialAutoPost() {
             for (const f of batch) {
                 normalized.push(await normalizeSocialImageForMeta(f, '4:5'));
             }
-            setPhotos((prev) => [...prev, ...normalized]);
+            const nextPhotos = [...photos, ...normalized];
+            setPhotos(nextPhotos);
             if (files.length > remainingSlots) {
                 toast.success(`Added ${batch.length} photos (10 max per carousel).`);
+            }
+            if (config?.hasGeminiKey && aiAutoCaptions && customCaption === null) {
+                void runAiVisionCaption(nextPhotos);
             }
         } catch (err: any) {
             toast.error(err.message || 'Failed to prepare selected photos.');
@@ -232,12 +252,17 @@ export default function SocialAutoPost() {
                 postTimeIst,
                 defaultTargetFacebook: targetFacebook,
                 defaultTargetInstagram: targetInstagram,
+                aiAutoCaptions,
+                aiAutoOptimizeTime,
+                aiCommentMode,
                 ...(accessTokenInput.trim() ? { accessToken: accessTokenInput.trim() } : {}),
+                ...(geminiKeyInput.trim() ? { geminiApiKey: geminiKeyInput.trim() } : {}),
             });
             if (res.data?.success) {
                 setConfig(res.data.data);
                 setAccessTokenInput('');
-                toast.success('Social Auto-Post settings saved.');
+                setGeminiKeyInput('');
+                toast.success('AI Social Manager settings saved.');
             }
         } catch (err: any) {
             toast.error(err?.response?.data?.error || 'Failed to save settings.');
@@ -253,11 +278,13 @@ export default function SocialAutoPost() {
                 fbPageId,
                 igUserId,
                 ...(accessTokenInput.trim() ? { accessToken: accessTokenInput.trim() } : {}),
+                ...(geminiKeyInput.trim() ? { geminiApiKey: geminiKeyInput.trim() } : {}),
             });
             const data = res.data?.data;
             if (res.data?.success) {
+                const geminiNote = data?.gemini?.connected ? ' + Gemini AI' : '';
                 toast.success(
-                    `Connected: FB "${data?.facebook?.name}" & IG @${data?.instagram?.username}`
+                    `Connected: FB "${data?.facebook?.name}" & IG @${data?.instagram?.username}${geminiNote}`
                 );
             } else {
                 const fbErr = data?.facebook?.error ? `FB: ${data.facebook.error}` : 'FB OK';
@@ -283,11 +310,25 @@ export default function SocialAutoPost() {
 
         setSubmittingMode(publishNow ? 'NOW' : 'QUEUE');
         try {
+            let reelVideoBase64: string | undefined;
+            if (postFormat === 'REEL') {
+                toast.loading('Creating 9:16 Auto-Reel video...', { id: 'reel-encode' });
+                const encoded = await buildBrowserReelMp4(photos, `${activeFabric} ${category}`);
+                toast.dismiss('reel-encode');
+                if (encoded) reelVideoBase64 = encoded;
+            }
+
+            const effectiveFormat = postFormat === 'REEL' ? 'REEL' : photos.length > 1 ? 'CAROUSEL' : 'SINGLE';
+
             const res = await api.post('/social/queue', {
                 category,
                 fabric: activeFabric,
                 sizes: selectedSizes.join(', '),
                 caption: finalCaption,
+                postFormat: effectiveFormat,
+                aiHookStyle,
+                aiVisualSummary,
+                reelVideoBase64,
                 targetFacebook,
                 targetInstagram,
                 publishNow,
@@ -295,7 +336,7 @@ export default function SocialAutoPost() {
             }, { timeout: 120000 });
 
             if (res.data?.success && res.data.data) {
-                const saved: SocialQueueEntry = res.data.data;
+                const saved: SocialQueueItemData = res.data.data;
                 if (publishNow) {
                     if (saved.status === 'PUBLISHED') {
                         toast.success('Posted live to Instagram & Facebook!');
@@ -309,10 +350,13 @@ export default function SocialAutoPost() {
                 }
                 setPhotos([]);
                 setCustomCaption(null);
+                setAiHookStyle(null);
+                setAiVisualSummary(null);
                 setCaptionSeed((s) => s + 1);
                 await loadAll();
             }
         } catch (err: any) {
+            toast.dismiss('reel-encode');
             toast.error(err?.response?.data?.error || err?.message || 'Could not queue post.');
             await loadAll();
         } finally {
@@ -320,11 +364,51 @@ export default function SocialAutoPost() {
         }
     };
 
+    const handleSyncInsights = async () => {
+        setSyncingInsights(true);
+        try {
+            const res = await api.post('/social/ai/sync-insights', {}, { timeout: 60000 });
+            const d = res.data?.data;
+            toast.success(
+                `Synced ${d?.syncedPosts ?? 0} posts • ${d?.newComments ?? 0} new comments${d?.actionNote ? ' (Strategy updated)' : ''}`
+            );
+            await loadAll();
+        } catch (err: any) {
+            toast.error(err?.response?.data?.error || 'Failed to sync insights.');
+        } finally {
+            setSyncingInsights(false);
+        }
+    };
+
+    const handleSendCommentReply = async (commentId: string, fallbackText: string) => {
+        const text = (commentDraftEdits[commentId] ?? fallbackText).trim();
+        if (!text) return;
+        setReplyingCommentId(commentId);
+        try {
+            await api.post(`/social/ai/comments/${commentId}/send`, { replyText: text });
+            toast.success('Reply posted to Instagram comment!');
+            await loadAll();
+        } catch (err: any) {
+            toast.error(err?.response?.data?.error || 'Could not send comment reply.');
+        } finally {
+            setReplyingCommentId(null);
+        }
+    };
+
+    const handleDismissComment = async (commentId: string) => {
+        try {
+            await api.delete(`/social/ai/comments/${commentId}`);
+            await loadAll();
+        } catch (err: any) {
+            toast.error(err?.response?.data?.error || 'Could not dismiss comment.');
+        }
+    };
+
     const handlePublishNowExisting = async (id: string) => {
         setPublishingId(id);
         try {
             const res = await api.post(`/social/publish-now/${id}`, {}, { timeout: 120000 });
-            const updated: SocialQueueEntry = res.data?.data;
+            const updated: SocialQueueItemData = res.data?.data;
             if (updated?.status === 'PUBLISHED') {
                 toast.success('Published to Instagram & Facebook!');
             } else {
@@ -362,10 +446,10 @@ export default function SocialAutoPost() {
                 <div>
                     <h1 className="flex items-center gap-2 text-xl font-bold text-slate-900 dark:text-white">
                         <Share2 className="h-5 w-5 text-emerald-600" />
-                        Social Auto-Post
+                        AI Social Media Manager
                     </h1>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Instagram &amp; Facebook • 1 post/day at {postTimeIst} IST • Swipeable Carousel
+                        Instagram &amp; Facebook • Daily at {postTimeIst} IST • Reels &amp; Carousels
                     </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -450,7 +534,7 @@ export default function SocialAutoPost() {
 
                     <div>
                         <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                            Meta Social Access Token (needs pages_manage_posts &amp; instagram_content_publish)
+                            Meta Social Access Token (pages_manage_posts, instagram_content_publish, instagram_manage_insights, instagram_manage_comments)
                         </label>
                         <Input
                             type="password"
@@ -462,6 +546,67 @@ export default function SocialAutoPost() {
                                     : 'Paste Meta EAA... token'
                             }
                         />
+                    </div>
+
+                    <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/40">
+                        <div className="flex items-center justify-between">
+                            <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
+                                <SlidersHorizontal className="h-3.5 w-3.5 text-emerald-600" />
+                                Gemini Vision &amp; Autonomous AI Controls
+                            </span>
+                            <span className="text-[11px] font-semibold text-slate-500">
+                                {config?.hasGeminiKey ? `Gemini Saved (${config.maskedGeminiKey})` : 'No Gemini Key'}
+                            </span>
+                        </div>
+                        <Input
+                            type="password"
+                            value={geminiKeyInput}
+                            onChange={(e) => setGeminiKeyInput(e.target.value)}
+                            placeholder={
+                                config?.hasGeminiKey
+                                    ? 'Leave blank to keep Gemini API Key, or paste new AIza... key'
+                                    : 'Paste free Gemini API Key (aistudio.google.com)'
+                            }
+                        />
+                        <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+                            <label className="flex cursor-pointer items-center gap-2 font-medium text-slate-700 dark:text-slate-300">
+                                <input
+                                    type="checkbox"
+                                    checked={aiAutoCaptions}
+                                    onChange={(e) => setAiAutoCaptions(e.target.checked)}
+                                    className="h-4 w-4 rounded text-emerald-600"
+                                />
+                                <span>Auto-write captions from photos</span>
+                            </label>
+                            <label className="flex cursor-pointer items-center gap-2 font-medium text-slate-700 dark:text-slate-300">
+                                <input
+                                    type="checkbox"
+                                    checked={aiAutoOptimizeTime}
+                                    onChange={(e) => setAiAutoOptimizeTime(e.target.checked)}
+                                    className="h-4 w-4 rounded text-emerald-600"
+                                />
+                                <span>Auto-shift daily IST time to peak hour</span>
+                            </label>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                                IG Comment Mode:
+                            </span>
+                            {(['OFF', 'DRAFT', 'AUTO_REPLY'] as SocialCommentMode[]).map((mode) => (
+                                <button
+                                    key={mode}
+                                    type="button"
+                                    onClick={() => setAiCommentMode(mode)}
+                                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                                        aiCommentMode === mode
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'bg-white text-slate-600 border border-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300'
+                                    }`}
+                                >
+                                    {mode === 'OFF' ? 'Off' : mode === 'DRAFT' ? 'AI Draft Replies' : 'Auto-Reply Public'}
+                                </button>
+                            ))}
+                        </div>
                     </div>
 
                     <div className="flex flex-wrap gap-2">
@@ -518,13 +663,33 @@ export default function SocialAutoPost() {
                     </button>
                 ) : (
                     <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                            <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                                <Layers className="h-4 w-4" />
-                                {photos.length > 1
-                                    ? `Swipeable Carousel (${photos.length} slides)`
-                                    : 'Single Photo Post'}
-                            </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+                                <button
+                                    type="button"
+                                    onClick={() => setPostFormat('CAROUSEL')}
+                                    className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                                        postFormat !== 'REEL'
+                                            ? 'bg-white text-emerald-700 shadow-sm dark:bg-slate-900 dark:text-emerald-400'
+                                            : 'text-slate-600 dark:text-slate-400'
+                                    }`}
+                                >
+                                    <Layers className="h-3.5 w-3.5" />
+                                    {photos.length > 1 ? `Carousel (${photos.length})` : 'Single Photo'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setPostFormat('REEL')}
+                                    className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                                        postFormat === 'REEL'
+                                            ? 'bg-emerald-600 text-white shadow-sm'
+                                            : 'text-slate-600 dark:text-slate-400'
+                                    }`}
+                                >
+                                    <Video className="h-3.5 w-3.5" />
+                                    Auto-Reel (9:16 Video)
+                                </button>
+                            </div>
                             {photos.length < 10 && (
                                 <Button
                                     variant="outline"
@@ -670,17 +835,30 @@ export default function SocialAutoPost() {
                     </div>
                 </div>
 
-                {/* Auto-Caption Preview (Zero Typing Needed) */}
+                {/* AI + Template Caption Preview */}
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/60">
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                            Auto-Generated Caption (Ready)
-                        </span>
-                        <div className="flex items-center gap-2">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                                {aiHookStyle ? `AI Vision Caption (${aiHookStyle.replace('_', ' ')})` : 'Auto-Generated Caption'}
+                            </span>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                            <button
+                                type="button"
+                                disabled={!photos.length || aiGenerating}
+                                onClick={() => runAiVisionCaption(photos)}
+                                className="flex items-center gap-1 rounded-md bg-emerald-600/10 px-2 py-0.5 text-xs font-bold text-emerald-700 disabled:opacity-40 dark:text-emerald-400"
+                            >
+                                <Wand2 className={`h-3.5 w-3.5 ${aiGenerating ? 'animate-pulse' : ''}`} />
+                                {aiGenerating ? 'Analyzing...' : 'AI Vision Write'}
+                            </button>
                             <button
                                 type="button"
                                 onClick={() => {
                                     setCustomCaption(null);
+                                    setAiHookStyle(null);
+                                    setAiVisualSummary(null);
                                     setCaptionSeed((s) => s + 1);
                                 }}
                                 className="flex items-center gap-1 text-xs font-semibold text-emerald-600"
@@ -697,6 +875,11 @@ export default function SocialAutoPost() {
                             </button>
                         </div>
                     </div>
+                    {aiVisualSummary && (
+                        <div className="mb-1.5 rounded-lg bg-white/80 px-2 py-1 text-[11px] text-slate-500 dark:bg-slate-950/60 dark:text-slate-400">
+                            AI saw: {aiVisualSummary}
+                        </div>
+                    )}
                     {showCaptionEditor ? (
                         <textarea
                             rows={6}
@@ -758,6 +941,131 @@ export default function SocialAutoPost() {
                 </div>
             </Card>
 
+            {/* AI Growth Strategist, Insights & Comment Manager */}
+            <Card className="space-y-4 p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
+                            <TrendingUp className="h-4 w-4 text-emerald-600" />
+                            AI Social Manager &amp; Reach Analytics
+                        </h2>
+                        <p className="text-[11px] text-slate-500">
+                            Learns your best fabric, hook style, and peak IST hour from real Instagram &amp; Facebook reach
+                        </p>
+                    </div>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleSyncInsights}
+                        disabled={syncingInsights}
+                        className="gap-1.5 text-xs"
+                    >
+                        <RefreshCw className={`h-3.5 w-3.5 ${syncingInsights ? 'animate-spin' : ''}`} />
+                        {syncingInsights ? 'Syncing...' : 'Sync Insights & Comments'}
+                    </Button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50">
+                        <div className="text-[10px] font-semibold uppercase text-slate-400">Total Reach</div>
+                        <div className="mt-0.5 text-base font-bold text-slate-900 dark:text-white">
+                            {(analytics?.kpis.totalReach ?? 0).toLocaleString('en-IN')}
+                        </div>
+                    </div>
+                    <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50">
+                        <div className="text-[10px] font-semibold uppercase text-slate-400">Saves + Shares</div>
+                        <div className="mt-0.5 text-base font-bold text-emerald-600">
+                            {((analytics?.kpis.totalSaves ?? 0) + (analytics?.kpis.totalShares ?? 0)).toLocaleString('en-IN')}
+                        </div>
+                    </div>
+                    <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50">
+                        <div className="text-[10px] font-semibold uppercase text-slate-400">Best IST Time</div>
+                        <div className="mt-0.5 text-base font-bold text-slate-900 dark:text-white">
+                            {analytics?.kpis.learnedBestHourIst || `${postTimeIst}`}
+                        </div>
+                    </div>
+                    <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50">
+                        <div className="text-[10px] font-semibold uppercase text-slate-400">Top Fabric</div>
+                        <div className="mt-0.5 truncate text-sm font-bold text-slate-900 dark:text-white">
+                            {analytics?.kpis.topFabric || 'Learning...'}
+                        </div>
+                    </div>
+                </div>
+
+                {analytics?.lastActionNote && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
+                        <strong>Auto-Action:</strong> {analytics.lastActionNote}
+                    </div>
+                )}
+
+                {analytics?.strategy && (
+                    <div className="space-y-1.5 rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800">
+                        <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
+                            <BarChart3 className="h-3.5 w-3.5 text-emerald-600" />
+                            Weekly AI Strategy
+                        </div>
+                        <p className="text-slate-600 dark:text-slate-400">{analytics.strategy.summaryText}</p>
+                        {analytics.strategy.recommendations?.length > 0 && (
+                            <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-slate-600 dark:text-slate-400">
+                                {analytics.strategy.recommendations.map((rec, i) => (
+                                    <li key={i}>{rec}</li>
+                                ))}
+                            </ul>
+                        )}
+                    </div>
+                )}
+
+                {(analytics?.pendingComments?.length ?? 0) > 0 && (
+                    <div className="space-y-2">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
+                            <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+                            Pending Instagram Comment Drafts ({analytics?.pendingComments.length})
+                        </div>
+                        {analytics?.pendingComments.map((c) => (
+                            <div
+                                key={c.id}
+                                className="space-y-2 rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-950"
+                            >
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="font-bold text-slate-800 dark:text-slate-200">
+                                        @{c.username || 'customer'}
+                                    </span>
+                                    <Badge variant="outline" className="text-[10px]">
+                                        {c.category}
+                                    </Badge>
+                                </div>
+                                <p className="text-slate-600 dark:text-slate-400">“{c.commentText}”</p>
+                                <Input
+                                    value={commentDraftEdits[c.id] ?? c.replyText ?? ''}
+                                    onChange={(e) =>
+                                        setCommentDraftEdits((prev) => ({ ...prev, [c.id]: e.target.value }))
+                                    }
+                                    className="h-8 text-xs"
+                                />
+                                <div className="flex items-center gap-2">
+                                    <Button
+                                        size="sm"
+                                        className="h-7 bg-emerald-600 px-2.5 text-[11px] text-white"
+                                        disabled={replyingCommentId === c.id}
+                                        onClick={() => handleSendCommentReply(c.id, c.replyText || '')}
+                                    >
+                                        {replyingCommentId === c.id ? 'Sending...' : 'Send Reply'}
+                                    </Button>
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-7 px-2 text-[11px] text-slate-500"
+                                        onClick={() => handleDismissComment(c.id)}
+                                    >
+                                        Dismiss
+                                    </Button>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                )}
+            </Card>
+
             {/* Scheduled Queue & Published History */}
             <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -779,7 +1087,8 @@ export default function SocialAutoPost() {
                 ) : (
                     <div className="space-y-2.5">
                         {queue.map((item) => {
-                            const thumbId = item.media?.[0]?.id;
+                            const photoMedia = (item.media || []).filter((m) => m.mimeType !== 'video/mp4');
+                            const thumbId = photoMedia[0]?.id;
                             const thumbUrl = thumbId ? `${API_URL}/api/social/media/${thumbId}.jpg` : '';
                             return (
                                 <Card key={item.id} className="flex gap-3 p-3">
@@ -790,9 +1099,9 @@ export default function SocialAutoPost() {
                                                 alt={item.category}
                                                 className="h-full w-full object-cover"
                                             />
-                                            {item.media.length > 1 && (
+                                            {photoMedia.length > 1 && (
                                                 <span className="absolute bottom-1 right-1 rounded bg-black/75 px-1 text-[10px] font-bold text-white">
-                                                    1/{item.media.length}
+                                                    1/{photoMedia.length}
                                                 </span>
                                             )}
                                         </div>
@@ -803,30 +1112,50 @@ export default function SocialAutoPost() {
                                                 {item.fabric} {item.category}
                                                 {item.sizes ? ` (${item.sizes})` : ''}
                                             </div>
-                                            <Badge
-                                                variant={
-                                                    item.status === 'PUBLISHED'
-                                                        ? 'default'
-                                                        : item.status === 'FAILED' || item.status === 'PARTIAL'
-                                                          ? 'destructive'
-                                                          : 'secondary'
-                                                }
-                                                className="text-[10px]"
-                                            >
-                                                {item.status}
-                                            </Badge>
+                                            <div className="flex items-center gap-1">
+                                                {item.postFormat === 'REEL' && (
+                                                    <Badge variant="outline" className="text-[10px] border-emerald-500 text-emerald-600">
+                                                        REEL
+                                                    </Badge>
+                                                )}
+                                                <Badge
+                                                    variant={
+                                                        item.status === 'PUBLISHED'
+                                                            ? 'default'
+                                                            : item.status === 'FAILED' || item.status === 'PARTIAL'
+                                                              ? 'destructive'
+                                                              : item.status === 'DELETED'
+                                                                ? 'outline'
+                                                                : 'secondary'
+                                                    }
+                                                    className={`text-[10px] ${item.status === 'DELETED' ? 'text-slate-500 border-slate-300' : ''}`}
+                                                >
+                                                    {item.status === 'DELETED' ? 'DELETED ON SOCIALS' : item.status}
+                                                </Badge>
+                                            </div>
                                         </div>
                                         <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
                                             <span>
                                                 {item.status === 'PUBLISHED' && item.publishedAt
                                                     ? `Posted ${formatIstDateTime(item.publishedAt)}`
-                                                    : `Scheduled ${formatIstDateTime(item.scheduledFor)}`}
+                                                    : item.status === 'DELETED' && item.publishedAt
+                                                      ? `Originally posted ${formatIstDateTime(item.publishedAt)}`
+                                                      : `Scheduled ${formatIstDateTime(item.scheduledFor)}`}
                                             </span>
                                             {item.targetInstagram && <span>• IG</span>}
                                             {item.targetFacebook && <span>• FB</span>}
+                                            {item.aiHookStyle && <span>• {item.aiHookStyle.replace('_', ' ')}</span>}
                                         </div>
+                                        {(item.status === 'PUBLISHED' || item.status === 'PARTIAL') && (
+                                            <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                                                <span>Reach {item.reachCount ?? 0}</span>
+                                                <span>• Likes {item.likesCount ?? 0}</span>
+                                                <span>• Saves {item.savesCount ?? 0}</span>
+                                                <span>• Shares {item.sharesCount ?? 0}</span>
+                                            </div>
+                                        )}
                                         {item.error && (
-                                            <div className="flex items-start gap-1 text-[11px] text-red-600">
+                                            <div className={`flex items-start gap-1 text-[11px] ${item.status === 'DELETED' ? 'text-slate-500' : 'text-red-600'}`}>
                                                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                                                 <span>{item.error}</span>
                                             </div>

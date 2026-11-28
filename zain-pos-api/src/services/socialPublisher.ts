@@ -1,25 +1,40 @@
 import { PrismaClient } from '@prisma/client';
+import { buildReelMp4FromJpegs } from './socialReelBuilder';
 
 export const SOCIAL_CONFIG_KEY = 'SOCIAL_AUTOPOST_CONFIG';
+
+export type SocialCommentMode = 'OFF' | 'DRAFT' | 'AUTO_REPLY';
 
 export interface SocialAutoPostConfig {
     fbPageId: string;
     igUserId: string;
     accessToken: string;
+    geminiApiKey: string;
     publicApiBaseUrl: string;
     postTimeIst: string; // HH:mm in Asia/Kolkata, e.g. "18:30"
     defaultTargetFacebook: boolean;
     defaultTargetInstagram: boolean;
+    aiAutoCaptions: boolean;
+    aiAutoOptimizeTime: boolean;
+    aiCommentMode: SocialCommentMode;
+    aiLastActionNote?: string;
+    aiLastInsightsSyncAt?: string;
 }
 
 export const DEFAULT_SOCIAL_CONFIG: SocialAutoPostConfig = {
     fbPageId: '1468991686301716',
     igUserId: '17841466690676911',
     accessToken: '',
+    geminiApiKey: '',
     publicApiBaseUrl: 'https://zain-pos-with-web-dashboard.onrender.com',
     postTimeIst: '18:30',
     defaultTargetFacebook: true,
     defaultTargetInstagram: true,
+    aiAutoCaptions: true,
+    aiAutoOptimizeTime: true,
+    aiCommentMode: 'DRAFT',
+    aiLastActionNote: '',
+    aiLastInsightsSyncAt: '',
 };
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -81,14 +96,15 @@ export async function loadSocialConfig(prisma: PrismaClient): Promise<SocialAuto
     return { ...DEFAULT_SOCIAL_CONFIG };
 }
 
+export function maskSecretValue(raw: string): string {
+    const clean = (raw || '').trim();
+    if (clean.length > 10) return `${clean.slice(0, 6)}...${clean.slice(-4)}`;
+    return clean ? '****' : '';
+}
+
 export function maskSocialConfig(config: SocialAutoPostConfig) {
     const cleanToken = (config.accessToken || '').trim();
-    const maskedToken =
-        cleanToken.length > 10
-            ? `${cleanToken.slice(0, 6)}...${cleanToken.slice(-4)}`
-            : cleanToken
-              ? '****'
-              : '';
+    const cleanGemini = (config.geminiApiKey || '').trim();
     return {
         fbPageId: config.fbPageId,
         igUserId: config.igUserId,
@@ -97,11 +113,18 @@ export function maskSocialConfig(config: SocialAutoPostConfig) {
         defaultTargetFacebook: config.defaultTargetFacebook,
         defaultTargetInstagram: config.defaultTargetInstagram,
         hasAccessToken: Boolean(cleanToken),
-        maskedAccessToken: maskedToken,
+        maskedAccessToken: maskSecretValue(cleanToken),
+        hasGeminiKey: Boolean(cleanGemini),
+        maskedGeminiKey: maskSecretValue(cleanGemini),
+        aiAutoCaptions: config.aiAutoCaptions !== false,
+        aiAutoOptimizeTime: config.aiAutoOptimizeTime !== false,
+        aiCommentMode: config.aiCommentMode || 'DRAFT',
+        aiLastActionNote: config.aiLastActionNote || '',
+        aiLastInsightsSyncAt: config.aiLastInsightsSyncAt || '',
     };
 }
 
-async function resolvePageAccessToken(pageId: string, systemOrUserToken: string): Promise<string> {
+export async function resolvePageAccessToken(pageId: string, systemOrUserToken: string): Promise<string> {
     try {
         const res = await fetch(
             `https://graph.facebook.com/v22.0/${encodeURIComponent(pageId)}?fields=access_token`,
@@ -117,8 +140,8 @@ async function resolvePageAccessToken(pageId: string, systemOrUserToken: string)
     return systemOrUserToken;
 }
 
-async function waitForIgContainerReady(containerId: string, token: string): Promise<void> {
-    for (let attempt = 0; attempt < 12; attempt++) {
+async function waitForIgContainerReady(containerId: string, token: string, maxAttempts: number = 12): Promise<void> {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
         const res = await fetch(
             `https://graph.facebook.com/v22.0/${encodeURIComponent(containerId)}?fields=status_code,status`,
             { headers: { Authorization: `Bearer ${token}` } }
@@ -129,8 +152,80 @@ async function waitForIgContainerReady(containerId: string, token: string): Prom
         if (statusCode === 'ERROR' || statusCode === 'EXPIRED') {
             throw new Error(`Instagram media processing failed (${data?.status || statusCode})`);
         }
-        await new Promise((r) => setTimeout(r, 1500));
+        await new Promise((r) => setTimeout(r, 2000));
     }
+}
+
+export async function publishReelToFacebookPage(
+    pageId: string,
+    token: string,
+    videoUrl: string,
+    description: string,
+    fetcher: typeof fetch = fetch
+): Promise<string> {
+    if (!pageId || !token) throw new Error('Facebook Page ID or Access Token missing.');
+    const pageToken = await resolvePageAccessToken(pageId, token);
+    const res = await fetcher(`https://graph.facebook.com/v22.0/${encodeURIComponent(pageId)}/videos`, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${pageToken}`,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            file_url: videoUrl,
+            description,
+            published: true,
+        }),
+    });
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(data?.error?.message || `Facebook Video/Reel API HTTP ${res.status}`);
+    }
+    return String(data?.id || data?.post_id || '');
+}
+
+export async function publishReelToInstagram(
+    igUserId: string,
+    token: string,
+    videoUrl: string,
+    caption: string,
+    fetcher: typeof fetch = fetch
+): Promise<string> {
+    if (!igUserId || !token) throw new Error('Instagram User ID or Access Token missing.');
+
+    const createRes = await fetcher(`https://graph.facebook.com/v22.0/${encodeURIComponent(igUserId)}/media`, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            media_type: 'REELS',
+            video_url: videoUrl,
+            caption,
+            share_to_feed: true,
+        }),
+    });
+    const createData: any = await createRes.json().catch(() => ({}));
+    if (!createRes.ok || !createData?.id) {
+        throw new Error(createData?.error?.message || `Instagram Reel container error (HTTP ${createRes.status})`);
+    }
+    const creationId = String(createData.id);
+    if (fetcher === fetch) await waitForIgContainerReady(creationId, token, 25);
+
+    const pubRes = await fetcher(`https://graph.facebook.com/v22.0/${encodeURIComponent(igUserId)}/media_publish`, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ creation_id: creationId }),
+    });
+    const pubData: any = await pubRes.json().catch(() => ({}));
+    if (!pubRes.ok || !pubData?.id) {
+        throw new Error(pubData?.error?.message || `Instagram Reel publish failed (HTTP ${pubRes.status})`);
+    }
+    return String(pubData.id);
 }
 
 export async function publishToFacebookPage(
@@ -296,13 +391,47 @@ export async function publishToInstagram(
     return String(pubData.id);
 }
 
+export async function ensureReelAssetForPost(prisma: PrismaClient, postId: string): Promise<boolean> {
+    const existingVideo = await prisma.socialMediaAsset.findFirst({
+        where: { postId, mimeType: 'video/mp4' },
+        select: { id: true },
+    });
+    if (existingVideo) return true;
+
+    const photoAssets = await prisma.socialMediaAsset.findMany({
+        where: { postId, NOT: { mimeType: 'video/mp4' } },
+        orderBy: { sortOrder: 'asc' },
+        select: { imageBase64: true },
+    });
+    if (!photoAssets.length) return false;
+
+    try {
+        const jpegs = photoAssets.map((a) => Buffer.from(a.imageBase64, 'base64'));
+        const mp4 = await buildReelMp4FromJpegs(jpegs);
+        await prisma.socialMediaAsset.create({
+            data: {
+                postId,
+                sortOrder: 999,
+                mimeType: 'video/mp4',
+                imageBase64: mp4.toString('base64'),
+            },
+        });
+        return true;
+    } catch (err: any) {
+        console.warn(`Reel MP4 build skipped for ${postId} (falling back to carousel):`, err?.message || err);
+        return false;
+    }
+}
+
 export async function publishSocialQueueItem(prisma: PrismaClient, postId: string) {
     const item = await prisma.socialQueueItem.findUnique({
         where: { id: postId },
-        include: { media: { orderBy: { sortOrder: 'asc' }, select: { id: true, sortOrder: true } } },
+        include: { media: { orderBy: { sortOrder: 'asc' }, select: { id: true, sortOrder: true, mimeType: true } } },
     });
     if (!item) throw new Error('Scheduled social post not found.');
-    if (!item.media.length) throw new Error('Post has no attached photos.');
+    const photoAssets = item.media.filter((m) => m.mimeType !== 'video/mp4');
+    const hasExistingVideo = item.media.some((m) => m.mimeType === 'video/mp4');
+    if (!photoAssets.length && !hasExistingVideo) throw new Error('Post has no attached photos.');
 
     const config = await loadSocialConfig(prisma);
     if (!config.accessToken) {
@@ -310,7 +439,10 @@ export async function publishSocialQueueItem(prisma: PrismaClient, postId: strin
     }
 
     const baseUrl = (config.publicApiBaseUrl || DEFAULT_SOCIAL_CONFIG.publicApiBaseUrl).replace(/\/+$/, '');
-    const imageUrls = item.media.map((m) => `${baseUrl}/api/social/media/${m.id}.jpg`);
+    const imageUrls = photoAssets.map((m) => `${baseUrl}/api/social/media/${m.id}.jpg`);
+
+    let useReelVideo = item.postFormat === 'REEL' && (hasExistingVideo || (await ensureReelAssetForPost(prisma, item.id)));
+    const videoUrl = `${baseUrl}/api/social/reel/${item.id}.mp4`;
 
     await prisma.socialQueueItem.update({
         where: { id: item.id },
@@ -323,7 +455,10 @@ export async function publishSocialQueueItem(prisma: PrismaClient, postId: strin
 
     await Promise.all([
         item.targetFacebook && !fbPostId
-            ? publishToFacebookPage(config.fbPageId, config.accessToken, imageUrls, item.caption)
+            ? (useReelVideo
+                  ? publishReelToFacebookPage(config.fbPageId, config.accessToken, videoUrl, item.caption)
+                  : publishToFacebookPage(config.fbPageId, config.accessToken, imageUrls, item.caption)
+              )
                   .then((id) => {
                       fbPostId = id;
                   })
@@ -332,7 +467,10 @@ export async function publishSocialQueueItem(prisma: PrismaClient, postId: strin
                   })
             : Promise.resolve(),
         item.targetInstagram && !igMediaId
-            ? publishToInstagram(config.igUserId, config.accessToken, imageUrls, item.caption)
+            ? (useReelVideo
+                  ? publishReelToInstagram(config.igUserId, config.accessToken, videoUrl, item.caption)
+                  : publishToInstagram(config.igUserId, config.accessToken, imageUrls, item.caption)
+              )
                   .then((id) => {
                       igMediaId = id;
                   })

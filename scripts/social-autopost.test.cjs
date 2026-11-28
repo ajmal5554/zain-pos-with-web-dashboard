@@ -5,8 +5,13 @@ const fs = require('node:fs');
 const ts = require('typescript');
 const { createRequire } = require('node:module');
 
+const moduleCache = new Map();
+
 function loadTsModule(filePath, stubs = {}) {
-    const source = fs.readFileSync(filePath, 'utf8');
+    const absPath = path.resolve(filePath);
+    if (moduleCache.has(absPath)) return moduleCache.get(absPath);
+
+    const source = fs.readFileSync(absPath, 'utf8');
     const compiled = ts.transpileModule(source, {
         compilerOptions: {
             module: ts.ModuleKind.CommonJS,
@@ -15,21 +20,43 @@ function loadTsModule(filePath, stubs = {}) {
         },
     }).outputText;
     const mod = { exports: {} };
-    const sourceRequire = createRequire(filePath);
+    moduleCache.set(absPath, mod.exports);
+
+    const sourceRequire = createRequire(absPath);
     const localRequire = (name) => {
         if (Object.prototype.hasOwnProperty.call(stubs, name)) return stubs[name];
+        if (name.startsWith('./') || name.startsWith('../')) {
+            const candidateTs = path.resolve(path.dirname(absPath), `${name}.ts`);
+            if (fs.existsSync(candidateTs)) {
+                return loadTsModule(candidateTs, stubs);
+            }
+        }
         return sourceRequire(name);
     };
     new Function('require', 'exports', 'module', compiled)(localRequire, mod.exports, mod);
     return mod.exports;
 }
 
+const commonStubs = {
+    '@prisma/client': { PrismaClient: function () {} },
+    'mp4-muxer': { Muxer: function () {}, ArrayBufferTarget: function () {} },
+};
+
 const captionsMod = loadTsModule(
-    path.resolve(__dirname, '../zain-pos-dashboard/src/lib/socialCaptions.ts')
+    path.resolve(__dirname, '../zain-pos-dashboard/src/lib/socialCaptions.ts'),
+    commonStubs
 );
 const publisherMod = loadTsModule(
     path.resolve(__dirname, '../zain-pos-api/src/services/socialPublisher.ts'),
-    { '@prisma/client': { PrismaClient: function () {} } }
+    commonStubs
+);
+const aiManagerMod = loadTsModule(
+    path.resolve(__dirname, '../zain-pos-api/src/services/socialAiManager.ts'),
+    commonStubs
+);
+const insightsMod = loadTsModule(
+    path.resolve(__dirname, '../zain-pos-api/src/services/socialInsights.ts'),
+    commonStubs
 );
 
 test('generateSocialCaption highlights fabric and sizes without requiring price and rotates openers', () => {
@@ -103,4 +130,161 @@ test('publishToFacebookPage and publishToInstagram publish multi-photo color car
     assert.equal(igMediaCalls[3].body.media_type, 'CAROUSEL');
     assert.equal(igMediaCalls[3].body.children.length, 3);
     assert.ok(igPublishCall.body.creation_id);
+});
+
+test('publishReelToInstagram & publishReelToFacebookPage post REELS MP4 URLs cleanly', async () => {
+    const calls = [];
+    const mockFetch = async (url, init) => {
+        calls.push({ url, method: init?.method || 'GET', body: init?.body ? JSON.parse(init.body) : null });
+        if (String(url).includes('?fields=access_token')) {
+            return { ok: true, json: async () => ({ access_token: 'page_tok_reel' }) };
+        }
+        return { ok: true, json: async () => ({ id: `reel_id_${calls.length}` }) };
+    };
+
+    const videoUrl = 'https://example.com/api/social/reel/post_1.mp4';
+    const fbId = await publisherMod.publishReelToFacebookPage('page_1', 'sys_tok', videoUrl, 'Reel Drop', mockFetch);
+    assert.ok(fbId);
+    const fbVideoCall = calls.find((c) => c.url.endsWith('/page_1/videos'));
+    assert.equal(fbVideoCall.body.file_url, videoUrl);
+
+    calls.length = 0;
+    const igId = await publisherMod.publishReelToInstagram('ig_1', 'sys_tok', videoUrl, 'Reel Drop', mockFetch);
+    assert.ok(igId);
+    const igMediaCall = calls.find((c) => c.url.endsWith('/ig_1/media'));
+    assert.equal(igMediaCall.body.media_type, 'REELS');
+    assert.equal(igMediaCall.body.video_url, videoUrl);
+    assert.equal(igMediaCall.body.share_to_feed, true);
+});
+
+test('analyzePhotosAndWriteCaption parses Gemini Vision JSON cleanly', async () => {
+    const mockGeminiFetch = async (_url, init) => {
+        const parsed = JSON.parse(init.body);
+        assert.ok(parsed.contents[0].parts.some((p) => p.inlineData?.data === 'ZmFrZV9pbWc='));
+        return {
+            ok: true,
+            json: async () => ({
+                candidates: [
+                    {
+                        content: {
+                            parts: [
+                                {
+                                    text: '```json\n{"visualSummary":"Olive textured pure cotton graphic tee","hookStyle":"detail_spotlight","suggestedFormat":"REEL","caption":"Olive waffle texture meets clean street fit.\\nAvailable Sizes: M, L, XL\\n#ZainGentsPalace"}\n```',
+                                },
+                            ],
+                        },
+                    },
+                ],
+            }),
+        };
+    };
+
+    const result = await aiManagerMod.analyzePhotosAndWriteCaption(
+        {
+            apiKey: 'AIzaTestKey123',
+            imagesBase64: [
+                { base64Data: 'ZmFrZV9pbWc=', mimeType: 'image/jpeg' },
+                { base64Data: 'ZmFrZV9pbWcy', mimeType: 'image/jpeg' },
+            ],
+            category: 'T-Shirt',
+            fabric: 'Pure Cotton',
+            sizes: 'M, L, XL',
+        },
+        mockGeminiFetch
+    );
+
+    assert.equal(result.hookStyle, 'detail_spotlight');
+    assert.equal(result.suggestedFormat, 'REEL');
+    assert.ok(result.visualSummary.includes('Olive textured'));
+    assert.ok(result.caption.includes('Available Sizes: M, L, XL'));
+});
+
+test('computeEngagementScore & selectOptimalPostingHourIst shift schedule when a peak hour wins by >= 20%', () => {
+    const scoreHigh = insightsMod.computeEngagementScore({
+        reach: 1200,
+        saves: 45,
+        shares: 30,
+        comments: 12,
+        likes: 110,
+    });
+    const scoreLow = insightsMod.computeEngagementScore({
+        reach: 400,
+        saves: 5,
+        shares: 2,
+        comments: 2,
+        likes: 35,
+    });
+    assert.ok(scoreHigh > scoreLow);
+
+    // Build UTC timestamps for 20:00 IST (14:30 UTC) vs 18:30 IST (13:00 UTC)
+    const result = insightsMod.selectOptimalPostingHourIst(
+        [
+            { publishedAt: new Date('2026-11-20T13:00:00.000Z'), engagementScore: 400 },
+            { publishedAt: new Date('2026-11-21T14:30:00.000Z'), engagementScore: 1100 },
+            { publishedAt: new Date('2026-11-22T14:30:00.000Z'), engagementScore: 1250 },
+        ],
+        '18:30'
+    );
+
+    assert.equal(result.shouldSwitch, true);
+    assert.equal(result.bestHourIst, '20:00');
+    assert.ok(result.reason.includes('Auto-shifted daily post time'));
+});
+
+test('draftOrClassifyComment handles fallback buying inquiries cleanly without Gemini key', async () => {
+    const res = await aiManagerMod.draftOrClassifyComment({
+        commentText: 'Price pls? Size XL available?',
+        username: 'rahul_k',
+        category: 'T-Shirt',
+        fabric: 'Pure Cotton',
+        sizes: 'M, L, XL',
+    });
+    assert.equal(res.category, 'BUYING_INQUIRY');
+    assert.ok(res.replyText.includes('wa.me/919037106449'));
+});
+
+test('fetchInstagramMediaMetrics & reconcileDeletedSocialPosts detect posts deleted on Instagram/Facebook', async () => {
+    const mockDeletedFetch = async () => ({
+        ok: false,
+        status: 400,
+        json: async () => ({
+            error: {
+                code: 100,
+                error_subcode: 33,
+                message: "Unsupported get request. Object with ID '17841_deleted' does not exist",
+            },
+        }),
+    });
+
+    const metrics = await insightsMod.fetchInstagramMediaMetrics('17841_deleted', 'tok', mockDeletedFetch);
+    assert.equal(metrics.exists, false);
+
+    const updatedCalls = [];
+    const fakePrisma = {
+        setting: {
+            findUnique: async () => ({
+                value: JSON.stringify({ fbPageId: 'p1', igUserId: 'ig1', accessToken: 'tok_live' }),
+            }),
+        },
+        socialQueueItem: {
+            findMany: async () => [
+                {
+                    id: 'post_deleted_1',
+                    igMediaId: '17841_deleted',
+                    fbPostId: 'p1_deleted',
+                    status: 'PUBLISHED',
+                },
+            ],
+            update: async (args) => {
+                updatedCalls.push(args);
+                return args;
+            },
+        },
+    };
+
+    const res = await insightsMod.reconcileDeletedSocialPosts(fakePrisma, mockDeletedFetch);
+    assert.equal(res.markedDeleted, 1);
+    assert.equal(updatedCalls[0].data.status, 'DELETED');
+    assert.equal(updatedCalls[0].data.igMediaId, null);
+    assert.equal(updatedCalls[0].data.fbPostId, null);
 });

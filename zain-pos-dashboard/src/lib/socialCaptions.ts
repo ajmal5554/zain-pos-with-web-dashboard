@@ -5,6 +5,8 @@ export interface SocialCaptionInput {
     styleNote?: string;
 }
 
+import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
+
 export const SOCIAL_CATEGORIES = [
     'Shirt',
     'T-Shirt',
@@ -190,4 +192,247 @@ export async function normalizeSocialImageForMeta(
         base64Data: commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl,
         mimeType: 'image/jpeg',
     };
+}
+
+export type SocialCommentMode = 'OFF' | 'DRAFT' | 'AUTO_REPLY';
+export type SocialPostFormat = 'CAROUSEL' | 'REEL' | 'SINGLE';
+
+export interface SocialConfigData {
+    fbPageId: string;
+    igUserId: string;
+    publicApiBaseUrl: string;
+    postTimeIst: string;
+    defaultTargetFacebook: boolean;
+    defaultTargetInstagram: boolean;
+    hasAccessToken: boolean;
+    maskedAccessToken: string;
+    hasGeminiKey?: boolean;
+    maskedGeminiKey?: string;
+    aiAutoCaptions?: boolean;
+    aiAutoOptimizeTime?: boolean;
+    aiCommentMode?: SocialCommentMode;
+    aiLastActionNote?: string;
+    aiLastInsightsSyncAt?: string;
+}
+
+export interface SocialQueueMediaItem {
+    id: string;
+    sortOrder: number;
+    mimeType: string;
+}
+
+export interface SocialQueueItemData {
+    id: string;
+    category: string;
+    fabric: string;
+    sizes: string;
+    caption: string;
+    postFormat?: string;
+    aiHookStyle?: string | null;
+    aiVisualSummary?: string | null;
+    targetFacebook: boolean;
+    targetInstagram: boolean;
+    scheduledFor: string;
+    status: 'QUEUED' | 'PUBLISHING' | 'PUBLISHED' | 'PARTIAL' | 'FAILED' | 'CANCELLED' | 'DELETED';
+    fbPostId?: string | null;
+    igMediaId?: string | null;
+    reachCount?: number;
+    likesCount?: number;
+    commentsCount?: number;
+    sharesCount?: number;
+    savesCount?: number;
+    engagementScore?: number;
+    error?: string | null;
+    publishedAt?: string | null;
+    media: SocialQueueMediaItem[];
+}
+
+export interface SocialCommentReplyData {
+    id: string;
+    postId: string;
+    igCommentId: string;
+    username?: string | null;
+    commentText: string;
+    replyText?: string | null;
+    category: string;
+    status: string;
+    createdAt: string;
+    post?: { category: string; fabric: string; caption: string };
+}
+
+export interface SocialAnalyticsData {
+    kpis: {
+        publishedCount: number;
+        totalReach: number;
+        totalSaves: number;
+        totalShares: number;
+        currentPostTimeIst: string;
+        learnedBestHourIst: string | null;
+        topFabric: string | null;
+        topFormat: string | null;
+    };
+    strategy: {
+        summaryText: string;
+        recommendations: string[];
+        createdAt: string;
+    } | null;
+    lastActionNote: string;
+    lastInsightsSyncAt: string;
+    pendingComments: SocialCommentReplyData[];
+    recentReplies: SocialCommentReplyData[];
+}
+
+export function formatIstDateTime(iso: string): string {
+    try {
+        return new Date(iso).toLocaleString('en-IN', {
+            timeZone: 'Asia/Kolkata',
+            day: '2-digit',
+            month: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: true,
+        });
+    } catch {
+        return iso;
+    }
+}
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+}
+
+/**
+ * Generates an H.264 9:16 vertical MP4 Reel directly in the browser using WebCodecs + mp4-muxer
+ * (no server FFmpeg binary needed). Returns base64 MP4 or null if WebCodecs is unsupported.
+ */
+export async function buildBrowserReelMp4(
+    photos: Array<{ dataUrl: string }>,
+    bannerLabel: string = 'ZAIN GENTS PALACE'
+): Promise<string | null> {
+    if (
+        typeof VideoEncoder === 'undefined' ||
+        typeof VideoFrame === 'undefined' ||
+        !photos.length
+    ) {
+        return null;
+    }
+
+    const width = 720;
+    const height = 1280;
+    const fps = 12;
+    const codecs = ['avc1.42E01F', 'avc1.4D401F', 'avc1.42001E'];
+
+    let supportedCodec: string | null = null;
+    for (const codec of codecs) {
+        try {
+            const check = await VideoEncoder.isConfigSupported({
+                codec,
+                width,
+                height,
+                bitrate: 2_200_000,
+                framerate: fps,
+            });
+            if (check.supported) {
+                supportedCodec = codec;
+                break;
+            }
+        } catch {
+            // Try next H.264 profile
+        }
+    }
+    if (!supportedCodec) return null;
+
+    const loadedImages = await Promise.all(
+        photos.slice(0, 10).map(
+            (p) =>
+                new Promise<HTMLImageElement>((resolve, reject) => {
+                    const img = new Image();
+                    img.onload = () => resolve(img);
+                    img.onerror = () => reject(new Error('Image load failed'));
+                    img.src = p.dataUrl;
+                })
+        )
+    );
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    const target = new ArrayBufferTarget();
+    const muxer = new Muxer({
+        target,
+        video: { codec: 'avc', width, height, frameRate: fps },
+        fastStart: 'in-memory',
+    });
+
+    const encoder = new VideoEncoder({
+        output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+        error: () => {},
+    });
+
+    encoder.configure({
+        codec: supportedCodec,
+        width,
+        height,
+        bitrate: 2_200_000,
+        framerate: fps,
+    });
+
+    const framesPerSlide = loadedImages.length === 1 ? 36 : 24; // ~2-3 sec total/slide
+    let frameIndex = 0;
+
+    for (let slideIdx = 0; slideIdx < loadedImages.length; slideIdx++) {
+        const img = loadedImages[slideIdx];
+        for (let f = 0; f < framesPerSlide; f++) {
+            const progress = framesPerSlide > 1 ? f / (framesPerSlide - 1) : 0;
+            const zoom = 1 + progress * 0.06;
+
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(0, 0, width, height);
+
+            const baseScale = Math.min((width * 0.94) / img.width, (height * 0.72) / img.height);
+            const drawW = img.width * baseScale * zoom;
+            const drawH = img.height * baseScale * zoom;
+            const drawX = (width - drawW) / 2;
+            const drawY = (height - drawH) / 2;
+            ctx.drawImage(img, drawX, drawY, drawW, drawH);
+
+            // Subtle store header pill
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+            ctx.fillRect(0, 0, width, 92);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 26px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(bannerLabel.toUpperCase(), width / 2, 56);
+
+            // Bottom slide pill
+            if (loadedImages.length > 1) {
+                ctx.fillStyle = 'rgba(16, 185, 129, 0.92)';
+                ctx.fillRect(width / 2 - 90, height - 110, 180, 44);
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 22px sans-serif';
+                ctx.fillText(`COLOR ${slideIdx + 1} / ${loadedImages.length}`, width / 2, height - 80);
+            }
+
+            const timestampUs = Math.round((frameIndex * 1_000_000) / fps);
+            const durationUs = Math.round(1_000_000 / fps);
+            const frame = new VideoFrame(canvas, { timestamp: timestampUs, duration: durationUs });
+            encoder.encode(frame, { keyFrame: f === 0 });
+            frame.close();
+            frameIndex += 1;
+        }
+    }
+
+    await encoder.flush();
+    encoder.close();
+    muxer.finalize();
+
+    return uint8ArrayToBase64(new Uint8Array(target.buffer));
 }

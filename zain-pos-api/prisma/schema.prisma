@@ -367,25 +367,65 @@ model WhatsAppDispatchStatus {
 }
 
 model SocialQueueItem {
-  id              String             @id @default(uuid())
+  id              String               @id @default(uuid())
   category        String
   fabric          String
-  sizes           String             @default("")
+  sizes           String               @default("")
   caption         String
-  targetFacebook  Boolean            @default(true) @map("target_facebook")
-  targetInstagram Boolean            @default(true) @map("target_instagram")
-  scheduledFor    DateTime           @map("scheduled_for")
-  status          String             @default("QUEUED") // 'QUEUED' | 'PUBLISHING' | 'PUBLISHED' | 'PARTIAL' | 'FAILED' | 'CANCELLED'
-  fbPostId        String?            @map("fb_post_id")
-  igMediaId       String?            @map("ig_media_id")
+  postFormat      String               @default("CAROUSEL") @map("post_format") // 'SINGLE' | 'CAROUSEL' | 'REEL'
+  aiHookStyle     String?              @map("ai_hook_style")
+  aiVisualSummary String?              @map("ai_visual_summary")
+  targetFacebook  Boolean              @default(true) @map("target_facebook")
+  targetInstagram Boolean              @default(true) @map("target_instagram")
+  scheduledFor    DateTime             @map("scheduled_for")
+  status          String               @default("QUEUED") // 'QUEUED' | 'PUBLISHING' | 'PUBLISHED' | 'PARTIAL' | 'FAILED' | 'CANCELLED'
+  fbPostId        String?              @map("fb_post_id")
+  igMediaId       String?              @map("ig_media_id")
+  reachCount      Int                  @default(0) @map("reach_count")
+  likesCount      Int                  @default(0) @map("likes_count")
+  commentsCount   Int                  @default(0) @map("comments_count")
+  sharesCount     Int                  @default(0) @map("shares_count")
+  savesCount      Int                  @default(0) @map("saves_count")
+  engagementScore Float                @default(0) @map("engagement_score")
+  lastInsightsAt  DateTime?            @map("last_insights_at")
   error           String?
-  publishedAt     DateTime?          @map("published_at")
-  createdAt       DateTime           @default(now()) @map("created_at")
-  updatedAt       DateTime           @updatedAt @map("updated_at")
+  publishedAt     DateTime?            @map("published_at")
+  createdAt       DateTime             @default(now()) @map("created_at")
+  updatedAt       DateTime             @updatedAt @map("updated_at")
   media           SocialMediaAsset[]
+  commentReplies  SocialCommentReply[]
 
   @@index([status, scheduledFor])
   @@map("social_queue_items")
+}
+
+model SocialCommentReply {
+  id          String          @id @default(uuid())
+  postId      String          @map("post_id")
+  post        SocialQueueItem @relation(fields: [postId], references: [id], onDelete: Cascade)
+  igCommentId String          @unique @map("ig_comment_id")
+  username    String?
+  commentText String          @map("comment_text")
+  replyText   String?         @map("reply_text")
+  category    String          @default("INQUIRY") // 'BUYING_INQUIRY' | 'PRAISE' | 'SPAM_OR_NEGATIVE'
+  status      String          @default("DRAFT") // 'DRAFT' | 'SENT' | 'SKIPPED'
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  @@index([status, createdAt])
+  @@map("social_comment_replies")
+}
+
+model SocialStrategySnapshot {
+  id                  String   @id @default(uuid())
+  summaryText         String   @map("summary_text")
+  recommendationsJson String   @map("recommendations_json")
+  bestHourIst         String?  @map("best_hour_ist")
+  topCategory         String?  @map("top_category")
+  topFabric           String?  @map("top_fabric")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  @@map("social_strategy_snapshots")
 }
 
 model SocialMediaAsset {

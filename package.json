@@ -49,6 +49,7 @@
     "jspdf": "^2.5.2",
     "jspdf-autotable": "^5.0.7",
     "lucide-react": "^0.323.0",
+    "mp4-muxer": "^5.2.2",
     "mssql": "^12.2.0",
     "node-thermal-printer": "^4.4.4",
     "qrcode": "^1.5.4",

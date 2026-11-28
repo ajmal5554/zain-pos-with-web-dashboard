@@ -20,6 +20,7 @@ import socialRoutes from './routes/social';
 import { ensureLocalDefaults } from './bootstrap';
 import { PrismaClient } from '@prisma/client';
 import { processDueSocialPosts } from './services/socialPublisher';
+import { syncAllPostInsights } from './services/socialInsights';
 
 dotenv.config();
 
@@ -62,10 +63,18 @@ app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/social', socialRoutes);
 
 const socialSchedulerPrisma = new PrismaClient();
+let lastInsightsSyncMs = 0;
 setInterval(() => {
     processDueSocialPosts(socialSchedulerPrisma).catch((err) =>
         console.warn('Social scheduler tick error:', err?.message || err)
     );
+    const now = Date.now();
+    if (now - lastInsightsSyncMs >= 30 * 60_000) {
+        lastInsightsSyncMs = now;
+        syncAllPostInsights(socialSchedulerPrisma).catch((err) =>
+            console.warn('Social insights sync error:', err?.message || err)
+        );
+    }
 }, 60_000);
 
 // Health check
