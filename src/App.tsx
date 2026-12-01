@@ -13,6 +13,7 @@ import { ActivityPage } from './pages/Activity';
 import { Users } from './pages/Users';
 import { Permissions } from './pages/Permissions';
 import { Forecasting } from './pages/Forecasting';
+import { StoreManager } from './pages/StoreManager';
 import { CashDrawerPage } from './pages/CashDrawer';
 import { Stock } from './pages/Stock';
 import { Purchases } from './pages/Purchases';
@@ -162,6 +163,14 @@ function App() {
                                 element={
                                     <InsightsRoute>
                                         <PageBoundary><Forecasting /></PageBoundary>
+                                    </InsightsRoute>
+                                }
+                            />
+                            <Route
+                                path="manager"
+                                element={
+                                    <InsightsRoute>
+                                        <PageBoundary><StoreManager /></PageBoundary>
                                     </InsightsRoute>
                                 }
                             />

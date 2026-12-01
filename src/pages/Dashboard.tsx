@@ -8,7 +8,9 @@ import {
     AlertTriangle,
     Package,
     Calendar,
-    Info
+    Info,
+    Briefcase,
+    ArrowRight,
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { reportsService } from '../services/reports.service';
@@ -65,6 +67,10 @@ export const Dashboard: React.FC = () => {
     const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
     const [selectedDate, setSelectedDate] = useState(formatDateInputValue(new Date()));
     const [paymentMethods, setPaymentMethods] = useState<Record<string, boolean>>(getStoredPaymentMethods);
+    const [managerBrief, setManagerBrief] = useState<{
+        headlineBrief: string;
+        topActions: Array<{ id: string; title: string; impactLabel: string }>;
+    } | null>(null);
 
     useEffect(() => {
         const handlePmUpdate = (e: any) => {
@@ -103,6 +109,20 @@ export const Dashboard: React.FC = () => {
             setYesterdayStats(yesterdayReport);
             setLowStockItems(lowStock);
             setTopProducts(topSelling);
+
+            if ((user?.role === 'ADMIN' || user?.permViewInsights) && (window.electronAPI as any)?.manager?.getReport) {
+                (window.electronAPI as any).manager
+                    .getReport()
+                    .then((mRes: any) => {
+                        if (mRes?.success && mRes.data) {
+                            setManagerBrief({
+                                headlineBrief: mRes.data.headlineBrief,
+                                topActions: (mRes.data.topActions || []).slice(0, 3),
+                            });
+                        }
+                    })
+                    .catch(() => {});
+            }
 
             if (pmResult?.success && pmResult.data) {
                 try {
@@ -472,6 +492,44 @@ export const Dashboard: React.FC = () => {
                     );
                 })}
             </div>
+
+            {managerBrief && (
+                <div className="card !p-4 border border-primary-100 dark:border-primary-900/40 bg-gradient-to-r from-primary-50/70 to-indigo-50/40 dark:from-primary-950/20 dark:to-indigo-950/10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div className="flex items-start gap-3 min-w-0">
+                        <div className="p-2 rounded-xl bg-primary-600 text-white shrink-0 mt-0.5">
+                            <Briefcase className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 space-y-1.5">
+                            <p className="text-xs font-bold uppercase tracking-wider text-primary-700 dark:text-primary-300">
+                                AI Store Manager Brief
+                            </p>
+                            <p className="text-sm font-semibold text-gray-900 dark:text-white">
+                                {managerBrief.headlineBrief}
+                            </p>
+                            {managerBrief.topActions.length > 0 && (
+                                <div className="flex flex-wrap gap-2 pt-0.5">
+                                    {managerBrief.topActions.map((act) => (
+                                        <span
+                                            key={act.id}
+                                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/90 dark:bg-dark-card border border-gray-200 dark:border-dark-border text-xs text-gray-700 dark:text-gray-200"
+                                        >
+                                            <span className="font-medium truncate max-w-[220px]">{act.title}</span>
+                                            <span className="text-[11px] font-semibold text-primary-600">{act.impactLabel}</span>
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                    <Link
+                        to="/manager"
+                        className="btn btn-primary btn-sm text-xs shrink-0 flex items-center gap-1.5 self-start lg:self-center"
+                    >
+                        <span>Open AI Store Manager</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                    </Link>
+                </div>
+            )}
 
             {/* Sales Chart */}
             <div className="card">

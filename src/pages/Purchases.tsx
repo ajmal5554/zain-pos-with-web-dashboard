@@ -107,7 +107,9 @@ export const Purchases: React.FC = () => {
         return { form: initial(), options: [], pending: false };
     });
 
-    const [tab, setTab] = useState<'history' | 'new'>('history');
+    const [tab, setTab] = useState<'history' | 'new'>(() =>
+        typeof window !== 'undefined' && window.location.hash.includes('from=manager') ? 'new' : 'history'
+    );
     const [history, setHistory] = useState<PurchaseRecord[]>([]);
     const [total, setTotal] = useState(0);
     const [page, setPage] = useState(1);

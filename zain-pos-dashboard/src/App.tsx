@@ -20,6 +20,7 @@ import PermissionsPage from './pages/Permissions';
 import SettingsPage from './pages/Settings';
 import SocialAutoPostPage from './pages/SocialAutoPost';
 import WhatsAppInboxPage from './pages/WhatsAppInbox';
+import NotificationsPage from './pages/Notifications';
 import './index.css';
 
 function AppBootScreen() {
@@ -151,6 +152,16 @@ function AppRoutes() {
           <PrivateRoute routePath="/whatsapp-inbox">
             <DashboardLayout>
               <WhatsAppInboxPage />
+            </DashboardLayout>
+          </PrivateRoute>
+        }
+      />
+      <Route
+        path="/notifications"
+        element={
+          <PrivateRoute>
+            <DashboardLayout>
+              <NotificationsPage />
             </DashboardLayout>
           </PrivateRoute>
         }

@@ -1,6 +1,14 @@
 import { sendReceipt } from './receipt-printer.service';
 import {getBusinessInsights} from './insights.service';
 import {getProfitReport} from './profit.service';
+import {
+    getStoreManagerReport,
+    askDesktopStoreManager,
+    refreshDesktopProactiveIdeas,
+    executeManagerAction,
+    getManagerConfig,
+    saveManagerConfig,
+} from './manager.service';
 import { app, BrowserWindow, ipcMain, dialog, screen, nativeImage, shell, Notification } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -5923,6 +5931,9 @@ ipcMain.handle('register:get-current', async (_event) => {
                 register.id
             );
 
+            // Keep cloud monitor in sync when cashier views register (including historical rows)
+            cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer background sync skipped:', err?.message));
+
             // 5. Calculate totals and get itemized POS cash sales
             const effectiveDate = register.date || todayStr;
             const { totalCash: cashSales, grossCash, refundCash, saleEntries } = await getTodaySalesData(effectiveDate);
@@ -6289,6 +6300,9 @@ for(const [channel,handler] of [
     try{
         const data=channel==='expenses:create'||channel==='expenses:act'
             ?await withRegisterLock(()=>handler(prisma,args,user)):await handler(prisma,args,user);
+        if (channel==='expenses:create'||channel==='expenses:act') {
+            cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer expense sync skipped:', err?.message));
+        }
         return {success:true,data};
     }catch(error){return {success:false,error:error instanceof Error?error.message:'Expense request failed.'};}
 },{trustedSession:true});
@@ -6299,6 +6313,82 @@ createSecureIpcHandler('insights:get',PermissionMiddleware.authenticated,async(_
     try{return {success:true,data:await getBusinessInsights(prisma,user)};}catch(error){return {success:false,error:error instanceof Error?error.message:'Could not load business insights.'};}
 },{trustedSession:true});
 // --- End Business Insights Read Handler ---
+
+// --- AI Store Manager Handlers ---
+createSecureIpcHandler('manager:getReport', PermissionMiddleware.authenticated, async (_event, _args: any, user) => {
+    try {
+        return { success: true, data: await getStoreManagerReport(prisma, user) };
+    } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : 'Could not load AI Store Manager report.' };
+    }
+}, { trustedSession: true });
+
+createSecureIpcHandler('manager:ask', PermissionMiddleware.authenticated, async (_event, args: any, user) => {
+    try {
+        return { success: true, data: await askDesktopStoreManager(prisma, args || {}, user) };
+    } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : 'AI Store Manager could not answer right now.' };
+    }
+}, { trustedSession: true });
+
+createSecureIpcHandler('manager:refreshIdeas', PermissionMiddleware.authenticated, async (_event, _args: any, user) => {
+    try {
+        return { success: true, data: await refreshDesktopProactiveIdeas(prisma, user) };
+    } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : 'Could not refresh store ideas.' };
+    }
+}, { trustedSession: true });
+
+createSecureIpcHandler('manager:applyAction', PermissionMiddleware.authenticated, async (_event, args: any, user) => {
+    try {
+        const result = await executeManagerAction(prisma, args, user);
+        if (result.mode === 'APPLIED') {
+            debouncedProductSync();
+        }
+        return result;
+    } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : 'Could not apply AI Store Manager action.' };
+    }
+}, { trustedSession: true });
+
+createSecureIpcHandler('manager:getConfig', PermissionMiddleware.authenticated, async (_event, _args: any, user) => {
+    try {
+        return { success: true, data: await getManagerConfig(prisma, user) };
+    } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : 'Could not load AI Manager settings.' };
+    }
+}, { trustedSession: true });
+
+createSecureIpcHandler('manager:saveConfig', PermissionMiddleware.editSettings, async (_event, args: any, user) => {
+    try {
+        return { success: true, data: await saveManagerConfig(prisma, args || {}, user) };
+    } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : 'Could not save AI Manager settings.' };
+    }
+}, { trustedSession: true });
+
+createSecureIpcHandler('manager:syncMobileDirectives', PermissionMiddleware.authenticated, async (_event, _args: any, user) => {
+    try {
+        if (!user?.isActive || !(user.role === 'ADMIN' || user.permManageProducts)) {
+            throw new Error('Product management permission is required to sync mobile approvals.');
+        }
+        const setting = await prisma.setting.findUnique({ where: { key: 'CLOUD_API_URL' } });
+        if (!setting?.value) {
+            return { success: false, error: 'Cloud API URL not configured in Settings.' };
+        }
+        const guard = isCloudDataUploadBlocked(setting.value);
+        if (guard.blocked) {
+            return { success: false, error: guard.reason };
+        }
+        cloudSync.setApiUrl(setting.value);
+        await loadCloudSyncSecret();
+        const result = await cloudSync.syncManagerSnapshotAndDirectives();
+        return { success: true, data: result };
+    } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : 'Could not sync mobile approvals.' };
+    }
+}, { trustedSession: true });
+// --- End AI Store Manager Handlers ---
 
 createSecureIpcHandler('profit:get',PermissionMiddleware.authenticated,async(_event,args:any,user)=>{
     try{return {success:true,data:await getProfitReport(prisma,args,user)};}catch(error){return {success:false,error:error instanceof Error?error.message:'Could not load profit.'};}
@@ -6373,6 +6463,9 @@ for (const [channel, handler] of [
             const data = ['purchases:receive','purchases:pay','purchases:adjust','purchases:refund'].includes(channel)
                 ? await withRegisterLock(() => handler(prisma, args, user))
                 : await handler(prisma, args, user);
+            if (['purchases:receive','purchases:pay','purchases:refund'].includes(channel)) {
+                cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer purchase sync skipped:', err?.message));
+            }
             return { success: true, data };
         }
         catch (error) { return { success: false, error: error instanceof Error ? error.message : 'Purchase request failed.' }; }

@@ -1084,25 +1084,25 @@ export default function SocialAutoPost() {
                     <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50">
                         <div className="text-[10px] font-semibold uppercase text-slate-400">Total Reach</div>
                         <div className="mt-0.5 text-base font-bold text-slate-900 dark:text-white">
-                            {(analytics?.kpis.totalReach ?? 0).toLocaleString('en-IN')}
+                            {(analytics?.kpis?.totalReach ?? 0).toLocaleString('en-IN')}
                         </div>
                     </div>
                     <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50">
                         <div className="text-[10px] font-semibold uppercase text-slate-400">Saves + Shares</div>
                         <div className="mt-0.5 text-base font-bold text-emerald-600">
-                            {((analytics?.kpis.totalSaves ?? 0) + (analytics?.kpis.totalShares ?? 0)).toLocaleString('en-IN')}
+                            {((analytics?.kpis?.totalSaves ?? 0) + (analytics?.kpis?.totalShares ?? 0)).toLocaleString('en-IN')}
                         </div>
                     </div>
                     <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50">
                         <div className="text-[10px] font-semibold uppercase text-slate-400">Best IST Time</div>
                         <div className="mt-0.5 text-base font-bold text-slate-900 dark:text-white">
-                            {analytics?.kpis.learnedBestHourIst || `${postTimeIst}`}
+                            {analytics?.kpis?.learnedBestHourIst || `${postTimeIst}`}
                         </div>
                     </div>
                     <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50">
                         <div className="text-[10px] font-semibold uppercase text-slate-400">Top Fabric</div>
                         <div className="mt-0.5 truncate text-sm font-bold text-slate-900 dark:text-white">
-                            {analytics?.kpis.topFabric || 'Learning...'}
+                            {analytics?.kpis?.topFabric || 'Learning...'}
                         </div>
                     </div>
                 </div>
@@ -1120,9 +1120,9 @@ export default function SocialAutoPost() {
                             Weekly AI Strategy
                         </div>
                         <p className="text-slate-600 dark:text-slate-400">{analytics.strategy.summaryText}</p>
-                        {analytics.strategy.recommendations?.length > 0 && (
+                        {(analytics.strategy.recommendations?.length ?? 0) > 0 && (
                             <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-slate-600 dark:text-slate-400">
-                                {analytics.strategy.recommendations.map((rec, i) => (
+                                {analytics.strategy.recommendations?.map((rec, i) => (
                                     <li key={i}>{rec}</li>
                                 ))}
                             </ul>
@@ -1134,9 +1134,9 @@ export default function SocialAutoPost() {
                     <div className="space-y-2">
                         <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
                             <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
-                            Pending Instagram Comment Drafts ({analytics?.pendingComments.length})
+                            Pending Instagram Comment Drafts ({analytics?.pendingComments?.length ?? 0})
                         </div>
-                        {analytics?.pendingComments.map((c) => (
+                        {analytics?.pendingComments?.map((c) => (
                             <div
                                 key={c.id}
                                 className="space-y-2 rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-950"

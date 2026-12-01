@@ -592,29 +592,29 @@ export default function CustomersPage() {
 
                             {detailCustomer?.sales && detailCustomer.sales.length > 0 ? (
                                 <div className="border rounded-md overflow-x-auto max-h-56 overflow-y-auto">
-                                    <table className="w-full min-w-[380px] text-xs">
+                                    <table className="w-full text-xs">
                                         <thead className="bg-muted text-muted-foreground border-b">
                                             <tr>
-                                                <th className="py-2 px-3 text-left">Bill #</th>
-                                                <th className="py-2 px-3 text-left">Date</th>
-                                                <th className="py-2 px-3 text-left">Mode</th>
-                                                <th className="py-2 px-3 text-right">Amount</th>
+                                                <th className="py-2 px-2 sm:px-3 text-left">Bill #</th>
+                                                <th className="py-2 px-2 sm:px-3 text-left">Date</th>
+                                                <th className="py-2 px-2 sm:px-3 text-left">Mode</th>
+                                                <th className="py-2 px-2 sm:px-3 text-right">Amount</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y">
                                             {detailCustomer.sales.map((s) => (
                                                 <tr key={s.id} className="hover:bg-muted/50">
-                                                    <td className="py-2 px-3 font-mono font-medium">#{s.billNo}</td>
-                                                    <td className="py-2 px-3 text-muted-foreground">
-                                                        {new Date(s.createdAt).toLocaleDateString()}
+                                                    <td className="py-2 px-2 sm:px-3 font-mono font-medium whitespace-nowrap">#{s.billNo}</td>
+                                                    <td className="py-2 px-2 sm:px-3 text-muted-foreground whitespace-nowrap">
+                                                        {new Date(s.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
                                                     </td>
-                                                    <td className="py-2 px-3">
+                                                    <td className="py-2 px-2 sm:px-3">
                                                         <Badge variant="outline" className="text-[10px]">
                                                             {s.paymentMethod}
                                                         </Badge>
                                                     </td>
-                                                    <td className="py-2 px-3 text-right font-bold">
-                                                        ₹{s.grandTotal.toFixed(2)}
+                                                    <td className="py-2 px-2 sm:px-3 text-right font-bold whitespace-nowrap">
+                                                        ₹{s.grandTotal.toFixed(0)}
                                                     </td>
                                                 </tr>
                                             ))}

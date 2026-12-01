@@ -19,6 +19,7 @@ const ROUTE_PERMISSION_MAP: Record<string, keyof PermissionUser | 'ADMIN_OR_MANA
     '/products': 'permManageProducts',
     '/reports': 'permViewGstReports',
     '/forecasting': 'permViewInsights',
+    '/manager': 'permViewInsights',
     '/cash-drawer': 'permManageCashDrawer',
     '/users': 'permManageUsers',
     '/permissions': 'ADMIN_OR_MANAGE_USERS',

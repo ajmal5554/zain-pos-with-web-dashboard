@@ -368,6 +368,50 @@ function createDevBridgeHandler(options = {}) {
                         break;
                     }
 
+                    case 'manager:getReport': {
+                        const managerSvc = loadTypeScriptModule(path.resolve(__dirname, 'manager.service.ts'));
+                        responseData = { success: true, data: await managerSvc.getStoreManagerReport(prisma, user) };
+                        break;
+                    }
+
+                    case 'manager:ask': {
+                        const managerSvc = loadTypeScriptModule(path.resolve(__dirname, 'manager.service.ts'));
+                        responseData = { success: true, data: await managerSvc.askDesktopStoreManager(prisma, args || {}, user) };
+                        break;
+                    }
+
+                    case 'manager:refreshIdeas': {
+                        const managerSvc = loadTypeScriptModule(path.resolve(__dirname, 'manager.service.ts'));
+                        responseData = { success: true, data: await managerSvc.refreshDesktopProactiveIdeas(prisma, user) };
+                        break;
+                    }
+
+                    case 'manager:applyAction': {
+                        const managerSvc = loadTypeScriptModule(path.resolve(__dirname, 'manager.service.ts'));
+                        responseData = await managerSvc.executeManagerAction(prisma, args, user);
+                        break;
+                    }
+
+                    case 'manager:getConfig': {
+                        const managerSvc = loadTypeScriptModule(path.resolve(__dirname, 'manager.service.ts'));
+                        responseData = { success: true, data: await managerSvc.getManagerConfig(prisma, user) };
+                        break;
+                    }
+
+                    case 'manager:saveConfig': {
+                        if (user.role !== 'ADMIN' && !user.permEditSettings) {
+                            throw fail('Permission Denied: You do not have permission to edit AI Manager settings.', 403);
+                        }
+                        const managerSvc = loadTypeScriptModule(path.resolve(__dirname, 'manager.service.ts'));
+                        responseData = { success: true, data: await managerSvc.saveManagerConfig(prisma, args || {}, user) };
+                        break;
+                    }
+
+                    case 'manager:syncMobileDirectives': {
+                        responseData = { success: false, error: 'Mobile sync requires the desktop Electron app.' };
+                        break;
+                    }
+
                     case 'settings:set': {
                         if (user.role !== 'ADMIN' && !user.permEditSettings) {
                             throw fail('Permission Denied: You do not have permission to edit settings.', 403);

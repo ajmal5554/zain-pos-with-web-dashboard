@@ -123,8 +123,21 @@ router.post('/verify-sales', async (req, res) => {
 });
 
 const asDate = (value: any) => {
-    if (!value) return undefined;
-    const parsed = new Date(value);
+    if (value === null || value === undefined || value === '') return undefined;
+    if (typeof value === 'number') {
+        const d = new Date(value);
+        return Number.isNaN(d.getTime()) ? undefined : d;
+    }
+    const str = String(value).trim();
+    if (/^\d{10,15}$/.test(str)) {
+        const d = new Date(Number(str));
+        return Number.isNaN(d.getTime()) ? undefined : d;
+    }
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(str)) {
+        const d = new Date(str.replace(' ', 'T') + 'Z');
+        return Number.isNaN(d.getTime()) ? undefined : d;
+    }
+    const parsed = new Date(str);
     return Number.isNaN(parsed.getTime()) ? undefined : parsed;
 };
 
@@ -1539,12 +1552,15 @@ router.post('/cash-drawer', async (req, res) => {
             const txIds = txs.map((t: any) => String(t.id)).filter(Boolean);
 
             await prisma.$transaction(async (tx) => {
+                const parsedOpenedAt = asDate(reg.openedAt) ?? new Date();
+                const parsedClosedAt = asDate(reg.closedAt) ?? null;
+
                 await tx.cashRegister.upsert({
                     where: { id: reg.id },
                     update: {
                         date: String(reg.date),
-                        openedAt: reg.openedAt ? new Date(reg.openedAt) : new Date(),
-                        closedAt: reg.closedAt ? new Date(reg.closedAt) : null,
+                        openedAt: parsedOpenedAt,
+                        closedAt: parsedClosedAt,
                         openingFloat: Number(reg.openingFloat || 0),
                         closingExpected: reg.closingExpected != null ? Number(reg.closingExpected) : null,
                         closingActual: reg.closingActual != null ? Number(reg.closingActual) : null,
@@ -1555,8 +1571,8 @@ router.post('/cash-drawer', async (req, res) => {
                     create: {
                         id: reg.id,
                         date: String(reg.date),
-                        openedAt: reg.openedAt ? new Date(reg.openedAt) : new Date(),
-                        closedAt: reg.closedAt ? new Date(reg.closedAt) : null,
+                        openedAt: parsedOpenedAt,
+                        closedAt: parsedClosedAt,
                         openingFloat: Number(reg.openingFloat || 0),
                         closingExpected: reg.closingExpected != null ? Number(reg.closingExpected) : null,
                         closingActual: reg.closingActual != null ? Number(reg.closingActual) : null,
@@ -1575,6 +1591,7 @@ router.post('/cash-drawer', async (req, res) => {
 
                 for (const entry of txs) {
                     if (!entry?.id) continue;
+                    const parsedTxCreatedAt = asDate(entry.createdAt) ?? new Date();
                     await tx.cashDrawerTx.upsert({
                         where: { id: String(entry.id) },
                         update: {
@@ -1582,7 +1599,7 @@ router.post('/cash-drawer', async (req, res) => {
                             category: String(entry.category || 'EXPENSE'),
                             amount: Number(entry.amount || 0),
                             note: String(entry.note || ''),
-                            createdAt: entry.createdAt ? new Date(entry.createdAt) : new Date()
+                            createdAt: parsedTxCreatedAt
                         },
                         create: {
                             id: String(entry.id),
@@ -1591,7 +1608,7 @@ router.post('/cash-drawer', async (req, res) => {
                             category: String(entry.category || 'EXPENSE'),
                             amount: Number(entry.amount || 0),
                             note: String(entry.note || ''),
-                            createdAt: entry.createdAt ? new Date(entry.createdAt) : new Date()
+                            createdAt: parsedTxCreatedAt
                         }
                     });
                 }
@@ -1605,7 +1622,7 @@ router.post('/cash-drawer', async (req, res) => {
                 };
             }
 
-            const closedDate = reg.closedAt ? new Date(reg.closedAt) : null;
+            const closedDate = asDate(reg.closedAt);
             const justClosed =
                 String(reg.status || '').toUpperCase() === 'CLOSED' &&
                 prev?.status !== 'CLOSED' &&
@@ -1666,6 +1683,100 @@ router.post('/cash-drawer', async (req, res) => {
     } catch (error: any) {
         console.error('Cash drawer sync error:', error);
         res.status(500).json({ error: error.message });
+    }
+});
+
+// Upload Desktop POS AI Store Manager Snapshot
+router.post('/manager-snapshot', async (req, res) => {
+    try {
+        const { sourceBasis, throughDate, generatedAt, report } = req.body || {};
+        if (!report || typeof report !== 'object') {
+            return res.status(400).json({ success: false, error: 'Invalid manager snapshot payload.' });
+        }
+
+        const shopId = getShopId();
+        await prisma.storeManagerSnapshot.upsert({
+            where: { shopId },
+            update: {
+                sourceBasis: String(sourceBasis || 'DESKTOP_FULL'),
+                throughDate: String(throughDate || new Date().toISOString().slice(0, 10)),
+                reportJson: JSON.stringify(report),
+                generatedAt: asDate(generatedAt) ?? new Date(),
+                syncedAt: new Date(),
+            },
+            create: {
+                shopId,
+                sourceBasis: String(sourceBasis || 'DESKTOP_FULL'),
+                throughDate: String(throughDate || new Date().toISOString().slice(0, 10)),
+                reportJson: JSON.stringify(report),
+                generatedAt: asDate(generatedAt) ?? new Date(),
+                syncedAt: new Date(),
+            },
+        });
+
+        res.json({ success: true });
+    } catch (error: any) {
+        console.error('Manager snapshot sync error:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+// Pull pending Mobile Dashboard directives & anonymized WhatsApp/IG demand snippets
+router.get('/manager-directives', async (_req, res) => {
+    try {
+        const shopId = getShopId();
+        const [directives, recentInboundWa, recentIgComments] = await Promise.all([
+            prisma.managerDirective.findMany({
+                where: { shopId, status: 'PENDING_DESKTOP' },
+                orderBy: { createdAt: 'asc' },
+                take: 30,
+            }),
+            prisma.whatsAppMessage.findMany({
+                where: { direction: 'INBOUND', type: 'text' },
+                orderBy: { createdAt: 'desc' },
+                take: 40,
+                select: { body: true },
+            }),
+            prisma.socialCommentReply.findMany({
+                where: { category: 'BUYING_INQUIRY' },
+                orderBy: { createdAt: 'desc' },
+                take: 25,
+                select: { commentText: true },
+            }),
+        ]);
+
+        const inquirySignals = [
+            ...recentInboundWa.map((m) => String(m.body || '').slice(0, 160)),
+            ...recentIgComments.map((c) => String(c.commentText || '').slice(0, 160)),
+        ].filter(Boolean);
+
+        res.json({ success: true, directives, inquirySignals });
+    } catch (error: any) {
+        console.error('Fetch manager directives error:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+// Acknowledge Mobile Dashboard directives applied or failed on Desktop POS
+router.post('/manager-directives/ack', async (req, res) => {
+    try {
+        const results = Array.isArray(req.body?.results) ? req.body.results : [];
+        for (const r of results) {
+            if (!r?.id) continue;
+            const status = r.status === 'APPLIED' ? 'APPLIED' : 'FAILED';
+            await prisma.managerDirective.updateMany({
+                where: { id: String(r.id) },
+                data: {
+                    status,
+                    error: r.error ? String(r.error).slice(0, 400) : null,
+                    appliedAt: status === 'APPLIED' ? new Date() : null,
+                },
+            });
+        }
+        res.json({ success: true, updated: results.length });
+    } catch (error: any) {
+        console.error('Ack manager directives error:', error);
+        res.status(500).json({ success: false, error: error.message });
     }
 });
 

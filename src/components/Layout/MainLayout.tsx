@@ -24,6 +24,7 @@ import {
     Megaphone,
     MessageCircle,
     AlertCircle,
+    Briefcase,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { useWhatsAppInboxStore } from '../../store/whatsappInboxStore';
@@ -50,6 +51,7 @@ interface MenuItem {
 
 const MENU_ITEMS: MenuItem[] = [
     { path: '/', icon: LayoutDashboard, label: 'Dashboard' },
+    { path: '/manager', icon: Briefcase, label: 'AI Store Manager', adminOnly: true, requiredPerm: 'permViewInsights' },
     { path: '/pos', icon: ShoppingCart, label: 'Point of Sale' },
     { path: '/forecasting', icon: TrendingUp, label: 'Sales Forecasting', adminOnly: true, requiredPerm: 'permViewInsights' },
     { path: '/products', icon: Shirt, label: 'Products', adminOnly: true, requiredPerm: 'permManageProducts' },

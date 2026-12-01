@@ -213,6 +213,42 @@ export const Products: React.FC = () => {
                 categoriesLoaded.current = true;
             }
             hasLoadedProducts.current = true;
+
+            if (typeof window !== 'undefined' && window.location.hash.includes('from=manager') && user?.id) {
+                const draftKey = `manager-new-product-draft-v1:${user.id}`;
+                const rawDraft = localStorage.getItem(draftKey);
+                if (rawDraft) {
+                    localStorage.removeItem(draftKey);
+                    try {
+                        const draft = JSON.parse(rawDraft);
+                        const catList = Array.isArray(categoriesData) ? categoriesData : categories;
+                        const matchedCat =
+                            catList.find((c: any) =>
+                                String(c.name || '').toLowerCase().includes(String(draft.categoryHint || '').toLowerCase().split('/')[0].trim())
+                            ) || catList[0];
+                        setEditingProduct(null);
+                        setCreateCatalogueType('PREPARED');
+                        setFormData({
+                            name: String(draft.name || ''),
+                            categoryId: matchedCat?.id || '',
+                            hsn: '',
+                            taxRate: 5,
+                            variants: [
+                                {
+                                    ...createEmptyVariant(),
+                                    mrp: Number(draft.suggestedMrp || 499),
+                                    sellingPrice: Number(draft.suggestedSellingPrice || 399),
+                                    costPrice: Number(draft.suggestedCostPrice || 220),
+                                },
+                            ],
+                        });
+                        setShowModal(true);
+                        showToast('AI Manager new product idea pre-filled — review barcode & sizes before saving.', 'info');
+                    } catch {
+                        // ignore malformed handoff
+                    }
+                }
+            }
         } catch (error) {
             if (revision !== loadRevision.current) return;
             console.error('Failed to load products data:', error);

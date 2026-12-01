@@ -157,14 +157,17 @@ export function ThermalReceiptModal({ invoice, open, onClose, loading }: Thermal
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 overflow-y-auto bg-slate-950/85 backdrop-blur-sm animate-in fade-in duration-150"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Receipt #${invoice.billNo}`}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 overflow-y-auto bg-slate-950/80 backdrop-blur-sm"
       onClick={onClose}
     >
       {/* Clean Receipt Card (No buttons above it, no tear edge, no printer slot) */}
       <div
         id="thermal-receipt-printable"
         onClick={(e) => e.stopPropagation()}
-        className="relative w-[320px] sm:w-[340px] max-w-[92vw] bg-white text-black rounded-2xl shadow-2xl p-5 sm:p-6 select-text my-auto transition-all"
+        className="relative w-[320px] sm:w-[340px] max-w-[92vw] max-h-[88dvh] overflow-y-auto bg-white text-black rounded-2xl shadow-2xl p-5 sm:p-6 select-text my-auto"
         style={{
           fontFamily: cachedPrinterConfig.fontFamily || 'sans-serif',
           fontSize: '13px',

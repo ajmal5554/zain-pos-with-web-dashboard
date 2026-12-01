@@ -279,7 +279,7 @@ export default function ProductsPage() {
                             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                             <input
                                 type="text"
-                                placeholder="Search by product name, barcode, SKU, or HSN..."
+                                placeholder="Search name, barcode, SKU, or HSN..."
                                 value={search}
                                 onChange={(e) => setSearch(e.target.value)}
                                 className="w-full h-9 rounded-md border border-input bg-background pl-8 pr-8 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

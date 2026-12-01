@@ -78,6 +78,15 @@ export function initBrowserBridge() {
             bulkSyncAll: async () => ({ success: false }),
         },
         insights: {get:()=>callIpc('insights:get')},
+        manager: {
+            getReport: () => callIpc('manager:getReport'),
+            ask: (args: any) => callIpc('manager:ask', args),
+            refreshIdeas: () => callIpc('manager:refreshIdeas'),
+            applyAction: (args: any) => callIpc('manager:applyAction', args),
+            getConfig: () => callIpc('manager:getConfig'),
+            saveConfig: (args: any) => callIpc('manager:saveConfig', args),
+            syncMobileDirectives: () => callIpc('manager:syncMobileDirectives'),
+        },
         settings: {
             get: (args: any) => callIpc('settings:get', args),
             set: (args: any) => callIpc('settings:set', args),

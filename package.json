@@ -17,6 +17,7 @@
     "verify:smoke": "node scripts/release-smoke-check.js",
     "test:profit": "node --test scripts/profit.test.cjs scripts/exchange-profit.test.cjs scripts/business-cycle.test.cjs",
     "test:insights": "node --test scripts/insights.test.cjs scripts/insights-ui.test.cjs scripts/forecast-seasons-ui.test.cjs",
+    "test:manager": "node --test scripts/manager.test.cjs",
     "test:purchase-tax": "node --test scripts/purchase-tax.test.cjs scripts/purchases-ui.test.cjs",
     "test:expenses": "node --test scripts/expenses.test.cjs scripts/expenses-flow.test.cjs scripts/expenses-ui.test.cjs",
     "test:credit-note": "node --test scripts/credit-note.test.cjs",

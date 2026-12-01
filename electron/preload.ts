@@ -209,6 +209,18 @@ const api = {
         export:(input:ExpenseQuery)=>ipcRenderer.invoke('expenses:export',input),
     },
     insights: { get:()=>ipcRenderer.invoke('insights:get') as Promise<{success:boolean;data?:import('../src/types/insights').BusinessInsights;error?:string}> },
+    manager: {
+        getReport: () => ipcRenderer.invoke('manager:getReport') as Promise<{ success: boolean; data?: import('../src/types/manager').StoreManagerReport; error?: string }>,
+        ask: (args: { question: string; history?: import('../src/types/manager').ManagerChatMessage[] }) =>
+            ipcRenderer.invoke('manager:ask', args) as Promise<{ success: boolean; data?: { text: string; mode: 'GEMINI' | 'OFFLINE_RULES'; highlights: string[] }; error?: string }>,
+        refreshIdeas: () => ipcRenderer.invoke('manager:refreshIdeas') as Promise<{ success: boolean; data?: import('../src/types/manager').ProactiveIdea[]; error?: string }>,
+        applyAction: (args: import('../src/types/manager').ManagerActionInput) =>
+            ipcRenderer.invoke('manager:applyAction', args) as Promise<import('../src/types/manager').ManagerActionResult>,
+        getConfig: () => ipcRenderer.invoke('manager:getConfig') as Promise<{ success: boolean; data?: any; error?: string }>,
+        saveConfig: (args: Partial<import('../src/types/manager').ManagerConfig>) =>
+            ipcRenderer.invoke('manager:saveConfig', args) as Promise<{ success: boolean; data?: any; error?: string }>,
+        syncMobileDirectives: () => ipcRenderer.invoke('manager:syncMobileDirectives') as Promise<{ success: boolean; data?: any; error?: string }>,
+    },
     profit: { get:(input:{from:string;to:string})=>ipcRenderer.invoke('profit:get',input) as Promise<{success:boolean;data?:Awaited<ReturnType<typeof import('./profit.service').getProfitReport>>;error?:string}> },
     saleCosts: { get: (saleId:string) => ipcRenderer.invoke('sales:getCosts',{saleId}) },
     purchases: {

@@ -27,6 +27,7 @@ export interface CashRegisterRecord {
     notes: string | null;
     cashIn?: number;
     cashOut?: number;
+    cashSales?: number | null;
     transactions: CashDrawerTxItem[];
 }
 
@@ -44,6 +45,9 @@ export interface CashDrawerSummary {
     todayStr: string;
     register: CashRegisterRecord | null;
     openingFloat: number;
+    isEstimatedFloat?: boolean;
+    floatSourceDate?: string | null;
+    yesterdayClosingActual?: number | null;
     grossCashSales: number;
     cashRefunds: number;
     netCashSales: number;
@@ -52,6 +56,7 @@ export interface CashDrawerSummary {
     expectedCash: number;
     isPreviousDayUnclosed: boolean;
     unclosedRegisterDate: string | null;
+    totalClosedCount?: number;
     ledger: CashLedgerEntry[];
     metrics30d: {
         closedShifts: number;
@@ -62,13 +67,11 @@ export interface CashDrawerSummary {
 
 export const cashDrawerService = {
     async getSummary(): Promise<CashDrawerSummary> {
-        const res = await api.get<CashDrawerSummary>('/cash-drawer/summary', {
-            params: { timezoneOffset: new Date().getTimezoneOffset() }
-        });
+        const res = await api.get<CashDrawerSummary>('/cash-drawer/summary');
         return res.data;
     },
 
-    async getRegisters(params?: { status?: string; limit?: number }): Promise<CashRegisterRecord[]> {
+    async getRegisters(params?: { mode?: 'history' | 'all'; status?: string; limit?: number }): Promise<CashRegisterRecord[]> {
         const res = await api.get<CashRegisterRecord[]>('/cash-drawer/registers', { params });
         return res.data;
     },

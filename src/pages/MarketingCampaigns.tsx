@@ -76,6 +76,31 @@ export const MarketingCampaigns: React.FC = () => {
         if (new URLSearchParams(location.search).get('tab') === 'inbox') {
             setActiveTab('INBOX');
         }
+        if (new URLSearchParams(location.search).get('from') === 'manager') {
+            try {
+                const rawUser = localStorage.getItem('auth-storage');
+                const uid = rawUser ? JSON.parse(rawUser)?.state?.user?.id : null;
+                if (uid) {
+                    const key = `manager-clearance-draft-v1:${uid}`;
+                    const raw = localStorage.getItem(key);
+                    if (raw) {
+                        localStorage.removeItem(key);
+                        const d = JSON.parse(raw);
+                        setActiveTab('BROADCAST');
+                        setCampaignName(d.campaignName || 'Clearance Offer');
+                        setVariables({
+                            collectionName: d.collectionName || 'Clearance Stock Drop',
+                            details: d.details || 'Limited pieces available in store',
+                            sizes: d.sizes || 'M, L, XL',
+                            startingPrice: d.startingPrice || '699',
+                        });
+                        showToast('Clearance offer loaded from AI Store Manager — add product photos & choose audience.', 'info');
+                    }
+                }
+            } catch {
+                // ignore
+            }
+        }
     }, [location.search]);
 
     // Customer & Audience State

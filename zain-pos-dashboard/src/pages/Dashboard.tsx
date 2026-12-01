@@ -9,7 +9,8 @@ import {
   CreditCard,
   Wallet,
   ArrowRight,
-  AlertTriangle
+  AlertTriangle,
+  Briefcase
 } from 'lucide-react';
 import {
   Card,
@@ -36,6 +37,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { hasRouteAccess } from '@/lib/permissions';
 import { DateRangePicker } from '@/components/shared/DateRangePicker';
 import { cashDrawerService, type CashDrawerSummary } from '@/features/cashDrawer/services/cashDrawer.service';
+import { mobileManagerService } from '@/features/manager/services/manager.service';
 import { socket } from '@/lib/socket';
 
 const METHOD_META: Record<string, { label: string; icon: React.ElementType; color: string; bg: string; badge: string }> = {
@@ -49,7 +51,25 @@ export default function DashboardPage() {
     const { dateRange } = useDateFilter();
     const { user } = useAuth();
     const canViewCashDrawer = hasRouteAccess(user, '/cash-drawer');
+    const canViewManager = hasRouteAccess(user, '/manager');
     const [drawerSummary, setDrawerSummary] = React.useState<CashDrawerSummary | null>(null);
+    const [managerHeadline, setManagerHeadline] = React.useState<string | null>(null);
+
+    React.useEffect(() => {
+        if (!canViewManager) return;
+        let active = true;
+        mobileManagerService
+            .getOverview()
+            .then((res) => {
+                if (active && res?.report?.headlineBrief) {
+                    setManagerHeadline(res.report.headlineBrief);
+                }
+            })
+            .catch(() => {});
+        return () => {
+            active = false;
+        };
+    }, [canViewManager]);
 
     React.useEffect(() => {
         if (!canViewCashDrawer) return;
@@ -137,6 +157,29 @@ export default function DashboardPage() {
                     variant={(stats?.lowStock.length || 0) > 0 ? 'warning' : 'default'}
                 />
             </div>
+
+            {canViewManager && managerHeadline && (
+                <Card className="border-primary/20 bg-primary/5">
+                    <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+                                <Briefcase className="h-4 w-4" />
+                            </span>
+                            <div className="min-w-0">
+                                <p className="text-[11px] font-bold uppercase tracking-wider text-primary">AI Store Manager Brief</p>
+                                <p className="text-sm font-semibold text-slate-900 mt-0.5">{managerHeadline}</p>
+                            </div>
+                        </div>
+                        <Link
+                            to="/manager"
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline shrink-0"
+                        >
+                            <span>Open AI Manager</span>
+                            <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                    </CardContent>
+                </Card>
+            )}
 
             {/* Sales Chart */}
             <Card>
@@ -233,10 +276,10 @@ export default function DashboardPage() {
                                     <p className="text-xs text-muted-foreground text-center py-6">No {meta.label} sales in {dateRange.label === 'Today' ? 'today' : 'selected period'}</p>
                                 ) : (
                                     <div className="divide-y max-h-[280px] overflow-y-auto">
-                                        {txList.map((tx: any) => {
+                                        {txList.map((tx: any, idx: number) => {
                                             const time = new Date(tx.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
                                             return (
-                                                <div key={`${tx.id}-${tx.paymentMethod ?? method}`} className="flex items-center justify-between px-4 py-2 hover:bg-muted/30 transition-colors">
+                                                <div key={`${tx.id || tx.billNo || 'tx'}-${tx.paymentMethod ?? method}-${idx}`} className="flex items-center justify-between px-4 py-2 hover:bg-muted/30 transition-colors">
                                                     <div>
                                                         <p className="text-xs font-medium">
                                                             #{tx.billNo ?? tx.id}
@@ -317,12 +360,16 @@ export default function DashboardPage() {
                                         >
                                             {drawerSummary.register.status} ({drawerSummary.register.date})
                                         </Badge>
+                                    ) : drawerSummary.floatSourceDate ? (
+                                        <Badge variant="outline" className="text-[10px] border-sky-200 bg-sky-50 text-sky-700">
+                                            Float from {drawerSummary.floatSourceDate}
+                                        </Badge>
                                     ) : (
-                                        <Badge variant="secondary" className="text-[10px]">No shift synced yet</Badge>
+                                        <Badge variant="secondary" className="text-[10px]">Pending POS Sync</Badge>
                                     )}
                                 </div>
                                 <CardDescription className="text-xs">
-                                    Counter cash breakdown & shift status
+                                    Counter cash breakdown &amp; expected till balance
                                 </CardDescription>
                             </div>
                         </div>
@@ -342,20 +389,22 @@ export default function DashboardPage() {
                         )}
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
                             <div className="rounded-lg border bg-slate-50/70 p-2.5">
-                                <p className="text-[11px] text-muted-foreground">Opening Float</p>
+                                <p className="text-[11px] text-muted-foreground">
+                                    {drawerSummary.isPreviousDayUnclosed ? 'Opening Float' : "Yesterday's Float"}
+                                </p>
                                 <p className="font-bold text-slate-900">₹{drawerSummary.openingFloat.toLocaleString('en-IN')}</p>
                             </div>
                             <div className="rounded-lg border bg-emerald-50/60 p-2.5">
-                                <p className="text-[11px] text-emerald-700">Net Cash Sales</p>
+                                <p className="text-[11px] text-emerald-700">Today&apos;s Cash Sales</p>
                                 <p className="font-bold text-emerald-800">₹{drawerSummary.netCashSales.toLocaleString('en-IN')}</p>
                             </div>
                             <div className="rounded-lg border bg-rose-50/60 p-2.5">
-                                <p className="text-[11px] text-rose-700">Paid Out</p>
+                                <p className="text-[11px] text-rose-700">Outflows / Taken</p>
                                 <p className="font-bold text-rose-800">₹{drawerSummary.cashOut.toLocaleString('en-IN')}</p>
                             </div>
-                            <div className="rounded-lg border bg-slate-900 text-white p-2.5">
-                                <p className="text-[11px] text-slate-300">Expected Cash</p>
-                                <p className="font-bold">₹{drawerSummary.expectedCash.toLocaleString('en-IN')}</p>
+                            <div className="rounded-lg border bg-indigo-50/80 border-indigo-200 p-2.5">
+                                <p className="text-[11px] text-indigo-700 font-medium">Expected in Till</p>
+                                <p className="font-bold text-indigo-900">₹{drawerSummary.expectedCash.toLocaleString('en-IN')}</p>
                             </div>
                         </div>
                     </CardContent>

@@ -1,6 +1,11 @@
 import axios from 'axios';
 import { PrismaClient } from '@prisma/client';
 import { prepareCatalogueSync, acknowledgeCatalogueSync, CATALOGUE_METADATA_VERSION } from './catalogue-sync.service';
+import {
+    executeManagerAction,
+    getStoreManagerReport,
+    WHATSAPP_INQUIRY_SIGNALS_KEY,
+} from './manager.service';
 
 // We need a local prisma client instance here since we're in the electron process
 // Using 'any' to avoid strict type checks against the generated client if paths differ
@@ -16,6 +21,7 @@ class CloudSyncService {
     private apiUrl: string = '';
     private isSyncing: boolean = false;
     private isRealtimeSyncing: boolean = false;
+    private pendingCashDrawerSync: number = 0;
     private syncSecret: string = process.env.CLOUD_SYNC_SECRET || '';
     private bulkSyncProgress: { total: number; synced: number; percentage: number } | null = null;
 
@@ -268,6 +274,12 @@ class CloudSyncService {
                 where: { id: { in: idsToDelete } }
             });
             console.log(`✅ Successfully drained ${idsToDelete.length} offline records.`);
+
+            if (this.pendingCashDrawerSync > 0) {
+                const retryLimit = this.pendingCashDrawerSync;
+                this.pendingCashDrawerSync = 0;
+                await this.syncCashDrawer(retryLimit);
+            }
         } catch (error: any) {
             console.error('Drain queue error:', error.message);
         }
@@ -279,6 +291,11 @@ class CloudSyncService {
         this.isSyncing = true;
         try {
             await this.drainQueueInternal();
+            if (this.pendingCashDrawerSync > 0) {
+                const retryLimit = this.pendingCashDrawerSync;
+                this.pendingCashDrawerSync = 0;
+                await this.syncCashDrawer(retryLimit);
+            }
         } finally {
             this.isSyncing = false;
         }
@@ -436,8 +453,13 @@ class CloudSyncService {
             }
 
             // 7. Delta Sync: Cash Registers & Drawer Transactions
-            await this.syncCashDrawer(30).catch((err: any) =>
+            await this.syncCashDrawer(120).catch((err: any) =>
                 console.warn('Cash drawer sync skipped:', err?.message || err)
+            );
+
+            // 8. AI Store Manager Snapshot & Mobile Directives
+            await this.syncManagerSnapshotAndDirectives().catch((err: any) =>
+                console.warn('AI Manager sync skipped:', err?.message || err)
             );
 
             const totalSynced = salesCount + productsCount + exchangesCount + refundsCount;
@@ -541,8 +563,86 @@ class CloudSyncService {
         }
     }
 
-    async syncCashDrawer(limit = 30) {
-        if (!this.apiUrl || !prisma) return { success: false, error: 'Sync not configured' };
+    async syncManagerSnapshotAndDirectives() {
+        if (!this.apiUrl || !prisma || !this.syncSecret) {
+            return { success: false, appliedDirectives: 0, error: 'Sync not configured' };
+        }
+
+        let appliedDirectives = 0;
+        const headers = this.getSyncHeaders();
+
+        // 1. Pull pending mobile directives + recent anonymized WhatsApp/IG inquiry texts
+        try {
+            const pullRes = await axios.get(`${this.apiUrl}/api/sync/manager-directives`, {
+                headers,
+                timeout: 15000,
+            });
+            const directives = Array.isArray(pullRes.data?.directives) ? pullRes.data.directives : [];
+            const inquirySignals = Array.isArray(pullRes.data?.inquirySignals) ? pullRes.data.inquirySignals : [];
+
+            if (inquirySignals.length > 0) {
+                await prisma.setting.upsert({
+                    where: { key: WHATSAPP_INQUIRY_SIGNALS_KEY },
+                    update: { value: JSON.stringify(inquirySignals.slice(0, 60)) },
+                    create: { key: WHATSAPP_INQUIRY_SIGNALS_KEY, value: JSON.stringify(inquirySignals.slice(0, 60)) },
+                });
+            }
+
+            const acks: Array<{ id: string; status: 'APPLIED' | 'FAILED'; error?: string }> = [];
+            for (const d of directives) {
+                try {
+                    const actor = d.requestedById
+                        ? await prisma.user.findUnique({ where: { id: d.requestedById } })
+                        : null;
+                    if (!actor || !actor.isActive) {
+                        acks.push({ id: d.id, status: 'FAILED', error: 'Requesting user is unavailable on shop PC.' });
+                        continue;
+                    }
+                    const payload = typeof d.payloadJson === 'string' ? JSON.parse(d.payloadJson) : d.payload;
+                    await executeManagerAction(prisma, payload, actor);
+                    acks.push({ id: d.id, status: 'APPLIED' });
+                    appliedDirectives++;
+                } catch (err: any) {
+                    acks.push({ id: d.id, status: 'FAILED', error: err?.message || 'Failed to apply on PC' });
+                }
+            }
+
+            if (acks.length > 0) {
+                await axios.post(`${this.apiUrl}/api/sync/manager-directives/ack`, { results: acks }, {
+                    headers,
+                    timeout: 15000,
+                });
+            }
+        } catch (err: any) {
+            console.warn('Pull manager directives skipped:', err?.message || err);
+        }
+
+        // 2. Push fresh full desktop StoreManagerReport snapshot to cloud
+        const adminActor = await prisma.user.findFirst({
+            where: { role: 'ADMIN', isActive: true },
+            orderBy: { createdAt: 'asc' },
+        });
+        if (adminActor) {
+            const report = await getStoreManagerReport(prisma, adminActor);
+            await axios.post(`${this.apiUrl}/api/sync/manager-snapshot`, {
+                sourceBasis: report.sourceBasis,
+                throughDate: report.throughDate,
+                generatedAt: report.generatedAt,
+                report,
+            }, {
+                headers,
+                timeout: 20000,
+            });
+        }
+
+        return { success: true, appliedDirectives };
+    }
+
+    async syncCashDrawer(limit = 60) {
+        if (!this.apiUrl || !prisma) {
+            this.pendingCashDrawerSync = Math.max(this.pendingCashDrawerSync, limit);
+            return { success: false, error: 'Sync not configured' };
+        }
         try {
             const registers: any[] = await prisma.$queryRawUnsafe(
                 `SELECT * FROM "CashRegister" ORDER BY date DESC, "openedAt" DESC LIMIT ?`,
@@ -560,12 +660,19 @@ class CloudSyncService {
                 })
             );
 
-            await axios.post(`${this.apiUrl}/api/sync/cash-drawer`, { registers: payload }, {
-                headers: this.getSyncHeaders()
-            });
+            const chunkSize = 50;
+            for (let i = 0; i < payload.length; i += chunkSize) {
+                const chunk = payload.slice(i, i + chunkSize);
+                await axios.post(`${this.apiUrl}/api/sync/cash-drawer`, { registers: chunk }, {
+                    headers: this.getSyncHeaders(),
+                    timeout: 15000
+                });
+            }
+            this.pendingCashDrawerSync = 0;
             return { success: true, count: payload.length };
         } catch (error: any) {
-            console.warn('Cash drawer sync failed:', error.message);
+            this.pendingCashDrawerSync = Math.max(this.pendingCashDrawerSync, limit);
+            console.warn('Cash drawer sync failed (will retry):', error.message);
             return { success: false, error: error.message };
         }
     }
@@ -767,7 +874,7 @@ class CloudSyncService {
                 }
             }
 
-            await this.syncCashDrawer(90).catch((err: any) =>
+            await this.syncCashDrawer(5000).catch((err: any) =>
                 console.warn('Bulk cash drawer sync skipped:', err?.message || err)
             );
 

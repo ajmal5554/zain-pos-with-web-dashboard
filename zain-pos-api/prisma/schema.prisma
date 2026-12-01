@@ -475,3 +475,33 @@ model CashDrawerTx {
 
   @@index([registerId])
 }
+
+model StoreManagerSnapshot {
+  id          String   @id @default(uuid())
+  shopId      String   @unique @map("shop_id")
+  sourceBasis String   @default("DESKTOP_FULL") @map("source_basis")
+  throughDate String   @map("through_date")
+  reportJson  String   @map("report_json")
+  generatedAt DateTime @map("generated_at")
+  syncedAt    DateTime @default(now()) @map("synced_at")
+
+  @@map("store_manager_snapshots")
+}
+
+model ManagerDirective {
+  id              String    @id @default(uuid())
+  shopId          String    @map("shop_id")
+  actionType      String    @map("action_type")
+  summary         String
+  payloadJson     String    @map("payload_json")
+  status          String    @default("PENDING_DESKTOP") // 'PENDING_DESKTOP' | 'APPLIED' | 'FAILED' | 'CANCELLED'
+  requestedById   String    @map("requested_by_id")
+  requestedByName String    @map("requested_by_name")
+  error           String?
+  createdAt       DateTime  @default(now()) @map("created_at")
+  appliedAt       DateTime? @map("applied_at")
+
+  @@index([shopId, status])
+  @@index([createdAt])
+  @@map("manager_directives")
+}

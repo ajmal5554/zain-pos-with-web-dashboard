@@ -6,6 +6,9 @@ import { requireAnyPermission } from '../lib/rbac';
 const router = Router();
 const prisma = new PrismaClient();
 
+// Shop registers always operate in Indian Standard Time (UTC+5:30).
+const SHOP_TZ_OFFSET_MINUTES = -330;
+
 router.use(authMiddleware);
 router.use(async (req: AuthRequest, res, next) => {
     const actor = await requireAnyPermission(
@@ -18,12 +21,12 @@ router.use(async (req: AuthRequest, res, next) => {
     return next();
 });
 
-function getLocalDateStr(date: Date, offsetMinutes: number): string {
+function getLocalDateStr(date: Date, offsetMinutes = SHOP_TZ_OFFSET_MINUTES): string {
     const shifted = new Date(date.getTime() - offsetMinutes * 60_000);
     return shifted.toISOString().slice(0, 10);
 }
 
-function getLocalDayUtcBounds(dateStr: string, offsetMinutes: number): { dayStart: Date; dayEnd: Date } {
+function getLocalDayUtcBounds(dateStr: string, offsetMinutes = SHOP_TZ_OFFSET_MINUTES): { dayStart: Date; dayEnd: Date } {
     const [y, m, d] = dateStr.split('-').map(Number);
     const startMs = Date.UTC(y, m - 1, d, 0, 0, 0, 0) + offsetMinutes * 60_000;
     const endMs = Date.UTC(y, m - 1, d, 23, 59, 59, 999) + offsetMinutes * 60_000;
@@ -44,7 +47,7 @@ function buildEffectiveSaleDateWhere(startDate: Date, endDate: Date) {
     };
 }
 
-async function computeDayCashSales(dateStr: string, offsetMinutes: number) {
+async function computeDayCashSales(dateStr: string, offsetMinutes = SHOP_TZ_OFFSET_MINUTES) {
     const { dayStart, dayEnd } = getLocalDayUtcBounds(dateStr, offsetMinutes);
 
     const [sales, refunds] = await Promise.all([
@@ -72,7 +75,7 @@ async function computeDayCashSales(dateStr: string, offsetMinutes: number) {
     const saleEntries: Array<{
         id: string;
         type: 'CASH_SALE';
-        category: 'SALE';
+        category: 'POS_SALE';
         amount: number;
         note: string;
         createdAt: Date;
@@ -91,7 +94,7 @@ async function computeDayCashSales(dateStr: string, offsetMinutes: number) {
             saleEntries.push({
                 id: `sale-${sale.id}`,
                 type: 'CASH_SALE',
-                category: 'SALE',
+                category: 'POS_SALE',
                 amount: cashPaid,
                 note: `Bill #${sale.billNo}${sale.customerName ? ` (${sale.customerName})` : ''}`,
                 createdAt: sale.actualSaleDate || sale.createdAt,
@@ -143,11 +146,9 @@ async function computeDayCashSales(dateStr: string, offsetMinutes: number) {
 }
 
 // Live Cash Drawer summary for current open register (or latest closed today)
-router.get('/summary', async (req, res) => {
+router.get('/summary', async (_req, res) => {
     try {
-        const offsetParam = Number(req.query.timezoneOffset);
-        const offsetMinutes = Number.isFinite(offsetParam) ? offsetParam : -330; // Default IST
-        const todayStr = getLocalDateStr(new Date(), offsetMinutes);
+        const todayStr = getLocalDateStr(new Date(), SHOP_TZ_OFFSET_MINUTES);
 
         // 1. Prefer any currently OPEN register (including previous unclosed shift)
         let register = await prisma.cashRegister.findFirst({
@@ -165,6 +166,7 @@ router.get('/summary', async (req, res) => {
                 unclosedRegisterDate = register.date;
             }
         } else {
+            // 2. Otherwise check if today's register is already CLOSED
             register = await prisma.cashRegister.findFirst({
                 where: { date: todayStr },
                 include: { transactions: { orderBy: { createdAt: 'desc' } } },
@@ -172,32 +174,55 @@ router.get('/summary', async (req, res) => {
             });
         }
 
-        const thirtyDaysAgoStr = getLocalDateStr(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000), offsetMinutes);
-        const recentClosed = await prisma.cashRegister.findMany({
-            where: {
-                status: 'CLOSED',
-                date: { gte: thirtyDaysAgoStr }
-            },
-            select: { difference: true }
-        });
+        const effectiveDateStr = register?.date || todayStr;
+
+        // Fetch most recent prior closed register to surface Yesterday's Float accurately
+        const [lastClosedBefore, totalClosedCount, recentClosed] = await Promise.all([
+            prisma.cashRegister.findFirst({
+                where: {
+                    status: 'CLOSED',
+                    date: { lt: effectiveDateStr }
+                },
+                orderBy: [{ date: 'desc' }, { closedAt: 'desc' }, { openedAt: 'desc' }],
+                select: { id: true, date: true, closingActual: true, closingExpected: true, difference: true }
+            }),
+            prisma.cashRegister.count({ where: { status: 'CLOSED' } }),
+            prisma.cashRegister.findMany({
+                where: {
+                    status: 'CLOSED',
+                    date: { gte: getLocalDateStr(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000), SHOP_TZ_OFFSET_MINUTES) }
+                },
+                select: { difference: true }
+            })
+        ]);
 
         const netVariance30d = recentClosed.reduce((s, r) => s + Number(r.difference || 0), 0);
         const shortageCount30d = recentClosed.filter((r) => Number(r.difference || 0) <= -1).length;
 
+        const carriedClosingActual = lastClosedBefore?.closingActual != null
+            ? Number(lastClosedBefore.closingActual)
+            : 0;
+
         if (!register) {
-            const todaySales = await computeDayCashSales(todayStr, offsetMinutes);
+            // Today's register hasn't been created/synced from Desktop POS yet:
+            // carry forward yesterday's closing actual just like Desktop register:get-current does.
+            const todaySales = await computeDayCashSales(todayStr, SHOP_TZ_OFFSET_MINUTES);
             return res.json({
                 todayStr,
                 register: null,
-                openingFloat: 0,
+                openingFloat: carriedClosingActual,
+                isEstimatedFloat: true,
+                floatSourceDate: lastClosedBefore?.date ?? null,
+                yesterdayClosingActual: lastClosedBefore?.closingActual != null ? Number(lastClosedBefore.closingActual) : null,
                 grossCashSales: todaySales.grossCashSales,
                 cashRefunds: todaySales.cashRefunds,
                 netCashSales: todaySales.netCashSales,
                 cashIn: 0,
                 cashOut: 0,
-                expectedCash: todaySales.netCashSales,
+                expectedCash: carriedClosingActual + todaySales.netCashSales,
                 isPreviousDayUnclosed: false,
                 unclosedRegisterDate: null,
+                totalClosedCount,
                 ledger: todaySales.entries,
                 metrics30d: {
                     closedShifts: recentClosed.length,
@@ -207,7 +232,7 @@ router.get('/summary', async (req, res) => {
             });
         }
 
-        const salesData = await computeDayCashSales(register.date, offsetMinutes);
+        const salesData = await computeDayCashSales(register.date, SHOP_TZ_OFFSET_MINUTES);
         const cashIn = register.transactions
             .filter((t) => t.type === 'CASH_IN')
             .reduce((s, t) => s + Number(t.amount || 0), 0);
@@ -235,6 +260,9 @@ router.get('/summary', async (req, res) => {
             todayStr,
             register,
             openingFloat,
+            isEstimatedFloat: false,
+            floatSourceDate: lastClosedBefore?.date ?? null,
+            yesterdayClosingActual: lastClosedBefore?.closingActual != null ? Number(lastClosedBefore.closingActual) : null,
             grossCashSales: salesData.grossCashSales,
             cashRefunds: salesData.cashRefunds,
             netCashSales: salesData.netCashSales,
@@ -243,6 +271,7 @@ router.get('/summary', async (req, res) => {
             expectedCash,
             isPreviousDayUnclosed,
             unclosedRegisterDate,
+            totalClosedCount,
             ledger,
             metrics30d: {
                 closedShifts: recentClosed.length,
@@ -256,16 +285,21 @@ router.get('/summary', async (req, res) => {
     }
 });
 
-// Shift closing history list
+// Shift closing history list — mirrors Desktop register:get-history (1 latest closing per day + computed cashSales)
 router.get('/registers', async (req, res) => {
     try {
-        const limit = Math.min(365, Math.max(1, parseInt(req.query.limit as string, 10) || 60));
-        const status = req.query.status && req.query.status !== 'ALL' ? String(req.query.status) : undefined;
+        const limit = Math.min(5000, Math.max(1, parseInt(req.query.limit as string, 10) || 365));
+        const mode = String(req.query.mode || 'history');
+        const statusParam = req.query.status ? String(req.query.status) : undefined;
         const startDate = req.query.startDate ? String(req.query.startDate) : undefined;
         const endDate = req.query.endDate ? String(req.query.endDate) : undefined;
 
         const where: any = {};
-        if (status) where.status = status;
+        if (mode === 'history') {
+            where.status = 'CLOSED';
+        } else if (statusParam && statusParam !== 'ALL') {
+            where.status = statusParam;
+        }
         if (startDate || endDate) {
             where.date = {};
             if (startDate) where.date.gte = startDate;
@@ -277,23 +311,46 @@ router.get('/registers', async (req, res) => {
             include: {
                 transactions: { orderBy: { createdAt: 'asc' } }
             },
-            orderBy: [{ date: 'desc' }, { closedAt: 'desc' }, { openedAt: 'desc' }],
-            take: limit
+            orderBy: [{ date: 'desc' }, { closedAt: 'desc' }, { openedAt: 'desc' }, { id: 'desc' }],
+            take: mode === 'history' ? Math.min(5000, limit * 2) : limit
         });
 
-        const enriched = registers.map((reg) => {
+        // Deduplicate per day in history mode (latest saved closing per date, excluding days with still-open register like Desktop does)
+        let deduped = registers;
+        if (mode === 'history') {
+            const openDates = new Set(
+                (await prisma.cashRegister.findMany({ where: { status: 'OPEN' }, select: { date: true } })).map((r) => r.date)
+            );
+            const seenDates = new Set<string>();
+            deduped = [];
+            for (const reg of registers) {
+                if (openDates.has(reg.date)) continue;
+                if (seenDates.has(reg.date)) continue;
+                seenDates.add(reg.date);
+                deduped.push(reg);
+                if (deduped.length >= limit) break;
+            }
+        }
+
+        const enriched = await Promise.all(deduped.map(async (reg) => {
             const cashIn = reg.transactions
                 .filter((t) => t.type === 'CASH_IN')
                 .reduce((s, t) => s + Number(t.amount || 0), 0);
             const cashOut = reg.transactions
                 .filter((t) => t.type === 'CASH_OUT')
                 .reduce((s, t) => s + Number(t.amount || 0), 0);
+
+            const cashSales = reg.closingExpected != null
+                ? Number(reg.closingExpected) - Number(reg.openingFloat || 0) + cashOut - cashIn
+                : (await computeDayCashSales(reg.date, SHOP_TZ_OFFSET_MINUTES)).netCashSales;
+
             return {
                 ...reg,
                 cashIn,
-                cashOut
+                cashOut,
+                cashSales
             };
-        });
+        }));
 
         res.json(enriched);
     } catch (error: any) {

@@ -1,4 +1,5 @@
 import {
+    Bell,
     Boxes,
     BarChart3,
     ClipboardList,
@@ -19,6 +20,7 @@ export const navigation = [
     { name: 'Home', href: '/', icon: Home, shortLabel: 'Home' },
     { name: 'Sales', href: '/sales', icon: ShoppingBag, shortLabel: 'Sales' },
     { name: 'Cash Drawer', href: '/cash-drawer', icon: Wallet, shortLabel: 'Drawer' },
+    { name: 'Notifications', href: '/notifications', icon: Bell, shortLabel: 'Alerts' },
     { name: 'Stock', href: '/inventory', icon: Boxes, shortLabel: 'Stock' },
     { name: 'Products', href: '/products', icon: PackageSearch, shortLabel: 'Products' },
     { name: 'Customers', href: '/customers', icon: UserRoundSearch, shortLabel: 'Customers' },

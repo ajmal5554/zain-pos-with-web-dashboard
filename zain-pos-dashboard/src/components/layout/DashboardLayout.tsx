@@ -104,7 +104,13 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
                     </div>
                 )}
 
-                <main className="grid grid-cols-1 content-start flex-1 items-start gap-4 p-4 pb-28 sm:p-6 sm:pb-8 md:gap-8 min-w-0 w-full max-w-full overflow-y-auto overflow-x-hidden">
+                <main
+                    className={
+                        location.pathname === '/whatsapp-inbox'
+                            ? 'flex flex-col flex-1 min-h-0 p-2.5 pb-[68px] sm:p-6 sm:pb-6 w-full max-w-full min-w-0 overflow-hidden'
+                            : 'grid grid-cols-1 content-start flex-1 items-start gap-4 p-4 pb-28 sm:p-6 sm:pb-8 md:gap-8 min-w-0 w-full max-w-full overflow-y-auto overflow-x-hidden'
+                    }
+                >
                     {children}
                 </main>
             </div>

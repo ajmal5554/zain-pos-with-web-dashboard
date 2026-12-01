@@ -9,18 +9,18 @@ import { socket } from '../lib/socket';
 export interface Notification {
     id: string;
     type:
-        | 'sale'
-        | 'invoice_deleted'
-        | 'invoice_updated'
-        | 'product_added'
-        | 'low_stock'
-        | 'cash_drawer'
-        | 'audit_alert'
-        | 'whatsapp_inbound'
-        | 'whatsapp_failed'
-        | 'social_alert'
-        | 'test'
-        | string;
+    | 'sale'
+    | 'invoice_deleted'
+    | 'invoice_updated'
+    | 'product_added'
+    | 'low_stock'
+    | 'cash_drawer'
+    | 'audit_alert'
+    | 'whatsapp_inbound'
+    | 'whatsapp_failed'
+    | 'social_alert'
+    | 'test'
+    | string;
     title: string;
     message: string;
     read: boolean;
@@ -215,7 +215,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
                                 Authorization: `Bearer ${token}`
                             },
                             body: JSON.stringify({ endpoint: sub.endpoint })
-                        }).catch(() => {});
+                        }).catch(() => { });
                         await sub.unsubscribe();
                     } catch {
                         // Proceed with fresh subscribe even if unsubscribe fails
@@ -263,7 +263,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
                         Authorization: `Bearer ${token}`
                     },
                     body: JSON.stringify({ endpoint: sub.endpoint })
-                }).catch(() => {});
+                }).catch(() => { });
                 await sub.unsubscribe();
             }
             setPushStatus('unsubscribed');
@@ -339,7 +339,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
             const soundUrl = notification.type === 'sale' ? '/sounds/cash-register.wav' : '/sounds/notification.mp3';
             const audio = new Audio(soundUrl);
-            audio.play().catch(() => {});
+            audio.play().catch(() => { });
 
             toast(`${notification.title}: ${notification.message}`, { duration: 5000 });
             setNotifications((prev) => [notification, ...prev]);
@@ -397,7 +397,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
                         setPushStatus('subscribed');
                         void refreshPushStatus();
                     })
-                    .catch(() => {});
+                    .catch(() => { });
             }
         };
         navigator.serviceWorker.addEventListener('message', handleSwMessage);
@@ -430,7 +430,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
                 if (sub) {
                     const matches = uint8ArraysEqual(sub.options?.applicationServerKey, expectedBytes);
                     if (!matches && permission === 'granted') {
-                        await sub.unsubscribe().catch(() => {});
+                        await sub.unsubscribe().catch(() => { });
                         sub = await reg.pushManager
                             .subscribe({
                                 userVisibleOnly: true,
@@ -458,7 +458,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
                             return null;
                         });
                     if (created) {
-                        await saveSubscriptionToBackend(created.toJSON(), token).catch(() => {});
+                        await saveSubscriptionToBackend(created.toJSON(), token).catch(() => { });
                         if (!cancelled) setPushStatus('subscribed');
                     } else if (!cancelled) {
                         setPushStatus('unsubscribed');

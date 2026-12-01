@@ -345,7 +345,7 @@ export default function SettingsPage() {
 
             <div className="flex flex-col md:flex-row gap-4 md:gap-6 items-start min-w-0">
                 {/* Navigation Tabs */}
-                <aside className="w-full md:w-56 shrink-0 flex md:flex-col gap-1.5 overflow-x-auto pb-1 md:pb-0">
+                <aside className="w-full md:w-56 shrink-0 grid grid-cols-2 sm:flex sm:flex-wrap md:flex-col gap-1.5">
                     {tabs.map((tab) => {
                         const Icon = tab.icon;
                         const isActive = activeTab === tab.id;
@@ -355,14 +355,14 @@ export default function SettingsPage() {
                                 type="button"
                                 onClick={() => setActiveTab(tab.id)}
                                 className={cn(
-                                    'shrink-0 md:w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs sm:text-sm font-medium transition-colors text-left whitespace-nowrap',
+                                    'md:w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-xs sm:text-sm font-medium transition-colors text-left',
                                     isActive
                                         ? 'bg-slate-900 text-white shadow-sm'
-                                        : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                                        : 'bg-white border border-slate-200 md:border-transparent text-slate-600 hover:bg-muted hover:text-foreground'
                                 )}
                             >
                                 <Icon className={cn('h-4 w-4 shrink-0', isActive ? 'text-white' : 'text-muted-foreground')} />
-                                <span>{tab.label}</span>
+                                <span className="truncate">{tab.label}</span>
                             </button>
                         );
                     })}

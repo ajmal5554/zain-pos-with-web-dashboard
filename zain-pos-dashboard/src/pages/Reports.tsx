@@ -140,6 +140,23 @@ interface MonthHeaderProps {
 }
 
 function MonthHeader({ selectedMonth, onPrevMonth, onNextMonth, onSelectMonth }: MonthHeaderProps) {
+    const monthInputRef = useRef<HTMLInputElement | null>(null);
+
+    const openMonthPicker = () => {
+        const input = monthInputRef.current as (HTMLInputElement & { showPicker?: () => void }) | null;
+        if (!input) return;
+        if (typeof input.showPicker === 'function') {
+            try {
+                input.showPicker();
+                return;
+            } catch {
+                // fallback below
+            }
+        }
+        input.focus();
+        input.click();
+    };
+
     return (
         <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-4 w-full">
             <div className="min-w-0">
@@ -151,24 +168,31 @@ function MonthHeader({ selectedMonth, onPrevMonth, onNextMonth, onSelectMonth }:
             {/* Custom Month Picker */}
             <div className="flex items-center gap-1 shrink-0 relative z-20">
                 <button
+                    type="button"
                     onClick={onPrevMonth}
                     title="Previous Month"
-                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 shrink-0"
+                    aria-label="Previous Month"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50 shrink-0"
                 >
                     <ChevronLeft className="w-4 h-4" />
                 </button>
                 <div className="relative">
                     <button
-                        className="flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 select-none"
+                        type="button"
+                        onClick={openMonthPicker}
+                        aria-label="Select month"
+                        className="flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 select-none"
                     >
                         <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span className="truncate max-w-[100px] sm:max-w-none">
+                        <span className="truncate max-w-[115px] sm:max-w-none">
                             {format(selectedMonth, 'MMMM yyyy')}
                         </span>
                         <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                     </button>
                     <input
+                        ref={monthInputRef}
                         type="month"
+                        aria-label="Choose report month"
                         value={format(selectedMonth, 'yyyy-MM')}
                         onChange={(e) => {
                             if (e.target.value) {
@@ -176,13 +200,16 @@ function MonthHeader({ selectedMonth, onPrevMonth, onNextMonth, onSelectMonth }:
                                 onSelectMonth(new Date(yr, mo - 1, 1));
                             }
                         }}
-                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                        className="sr-only"
+                        tabIndex={-1}
                     />
                 </div>
                 <button
+                    type="button"
                     onClick={onNextMonth}
                     title="Next Month"
-                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 shrink-0"
+                    aria-label="Next Month"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50 shrink-0"
                 >
                     <ChevronRight className="w-4 h-4" />
                 </button>
@@ -268,6 +295,34 @@ export default function Reports() {
         };
     }, [loadReport]);
 
+    const sortedDaily = useMemo(() => {
+        if (!report?.daily) return [];
+        return [...report.daily].sort((a, b) => {
+            if (sortBy === 'billNo') {
+                const cmp = (a.billFrom || '').localeCompare(b.billFrom || '', undefined, {
+                    numeric: true,
+                    sensitivity: 'base',
+                });
+                if (cmp !== 0) return cmp;
+            }
+            return a.date.localeCompare(b.date);
+        });
+    }, [report?.daily, sortBy]);
+
+    const sortedSales = useMemo(() => {
+        if (!report?.sales) return [];
+        return [...report.sales].sort((a, b) => {
+            if (sortBy === 'billNo') {
+                const cmp = (a.billNo || '').localeCompare(b.billNo || '', undefined, {
+                    numeric: true,
+                    sensitivity: 'base',
+                });
+                if (cmp !== 0) return cmp;
+            }
+            return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+        });
+    }, [report?.sales, sortBy]);
+
     const totals = React.useMemo(() => {
         if (!report) return null;
         const cash = report.daily.reduce((sum, d) => sum + (d.cash ?? 0), 0);
@@ -334,12 +389,7 @@ export default function Reports() {
 
             const summaryColumns = ['DATE', 'BILL FROM', 'BILL TO', 'BILLS', 'GROSS AMOUNT\n(incl. GST)', 'DISCOUNT', 'NET AMOUNT\n(incl. GST)', 'TAXABLE AMOUNT\n(excl. GST)', 'CGST', 'SGST', 'TOTAL GST', 'AMOUNT PAID', 'CASH', 'UPI', 'CARD'];
 
-            const sortedSummaries = [...report.daily].sort((a, b) => {
-                if (sortBy === 'billNo') {
-                    return (a.billFrom || '').localeCompare(b.billFrom || '');
-                }
-                return a.date.localeCompare(b.date);
-            });
+            const sortedSummaries = sortedDaily;
 
             const a = totals;
             const summaryNet = a.netAmount ?? (a.subtotal - a.discount);
@@ -397,13 +447,6 @@ export default function Reports() {
             });
         } else {
             const saleColumns = ['DATE', 'BILL NO', 'GROSS AMOUNT\n(incl. GST)', 'DISCOUNT', 'NET AMOUNT\n(incl. GST)', 'TAXABLE AMOUNT\n(excl. GST)', 'CGST', 'SGST', 'TOTAL GST', 'AMOUNT PAID', 'PAYMENT'];
-
-            const sortedSales = [...report.sales].sort((a, b) => {
-                if (sortBy === 'billNo') {
-                    return a.billNo.localeCompare(b.billNo);
-                }
-                return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
-            });
 
             const a = totals;
             const summaryNet = a.netAmount ?? (a.subtotal - a.discount);
@@ -474,13 +517,6 @@ export default function Reports() {
         const a = totals;
         const summaryNet = a.netAmount ?? (a.subtotal - a.discount);
 
-        const sortedSales = [...report.sales].sort((x, y) => {
-            if (sortBy === 'billNo') {
-                return x.billNo.localeCompare(y.billNo);
-            }
-            return new Date(x.createdAt).getTime() - new Date(y.createdAt).getTime();
-        });
-
         const contactLine = [
             shopSettings.phone ? `Ph: ${shopSettings.phone}` : '',
             shopSettings.gstin ? `GSTIN: ${shopSettings.gstin}` : ''
@@ -489,16 +525,11 @@ export default function Reports() {
         if (reportType === 'summary') {
             const summaryHeader = ['DATE', 'BILL FROM', 'BILL TO', 'BILLS', 'GROSS AMOUNT (incl. GST)', 'DISCOUNT', 'NET AMOUNT (incl. GST)', 'TAXABLE AMOUNT (excl. GST)', 'CGST', 'SGST', 'TOTAL GST', 'AMOUNT PAID', 'CASH', 'UPI', 'CARD'];
 
-            const sortedSummaries = [...report.daily].sort((x, y) => {
-                if (sortBy === 'billNo') {
-                    return (x.billFrom || '').localeCompare(y.billFrom || '');
-                }
-                return x.date.localeCompare(y.date);
-            });
+            const sortedSummaries = sortedDaily;
 
             const data = [
                 [shopSettings.shopName],
-                ...(shopSettings.address ? [[shopSettings.address.replace('\n', ', ')]] : []),
+                ...(shopSettings.address ? [[shopSettings.address.replace(/\n+/g, ', ')]] : []),
                 ...(contactLine ? [[contactLine]] : []),
                 [],
                 [dateRangeText],
@@ -523,7 +554,7 @@ export default function Reports() {
 
             const data = [
                 [shopSettings.shopName],
-                ...(shopSettings.address ? [[shopSettings.address.replace('\n', ', ')]] : []),
+                ...(shopSettings.address ? [[shopSettings.address.replace(/\n+/g, ', ')]] : []),
                 ...(contactLine ? [[contactLine]] : []),
                 [],
                 [dateRangeText],
@@ -638,38 +669,66 @@ export default function Reports() {
                 <div className="flex flex-col gap-3 w-full sm:flex-row sm:items-center sm:justify-between sm:flex-wrap">
                     {/* Toggles */}
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center w-full sm:w-auto">
-                        <div className="grid grid-cols-2 gap-2 sm:flex sm:rounded-lg border border-slate-200 p-0.5 bg-slate-100 dark:border-slate-800 dark:bg-slate-950/40 w-full sm:w-auto">
+                        <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 p-1 bg-slate-100 w-full sm:inline-flex sm:w-auto">
                             <Button
+                                type="button"
                                 variant="ghost"
                                 size="sm"
-                                className={cn("h-9 sm:h-7 text-xs rounded-md", reportType === 'summary' ? "bg-white dark:bg-slate-900 shadow-sm font-semibold" : "text-muted-foreground")}
+                                aria-pressed={reportType === 'summary'}
+                                className={cn(
+                                    "h-9 sm:h-7 text-xs rounded-lg transition-all",
+                                    reportType === 'summary'
+                                        ? "bg-white text-slate-900 shadow-sm font-semibold hover:bg-white"
+                                        : "text-slate-500 hover:text-slate-900"
+                                )}
                                 onClick={() => setReportType('summary')}
                             >
                                 Summary
                             </Button>
                             <Button
+                                type="button"
                                 variant="ghost"
                                 size="sm"
-                                className={cn("h-9 sm:h-7 text-xs rounded-md", reportType === 'detailed' ? "bg-white dark:bg-slate-900 shadow-sm font-semibold" : "text-muted-foreground")}
+                                aria-pressed={reportType === 'detailed'}
+                                className={cn(
+                                    "h-9 sm:h-7 text-xs rounded-lg transition-all",
+                                    reportType === 'detailed'
+                                        ? "bg-white text-slate-900 shadow-sm font-semibold hover:bg-white"
+                                        : "text-slate-500 hover:text-slate-900"
+                                )}
                                 onClick={() => setReportType('detailed')}
                             >
                                 Detailed
                             </Button>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2 sm:flex sm:rounded-lg border border-slate-200 p-0.5 bg-slate-100 dark:border-slate-800 dark:bg-slate-950/40 w-full sm:w-auto">
+                        <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 p-1 bg-slate-100 w-full sm:inline-flex sm:w-auto">
                             <Button
+                                type="button"
                                 variant="ghost"
                                 size="sm"
-                                className={cn("h-9 sm:h-7 text-xs rounded-md", sortBy === 'date' ? "bg-white dark:bg-slate-900 shadow-sm font-semibold" : "text-muted-foreground")}
+                                aria-pressed={sortBy === 'date'}
+                                className={cn(
+                                    "h-9 sm:h-7 text-xs rounded-lg transition-all",
+                                    sortBy === 'date'
+                                        ? "bg-white text-slate-900 shadow-sm font-semibold hover:bg-white"
+                                        : "text-slate-500 hover:text-slate-900"
+                                )}
                                 onClick={() => setSortBy('date')}
                             >
                                 By Date
                             </Button>
                             <Button
+                                type="button"
                                 variant="ghost"
                                 size="sm"
-                                className={cn("h-9 sm:h-7 text-xs rounded-md", sortBy === 'billNo' ? "bg-white dark:bg-slate-900 shadow-sm font-semibold" : "text-muted-foreground")}
+                                aria-pressed={sortBy === 'billNo'}
+                                className={cn(
+                                    "h-9 sm:h-7 text-xs rounded-lg transition-all",
+                                    sortBy === 'billNo'
+                                        ? "bg-white text-slate-900 shadow-sm font-semibold hover:bg-white"
+                                        : "text-slate-500 hover:text-slate-900"
+                                )}
                                 onClick={() => setSortBy('billNo')}
                             >
                                 By Bill No
@@ -680,18 +739,20 @@ export default function Reports() {
                     {/* Export Buttons */}
                     <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:w-auto">
                         <Button
+                            type="button"
                             onClick={exportToPDF}
                             className="h-9 px-3 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-xl shadow-sm w-full sm:w-auto"
                         >
                             <FileText className="mr-1.5 h-3.5 w-3.5" />
-                            PDF
+                            PDF ({reportType === 'summary' ? 'Summary' : 'Detailed'})
                         </Button>
                         <Button
+                            type="button"
                             onClick={exportToExcel}
                             className="h-9 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow-sm w-full sm:w-auto"
                         >
                             <FileSpreadsheet className="mr-1.5 h-3.5 w-3.5" />
-                            Excel
+                            Excel ({reportType === 'summary' ? 'Summary' : 'Detailed'})
                         </Button>
                     </div>
                 </div>
@@ -701,33 +762,33 @@ export default function Reports() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 w-full max-w-full">
                 {/* Total Bills */}
                 <Card className="shadow-sm overflow-hidden w-full max-w-full">
-                    <CardHeader className="pb-2">
+                    <CardHeader className="p-3.5 sm:p-5 pb-2">
                         <CardDescription className="text-xs font-medium text-muted-foreground">Total Bills</CardDescription>
-                        <CardTitle className="text-2xl font-bold">{report.summary.count}</CardTitle>
+                        <CardTitle className="text-lg sm:text-2xl font-bold truncate">{report.summary.count}</CardTitle>
                     </CardHeader>
                 </Card>
 
                 {/* Taxable Value */}
                 <Card className="shadow-sm overflow-hidden w-full max-w-full">
-                    <CardHeader className="pb-2">
+                    <CardHeader className="p-3.5 sm:p-5 pb-2">
                         <CardDescription className="text-xs font-medium text-muted-foreground">Taxable Value</CardDescription>
-                        <CardTitle className="text-2xl font-bold">{formatCurrency(report.summary.taxableValue)}</CardTitle>
+                        <CardTitle className="text-lg sm:text-2xl font-bold truncate">{formatCurrency(report.summary.taxableValue)}</CardTitle>
                     </CardHeader>
                 </Card>
 
                 {/* Total GST */}
                 <Card className="shadow-sm overflow-hidden w-full max-w-full">
-                    <CardHeader className="pb-2">
+                    <CardHeader className="p-3.5 sm:p-5 pb-2">
                         <CardDescription className="text-xs font-medium text-muted-foreground">Total GST</CardDescription>
-                        <CardTitle className="text-2xl font-bold">{formatCurrency(report.summary.totalTax)}</CardTitle>
+                        <CardTitle className="text-lg sm:text-2xl font-bold truncate">{formatCurrency(report.summary.totalTax)}</CardTitle>
                     </CardHeader>
                 </Card>
 
                 {/* Grand Total */}
                 <Card className="shadow-sm overflow-hidden w-full max-w-full">
-                    <CardHeader className="pb-2">
+                    <CardHeader className="p-3.5 sm:p-5 pb-2">
                         <CardDescription className="text-xs font-medium text-muted-foreground">Grand Total</CardDescription>
-                        <CardTitle className="text-2xl font-bold">{formatCurrency(report.summary.grandTotal)}</CardTitle>
+                        <CardTitle className="text-lg sm:text-2xl font-bold truncate">{formatCurrency(report.summary.grandTotal)}</CardTitle>
                     </CardHeader>
                 </Card>
             </div>
@@ -741,62 +802,225 @@ export default function Reports() {
                 </div>
             )}
 
-            {/* Daily Sales Summary */}
-            <Card className="overflow-hidden w-full max-w-full">
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                    <div className="space-y-1">
-                        <CardTitle className="text-base font-semibold">Daily Sales Summary</CardTitle>
-                        <CardDescription className="text-xs">Sales and payment breakdown by day.</CardDescription>
-                    </div>
-                    <Calendar className="h-4 w-4 text-muted-foreground" />
-                </CardHeader>
-                <CardContent className="pt-4 p-0 w-full max-w-full">
-                    <div className="overflow-x-auto w-full max-w-full">
-                        <Table className="min-w-[900px] w-full">
-                            <TableHeader>
-                                <TableRow>
-                                    <TableHead className="pl-6">Date</TableHead>
-                                    <TableHead className="text-center">Bill From</TableHead>
-                                    <TableHead className="text-center">Bill To</TableHead>
-                                    <TableHead className="text-center">Bills</TableHead>
-                                    <TableHead className="text-right">Taxable</TableHead>
-                                    <TableHead className="text-right">CGST</TableHead>
-                                    <TableHead className="text-right">SGST</TableHead>
-                                    <TableHead className="text-right font-semibold">Grand Total</TableHead>
-                                    <TableHead className="text-right text-emerald-600 dark:text-emerald-400">Cash</TableHead>
-                                    <TableHead className="text-right text-violet-600 dark:text-violet-400">UPI</TableHead>
-                                    <TableHead className="pr-6 text-right text-blue-600 dark:text-blue-400">Card</TableHead>
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                                {report.daily.length === 0 ? (
+            {/* Primary Report Section driven by Summary vs Detailed */}
+            {reportType === 'summary' ? (
+                <Card className="overflow-hidden w-full max-w-full">
+                    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0 pb-2">
+                        <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <CardTitle className="text-base font-semibold">Daily Sales Summary</CardTitle>
+                                <Badge variant="secondary" className="text-[10px] font-medium">
+                                    Sorted {sortBy === 'billNo' ? 'by Bill No' : 'by Date'}
+                                </Badge>
+                            </div>
+                            <CardDescription className="text-xs">
+                                Sales and payment breakdown by day ({sortedDaily.length} day{sortedDaily.length === 1 ? '' : 's'}).
+                            </CardDescription>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setReportType('detailed')}
+                            className="text-xs font-semibold text-primary hover:underline"
+                        >
+                            View {sortedSales.length} itemized bills →
+                        </button>
+                    </CardHeader>
+                    <CardContent className="pt-2 p-0 w-full max-w-full">
+                        {/* Mobile Cards */}
+                        <div className="divide-y sm:hidden">
+                            {sortedDaily.length === 0 ? (
+                                <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+                                    No sales found for this period.
+                                </div>
+                            ) : (
+                                sortedDaily.map((day) => (
+                                    <div key={day.date} className="report-daily-card p-3.5 space-y-2">
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div>
+                                                <div className="text-sm font-semibold text-slate-900">{formatDate(day.date)}</div>
+                                                <div className="text-xs text-muted-foreground">
+                                                    {day.bills} bills (#{day.billFrom || '—'} – #{day.billTo || '—'})
+                                                </div>
+                                            </div>
+                                            <div className="text-right">
+                                                <div className="text-sm font-bold text-slate-900">{formatCurrency(day.grandTotal)}</div>
+                                                <div className="text-[11px] text-muted-foreground">
+                                                    Tax {formatCurrency(day.totalTax)}
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                            <span className="rounded bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700">
+                                                Cash {formatCurrency(day.cash ?? 0)}
+                                            </span>
+                                            <span className="rounded bg-violet-50 px-2 py-0.5 font-medium text-violet-700">
+                                                UPI {formatCurrency(day.upi ?? 0)}
+                                            </span>
+                                            <span className="rounded bg-blue-50 px-2 py-0.5 font-medium text-blue-700">
+                                                Card {formatCurrency(day.card ?? 0)}
+                                            </span>
+                                        </div>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                        {/* Desktop Table */}
+                        <div className="hidden sm:block overflow-x-auto w-full max-w-full">
+                            <Table className="min-w-[900px] w-full">
+                                <TableHeader>
                                     <TableRow>
-                                        <TableCell className="pl-6 py-8 text-center text-muted-foreground" colSpan={11}>
-                                            No sales found for this period.
-                                        </TableCell>
+                                        <TableHead className="pl-6">Date</TableHead>
+                                        <TableHead className="text-center">Bill From</TableHead>
+                                        <TableHead className="text-center">Bill To</TableHead>
+                                        <TableHead className="text-center">Bills</TableHead>
+                                        <TableHead className="text-right">Taxable</TableHead>
+                                        <TableHead className="text-right">CGST</TableHead>
+                                        <TableHead className="text-right">SGST</TableHead>
+                                        <TableHead className="text-right font-semibold">Grand Total</TableHead>
+                                        <TableHead className="text-right text-emerald-600">Cash</TableHead>
+                                        <TableHead className="text-right text-violet-600">UPI</TableHead>
+                                        <TableHead className="pr-6 text-right text-blue-600">Card</TableHead>
                                     </TableRow>
-                                ) : (
-                                    report.daily.map((day) => (
-                                        <TableRow key={day.date}>
-                                            <TableCell className="pl-6 font-medium text-sm">{formatDate(day.date)}</TableCell>
-                                            <TableCell className="text-center text-xs text-muted-foreground">#{day.billFrom || '—'}</TableCell>
-                                            <TableCell className="text-center text-xs text-muted-foreground">#{day.billTo || '—'}</TableCell>
-                                            <TableCell className="text-center font-semibold text-sm">{day.bills}</TableCell>
-                                            <TableCell className="text-right text-sm">{formatCurrency(day.taxableValue)}</TableCell>
-                                            <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(day.cgst)}</TableCell>
-                                            <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(day.sgst)}</TableCell>
-                                            <TableCell className="text-right font-semibold text-sm">{formatCurrency(day.grandTotal)}</TableCell>
-                                            <TableCell className="text-right text-xs text-emerald-600 dark:text-emerald-400">{formatCurrency(day.cash ?? 0)}</TableCell>
-                                            <TableCell className="text-right text-xs text-violet-600 dark:text-violet-400">{formatCurrency(day.upi ?? 0)}</TableCell>
-                                            <TableCell className="pr-6 text-right text-xs text-blue-600 dark:text-blue-400">{formatCurrency(day.card ?? 0)}</TableCell>
+                                </TableHeader>
+                                <TableBody>
+                                    {sortedDaily.length === 0 ? (
+                                        <TableRow>
+                                            <TableCell className="pl-6 py-8 text-center text-muted-foreground" colSpan={11}>
+                                                No sales found for this period.
+                                            </TableCell>
                                         </TableRow>
-                                    ))
-                                )}
-                            </TableBody>
-                        </Table>
-                    </div>
-                </CardContent>
-            </Card>
+                                    ) : (
+                                        sortedDaily.map((day) => (
+                                            <TableRow key={day.date}>
+                                                <TableCell className="pl-6 font-medium text-sm">{formatDate(day.date)}</TableCell>
+                                                <TableCell className="text-center text-xs text-muted-foreground">#{day.billFrom || '—'}</TableCell>
+                                                <TableCell className="text-center text-xs text-muted-foreground">#{day.billTo || '—'}</TableCell>
+                                                <TableCell className="text-center font-semibold text-sm">{day.bills}</TableCell>
+                                                <TableCell className="text-right text-sm">{formatCurrency(day.taxableValue)}</TableCell>
+                                                <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(day.cgst)}</TableCell>
+                                                <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(day.sgst)}</TableCell>
+                                                <TableCell className="text-right font-semibold text-sm">{formatCurrency(day.grandTotal)}</TableCell>
+                                                <TableCell className="text-right text-xs text-emerald-600">{formatCurrency(day.cash ?? 0)}</TableCell>
+                                                <TableCell className="text-right text-xs text-violet-600">{formatCurrency(day.upi ?? 0)}</TableCell>
+                                                <TableCell className="pr-6 text-right text-xs text-blue-600">{formatCurrency(day.card ?? 0)}</TableCell>
+                                            </TableRow>
+                                        ))
+                                    )}
+                                </TableBody>
+                            </Table>
+                        </div>
+                    </CardContent>
+                </Card>
+            ) : (
+                <Card className="overflow-hidden w-full max-w-full">
+                    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
+                        <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <CardTitle className="text-base font-semibold">Detailed Invoice Matrix</CardTitle>
+                                <Badge variant="secondary" className="text-[10px] font-medium">
+                                    Sorted {sortBy === 'billNo' ? 'by Bill No' : 'by Date'}
+                                </Badge>
+                            </div>
+                            <CardDescription className="text-xs">
+                                Itemized tax ledger for all {sortedSales.length} invoice{sortedSales.length === 1 ? '' : 's'}.
+                            </CardDescription>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setReportType('summary')}
+                            className="text-xs font-semibold text-primary hover:underline"
+                        >
+                            ← Back to Daily Summary
+                        </button>
+                    </CardHeader>
+                    <CardContent className="pt-2 p-0 w-full">
+                        {/* Mobile Cards */}
+                        <div className="divide-y sm:hidden">
+                            {sortedSales.length === 0 ? (
+                                <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+                                    No transactions found.
+                                </div>
+                            ) : (
+                                sortedSales.map((sale) => (
+                                    <div key={sale.id} className="report-sale-card p-3.5 space-y-1.5">
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <span className="report-bill-no text-sm font-bold text-slate-900">#{sale.billNo}</span>
+                                                    <Badge variant="outline" className="text-[10px] font-medium">
+                                                        {sale.paymentMethod}
+                                                    </Badge>
+                                                </div>
+                                                <div className="text-xs text-muted-foreground truncate">
+                                                    {sale.customerName || 'Walk-in'} • {formatDate(sale.createdAt)}
+                                                </div>
+                                            </div>
+                                            <div className="text-right shrink-0">
+                                                <div className="text-sm font-bold text-slate-900">{formatCurrency(sale.grandTotal ?? 0)}</div>
+                                                <div className="text-[11px] text-muted-foreground">
+                                                    Tax {formatCurrency(sale.totalTax)}
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+                                            <span>Taxable: {formatCurrency(sale.taxableValue)}</span>
+                                            <span>CGST: {formatCurrency(sale.cgst)}</span>
+                                            <span>SGST: {formatCurrency(sale.sgst)}</span>
+                                        </div>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                        {/* Desktop Table */}
+                        <div className="hidden sm:block overflow-x-auto w-full">
+                            <Table className="min-w-[820px] w-full">
+                                <TableHeader>
+                                    <TableRow>
+                                        <TableHead className="pl-6">Bill No</TableHead>
+                                        <TableHead>Date</TableHead>
+                                        <TableHead>Customer</TableHead>
+                                        <TableHead>Mode</TableHead>
+                                        <TableHead className="text-right">Taxable</TableHead>
+                                        <TableHead className="text-right">CGST</TableHead>
+                                        <TableHead className="text-right">SGST</TableHead>
+                                        <TableHead className="text-right">Tax</TableHead>
+                                        <TableHead className="pr-6 text-right font-semibold text-sm">Total Amount</TableHead>
+                                    </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                    {sortedSales.length === 0 ? (
+                                        <TableRow>
+                                            <TableCell className="pl-6 py-8 text-center text-muted-foreground" colSpan={9}>
+                                                No transactions found.
+                                            </TableCell>
+                                        </TableRow>
+                                    ) : (
+                                        sortedSales.map((sale) => (
+                                            <TableRow key={sale.id}>
+                                                <TableCell className="pl-6 font-medium text-sm">#{sale.billNo}</TableCell>
+                                                <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                                                    {formatDate(sale.createdAt)}
+                                                </TableCell>
+                                                <TableCell className="text-sm">{sale.customerName || 'Walk-in'}</TableCell>
+                                                <TableCell className="text-xs">
+                                                    <Badge variant="outline" className="text-[10px] font-medium">
+                                                        {sale.paymentMethod}
+                                                    </Badge>
+                                                </TableCell>
+                                                <TableCell className="text-right text-sm">{formatCurrency(sale.taxableValue)}</TableCell>
+                                                <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(sale.cgst)}</TableCell>
+                                                <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(sale.sgst)}</TableCell>
+                                                <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(sale.totalTax)}</TableCell>
+                                                <TableCell className="pr-6 text-right font-semibold text-sm">{formatCurrency(sale.grandTotal ?? 0)}</TableCell>
+                                            </TableRow>
+                                        ))
+                                    )}
+                                </TableBody>
+                            </Table>
+                        </div>
+                    </CardContent>
+                </Card>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full max-w-full">
                 {/* Slab Partitioning */}
@@ -873,7 +1097,7 @@ export default function Reports() {
                                             </TableCell>
                                         </TableRow>
                                     ) : (
-                                        cancelledInvoices.slice(0, 5).map((invoice) => (
+                                        (reportType === 'summary' ? cancelledInvoices.slice(0, 5) : cancelledInvoices).map((invoice) => (
                                             <TableRow key={invoice.id}>
                                                 <TableCell className="pl-6 font-medium text-sm">#{invoice.billNo}</TableCell>
                                                 <TableCell className="text-xs text-muted-foreground">{formatDate(invoice.createdAt)}</TableCell>
@@ -933,54 +1157,6 @@ export default function Reports() {
                     </CardContent>
                 </Card>
             )}
-
-            {/* Transaction Matrix */}
-            <Card className="overflow-hidden w-full max-w-full">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                    <div className="space-y-1">
-                        <CardTitle className="text-base font-semibold">Transactions</CardTitle>
-                        <CardDescription className="text-xs">Recent sales list with tax details.</CardDescription>
-                    </div>
-                </CardHeader>
-                <CardContent className="p-0 w-full">
-                    <div className="overflow-x-auto w-full">
-                        <Table className="min-w-[700px] w-full">
-                            <TableHeader>
-                                <TableRow>
-                                    <TableHead className="pl-6">Bill No</TableHead>
-                                    <TableHead>Customer</TableHead>
-                                    <TableHead className="text-right">Taxable</TableHead>
-                                    <TableHead className="text-right">CGST</TableHead>
-                                    <TableHead className="text-right">SGST</TableHead>
-                                    <TableHead className="text-right">Tax</TableHead>
-                                    <TableHead className="pr-6 text-right font-semibold text-sm">Total Amount</TableHead>
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                                {report.sales.length === 0 ? (
-                                    <TableRow>
-                                        <TableCell className="pl-6 py-8 text-center text-muted-foreground" colSpan={7}>
-                                            No transactions found.
-                                        </TableCell>
-                                    </TableRow>
-                                ) : (
-                                    report.sales.map((sale) => (
-                                        <TableRow key={sale.id}>
-                                            <TableCell className="pl-6 font-medium text-sm">#{sale.billNo}</TableCell>
-                                            <TableCell className="text-sm">{sale.customerName || 'Walk-in'}</TableCell>
-                                            <TableCell className="text-right text-sm">{formatCurrency(sale.taxableValue)}</TableCell>
-                                            <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(sale.cgst)}</TableCell>
-                                            <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(sale.sgst)}</TableCell>
-                                            <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(sale.totalTax)}</TableCell>
-                                            <TableCell className="pr-6 text-right font-semibold text-sm">{formatCurrency(sale.grandTotal ?? 0)}</TableCell>
-                                        </TableRow>
-                                    ))
-                                )}
-                            </TableBody>
-                        </Table>
-                    </div>
-                </CardContent>
-            </Card>
 
             <p className="text-[11px] text-muted-foreground pl-1">
                 Note: Cancelled invoices are excluded from GST calculations.

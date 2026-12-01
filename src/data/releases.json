@@ -6,6 +6,11 @@
     "isCurrent": true,
     "changes": [
       {
+        "type": "feature",
+        "title": "AI Store Manager (Desktop POS & Mobile Web Dashboard)",
+        "description": "Added an AI Store Manager command center that turns sales, FIFO stock costs, purchases, expenses, cash register checks, and WhatsApp/social trends into clear daily direction: exact variant/size restock budgets, dead/slow-stock stop alerts, margin-safe discount floor simulator, store profit-leak fixes, proactive never-stocked-before product ideas, and an interactive hybrid offline + Gemini Q&A chat."
+      },
+      {
         "type": "fix",
         "title": "Desktop IPC Handler Registration for Product Catalogue & Messaging",
         "description": "Removed duplicate 'social:request' handler registrations in the desktop main process that interrupted Electron startup and prevented downstream catalogue, stock, and messaging channels (such as 'catalogue:listVariants') from registering."

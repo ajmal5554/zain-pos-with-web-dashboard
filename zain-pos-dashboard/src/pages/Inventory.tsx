@@ -105,13 +105,16 @@ export default function Inventory() {
                         ) : filteredProducts.length > 0 ? (
                             filteredProducts.map((product) => (
                                 <TableRow key={product.id}>
-                                    <TableCell className="max-w-[160px] sm:max-w-none">
-                                        <div className="flex flex-col gap-0.5">
-                                            <span className="font-medium text-sm leading-tight truncate">{product.name}</span>
-                                            {/* Show status badge inline on mobile only */}
-                                            <span className="sm:hidden">
+                                    <TableCell className="min-w-0 py-3">
+                                        <div className="flex flex-col gap-1">
+                                            <span className="font-medium text-sm leading-snug break-words">{product.name}</span>
+                                            {/* Show category + status badge inline on mobile only */}
+                                            <div className="flex flex-wrap items-center gap-1.5 sm:hidden">
                                                 <StockHealthBadge stock={product.stock} minStock={product.minStock} />
-                                            </span>
+                                                <span className="text-[11px] text-muted-foreground">
+                                                    {product.category?.name || 'General'}
+                                                </span>
+                                            </div>
                                         </div>
                                     </TableCell>
                                     <TableCell className="hidden sm:table-cell">
