@@ -1,0 +1,656 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import toast from 'react-hot-toast';
+import {
+    ArrowLeft,
+    Ban,
+    Bot,
+    Check,
+    Clock,
+    Copy,
+    Download,
+    ExternalLink,
+    FileText,
+    Image as ImageIcon,
+    MessageCircle,
+    Phone,
+    RefreshCw,
+    Search,
+    Send,
+    ZoomIn,
+} from 'lucide-react';
+import api from '@/lib/api';
+import { socket } from '@/lib/socket';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+
+interface InboxConversation {
+    phone: string;
+    name: string;
+    lastMessage: string;
+    lastDirection: 'INBOUND' | 'OUTBOUND';
+    lastMessageAt: string;
+    lastInboundAt?: string | null;
+    windowOpen: boolean;
+    optedOut: boolean;
+    unreadCount: number;
+}
+
+interface InboxMessage {
+    id: string;
+    waMessageId?: string | null;
+    customerPhone: string;
+    customerName?: string | null;
+    direction: 'INBOUND' | 'OUTBOUND';
+    type: string;
+    body: string;
+    mediaId?: string | null;
+    mediaMimeType?: string | null;
+    mediaDataUrl?: string | null;
+    isAutoReply: boolean;
+    read: boolean;
+    status: string;
+    createdAt: string;
+}
+
+function renderMessageTextWithLinks(text: string) {
+    const urlRegex = /(https?:\/\/[^\s<>"']+)/gi;
+    const parts = String(text || '').split(urlRegex);
+    return parts.map((part, idx) => {
+        if (/^https?:\/\//i.test(part)) {
+            const trimmedUrl = part.replace(/[),.!?;:]+$/, '');
+            const trailing = part.slice(trimmedUrl.length);
+            return (
+                <React.Fragment key={idx}>
+                    <a
+                        href={trimmedUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="font-medium text-emerald-700 underline decoration-emerald-500/60 underline-offset-2 hover:text-emerald-800 dark:text-emerald-300 break-all"
+                    >
+                        {trimmedUrl}
+                    </a>
+                    {trailing}
+                </React.Fragment>
+            );
+        }
+        return <React.Fragment key={idx}>{part}</React.Fragment>;
+    });
+}
+
+export default function WhatsAppInboxPage() {
+    const [conversations, setConversations] = useState<InboxConversation[]>([]);
+    const [loadingThreads, setLoadingThreads] = useState(true);
+    const [selectedPhone, setSelectedPhone] = useState<string | null>(null);
+    const [messages, setMessages] = useState<InboxMessage[]>([]);
+    const [loadingMessages, setLoadingMessages] = useState(false);
+    const [windowOpen, setWindowOpen] = useState(false);
+    const [optedOut, setOptedOut] = useState(false);
+    const [searchQuery, setSearchQuery] = useState('');
+    const [replyText, setReplyText] = useState('');
+    const [sendingReply, setSendingReply] = useState(false);
+    const [copiedId, setCopiedId] = useState<string | null>(null);
+    const [previewMedia, setPreviewMedia] = useState<{
+        url: string;
+        caption: string;
+        customerLabel: string;
+        timestamp: string;
+    } | null>(null);
+
+    const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+
+    const loadConversations = useCallback(async (silent = false) => {
+        if (!silent) setLoadingThreads(true);
+        try {
+            const res = await api.get('/whatsapp/conversations', { timeout: 60000 });
+            if (res.data?.success && Array.isArray(res.data.data)) {
+                setConversations(res.data.data);
+            }
+        } catch (err: any) {
+            if (!silent) {
+                toast.error(err?.response?.data?.error || 'Could not load WhatsApp Inbox.');
+            }
+        } finally {
+            if (!silent) setLoadingThreads(false);
+        }
+    }, []);
+
+    const loadMessages = useCallback(async (phone: string, silent = false) => {
+        if (!silent) setLoadingMessages(true);
+        try {
+            const res = await api.get(`/whatsapp/messages/${encodeURIComponent(phone)}`, {
+                timeout: 60000,
+            });
+            if (res.data?.success && res.data.data) {
+                const list: InboxMessage[] = Array.isArray(res.data.data.messages)
+                    ? res.data.data.messages
+                    : [];
+                setMessages(list);
+                setWindowOpen(Boolean(res.data.data.windowOpen));
+                setOptedOut(Boolean(res.data.data.contact?.optedOut));
+                if (list.some((m) => m.direction === 'INBOUND' && !m.read)) {
+                    void api.post(`/whatsapp/mark-read/${encodeURIComponent(phone)}`).catch(() => {});
+                    setConversations((prev) =>
+                        prev.map((c) => (c.phone === phone ? { ...c, unreadCount: 0 } : c))
+                    );
+                }
+            }
+        } catch (err: any) {
+            if (!silent) {
+                toast.error(err?.response?.data?.error || 'Failed to load messages.');
+            }
+        } finally {
+            if (!silent) setLoadingMessages(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        void loadConversations(false);
+    }, [loadConversations]);
+
+    useEffect(() => {
+        const handleInbound = (msg: any) => {
+            void loadConversations(true);
+            if (selectedPhone && msg?.customerPhone === selectedPhone) {
+                void loadMessages(selectedPhone, true);
+            }
+        };
+        socket.on('whatsapp:inbound', handleInbound);
+        return () => {
+            socket.off('whatsapp:inbound', handleInbound);
+        };
+    }, [loadConversations, loadMessages, selectedPhone]);
+
+    useEffect(() => {
+        if (!selectedPhone) return;
+        const timer = setInterval(() => {
+            void loadMessages(selectedPhone, true);
+        }, 5000);
+        return () => clearInterval(timer);
+    }, [selectedPhone, loadMessages]);
+
+    useEffect(() => {
+        const el = messagesContainerRef.current;
+        if (el) {
+            el.scrollTop = el.scrollHeight;
+        }
+    }, [messages.length, selectedPhone]);
+
+    const handleSelectThread = async (phone: string) => {
+        setSelectedPhone(phone);
+        await loadMessages(phone, false);
+    };
+
+    const handleSendReply = async (e?: React.FormEvent) => {
+        if (e) e.preventDefault();
+        if (!selectedPhone || !replyText.trim() || sendingReply) return;
+
+        setSendingReply(true);
+        try {
+            const res = await api.post(
+                '/whatsapp/reply',
+                { phone: selectedPhone, text: replyText.trim() },
+                { timeout: 60000 }
+            );
+            if (res.data?.success && res.data.data) {
+                setMessages((prev) => [...prev, res.data.data]);
+                setReplyText('');
+                void loadConversations(true);
+            } else {
+                toast.error(res.data?.error || 'Failed to send reply.');
+            }
+        } catch (err: any) {
+            toast.error(err?.response?.data?.error || 'Failed to send reply.');
+        } finally {
+            setSendingReply(false);
+        }
+    };
+
+    const handleCopy = async (id: string, value: string, label = 'Copied') => {
+        try {
+            await navigator.clipboard.writeText(value);
+            setCopiedId(id);
+            toast.success(`${label}!`);
+            setTimeout(() => setCopiedId(null), 1800);
+        } catch {
+            toast.error('Could not copy text.');
+        }
+    };
+
+    const filteredConversations = useMemo(() => {
+        if (!searchQuery.trim()) return conversations;
+        const q = searchQuery.toLowerCase();
+        return conversations.filter(
+            (c) =>
+                c.name.toLowerCase().includes(q) ||
+                c.phone.includes(q) ||
+                c.lastMessage.toLowerCase().includes(q)
+        );
+    }, [conversations, searchQuery]);
+
+    const activeConversation = useMemo(
+        () => conversations.find((c) => c.phone === selectedPhone) || null,
+        [conversations, selectedPhone]
+    );
+
+    const totalUnread = useMemo(
+        () => conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0),
+        [conversations]
+    );
+
+    return (
+        <div className="space-y-4 pb-20 sm:pb-6">
+            {/* Header */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h1 className="flex items-center gap-2 text-xl font-bold text-slate-900 dark:text-white">
+                        <MessageCircle className="h-5 w-5 text-emerald-600" />
+                        Live WhatsApp Inbox
+                        {totalUnread > 0 && (
+                            <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-xs font-bold text-white">
+                                {totalUnread} new
+                            </span>
+                        )}
+                    </h1>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                        View customer replies &amp; UPI payment photos sent to +91 97784 04804 and reply free within 24h
+                    </p>
+                </div>
+
+                <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                        void loadConversations(false);
+                        if (selectedPhone) void loadMessages(selectedPhone, false);
+                    }}
+                    disabled={loadingThreads}
+                    className="gap-1.5 text-xs"
+                >
+                    <RefreshCw className={`h-3.5 w-3.5 ${loadingThreads ? 'animate-spin' : ''}`} />
+                    Refresh
+                </Button>
+            </div>
+
+            {/* Split-Pane Inbox (Mobile toggles between thread list and active chat) */}
+            <div className="grid h-[calc(100vh-220px)] min-h-[440px] grid-cols-1 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-950 lg:grid-cols-12">
+                {/* Thread List */}
+                <div
+                    className={`flex min-h-0 flex-col border-r border-slate-100 dark:border-slate-800 lg:col-span-4 ${
+                        selectedPhone ? 'hidden lg:flex' : 'flex'
+                    }`}
+                >
+                    <div className="border-b border-slate-100 p-3 dark:border-slate-800">
+                        <div className="relative">
+                            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                            <Input
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                placeholder="Search customer chats..."
+                                className="h-9 pl-9 text-xs"
+                            />
+                        </div>
+                    </div>
+
+                    <div className="flex-1 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
+                        {loadingThreads ? (
+                            <div className="p-8 text-center text-xs text-slate-400">
+                                <RefreshCw className="mx-auto mb-2 h-5 w-5 animate-spin text-emerald-600" />
+                                Loading chats...
+                            </div>
+                        ) : filteredConversations.length === 0 ? (
+                            <div className="space-y-2 p-8 text-center">
+                                <MessageCircle className="mx-auto h-8 w-8 text-slate-300" />
+                                <div className="text-xs font-bold text-slate-500">No incoming WhatsApp replies yet</div>
+                                <p className="text-[11px] text-slate-400">
+                                    Customer messages and UPI screenshots sent to your business number appear here automatically.
+                                </p>
+                            </div>
+                        ) : (
+                            filteredConversations.map((c) => {
+                                const isActive = selectedPhone === c.phone;
+                                return (
+                                    <button
+                                        key={c.phone}
+                                        type="button"
+                                        onClick={() => handleSelectThread(c.phone)}
+                                        className={`flex w-full items-start justify-between gap-2 p-3.5 text-left transition ${
+                                            isActive
+                                                ? 'border-l-4 border-l-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/30'
+                                                : 'hover:bg-slate-50 dark:hover:bg-slate-900'
+                                        }`}
+                                    >
+                                        <div className="min-w-0 flex-1 space-y-1">
+                                            <div className="flex items-center gap-1.5">
+                                                <span className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                                                    {c.name}
+                                                </span>
+                                                {c.windowOpen && (
+                                                    <span
+                                                        className="h-2 w-2 shrink-0 rounded-full bg-emerald-500"
+                                                        title="24h Free Reply Active"
+                                                    />
+                                                )}
+                                                {c.optedOut && (
+                                                    <span className="rounded bg-rose-100 px-1.5 text-[9px] font-bold text-rose-700">
+                                                        STOP
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <div className="font-mono text-[10px] text-slate-400">+{c.phone}</div>
+                                            <div className="truncate text-[11px] text-slate-600 dark:text-slate-400">
+                                                {c.lastDirection === 'OUTBOUND' ? 'You: ' : ''}
+                                                {c.lastMessage}
+                                            </div>
+                                        </div>
+
+                                        <div className="flex shrink-0 flex-col items-end gap-1">
+                                            <span className="text-[10px] text-slate-400">
+                                                {new Date(c.lastMessageAt).toLocaleTimeString('en-IN', {
+                                                    hour: '2-digit',
+                                                    minute: '2-digit',
+                                                })}
+                                            </span>
+                                            {c.unreadCount > 0 && (
+                                                <span className="min-w-[18px] rounded-full bg-emerald-600 px-1.5 py-0.5 text-center text-[10px] font-bold text-white">
+                                                    {c.unreadCount}
+                                                </span>
+                                            )}
+                                        </div>
+                                    </button>
+                                );
+                            })
+                        )}
+                    </div>
+                </div>
+
+                {/* Chat Pane */}
+                <div
+                    className={`min-h-0 flex-col bg-[#EFEAE2] dark:bg-[#0b141a] lg:col-span-8 ${
+                        selectedPhone ? 'flex' : 'hidden lg:flex'
+                    }`}
+                >
+                    {selectedPhone ? (
+                        <>
+                            {/* Chat Header */}
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-950">
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedPhone(null)}
+                                        className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden dark:text-slate-300 dark:hover:bg-slate-800"
+                                        aria-label="Back to chats"
+                                    >
+                                        <ArrowLeft className="h-4 w-4" />
+                                    </button>
+                                    <div className="min-w-0">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                                                {activeConversation?.name || `+${selectedPhone}`}
+                                            </span>
+                                            {windowOpen ? (
+                                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                                    Free 24h Reply (₹0)
+                                                </span>
+                                            ) : (
+                                                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                                                    24h Closed
+                                                </span>
+                                            )}
+                                            {optedOut && (
+                                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                                                    <Ban className="h-3 w-3" /> Unsubscribed
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="flex items-center gap-1.5 font-mono text-[11px] text-slate-500">
+                                            <span className="select-text">+{selectedPhone}</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleCopy('header-phone', `+${selectedPhone}`, 'Phone copied')}
+                                                className="rounded p-0.5 text-slate-400 hover:text-slate-700"
+                                                title="Copy phone"
+                                            >
+                                                {copiedId === 'header-phone' ? (
+                                                    <Check className="h-3 w-3 text-emerald-600" />
+                                                ) : (
+                                                    <Copy className="h-3 w-3" />
+                                                )}
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <a
+                                    href={`https://wa.me/${selectedPhone.replace(/\D/g, '')}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                                >
+                                    <Phone className="h-3.5 w-3.5 text-emerald-600" />
+                                    <span className="hidden sm:inline">WhatsApp App</span>
+                                    <ExternalLink className="h-3 w-3" />
+                                </a>
+                            </div>
+
+                            {/* Messages */}
+                            <div ref={messagesContainerRef} className="flex-1 space-y-3 overflow-y-auto p-4">
+                                {loadingMessages ? (
+                                    <div className="py-12 text-center text-xs text-slate-500">
+                                        <RefreshCw className="mx-auto mb-2 h-5 w-5 animate-spin text-emerald-600" />
+                                        Loading conversation...
+                                    </div>
+                                ) : messages.length === 0 ? (
+                                    <div className="py-12 text-center text-xs text-slate-500">
+                                        No messages in this thread yet.
+                                    </div>
+                                ) : (
+                                    messages.map((m) => {
+                                        const isOutbound = m.direction === 'OUTBOUND';
+                                        const isImage =
+                                            Boolean(m.mediaDataUrl) &&
+                                            (m.mediaMimeType?.startsWith('image/') ||
+                                                m.type === 'image' ||
+                                                m.type === 'sticker');
+                                        const isAudio =
+                                            Boolean(m.mediaDataUrl) &&
+                                            (m.mediaMimeType?.startsWith('audio/') || m.type === 'audio');
+                                        const isVideo =
+                                            Boolean(m.mediaDataUrl) &&
+                                            (m.mediaMimeType?.startsWith('video/') || m.type === 'video');
+
+                                        return (
+                                            <div
+                                                key={m.id}
+                                                className={`flex ${isOutbound ? 'justify-end' : 'justify-start'}`}
+                                            >
+                                                <div
+                                                    className={`max-w-[85%] space-y-1.5 rounded-2xl px-3.5 py-2.5 text-xs shadow-sm sm:max-w-[75%] ${
+                                                        isOutbound
+                                                            ? m.isAutoReply
+                                                                ? 'rounded-tr-none border border-teal-200 bg-teal-50 text-slate-800 dark:border-teal-800 dark:bg-teal-950/60 dark:text-slate-100'
+                                                                : 'rounded-tr-none bg-[#D9FDD3] text-slate-900 dark:bg-[#005C4B] dark:text-white'
+                                                            : 'rounded-tl-none bg-white text-slate-900 dark:bg-[#202C33] dark:text-slate-100'
+                                                    }`}
+                                                >
+                                                    {m.isAutoReply && (
+                                                        <div className="flex items-center gap-1 text-[10px] font-bold text-teal-700 dark:text-teal-300">
+                                                            <Bot className="h-3 w-3" />
+                                                            <span>Automated Redirect Reply (₹0)</span>
+                                                        </div>
+                                                    )}
+
+                                                    {isImage && m.mediaDataUrl && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setPreviewMedia({
+                                                                    url: m.mediaDataUrl!,
+                                                                    caption: m.body,
+                                                                    customerLabel: activeConversation?.name || `+${selectedPhone}`,
+                                                                    timestamp: new Date(m.createdAt).toLocaleString('en-IN'),
+                                                                })
+                                                            }
+                                                            className="group relative block overflow-hidden rounded-xl border border-black/10 bg-black/5"
+                                                        >
+                                                            <img
+                                                                src={m.mediaDataUrl}
+                                                                alt={m.body || 'Customer photo'}
+                                                                className="max-h-64 w-auto max-w-full rounded-xl object-contain"
+                                                            />
+                                                            <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-white">
+                                                                <ZoomIn className="h-3 w-3" />
+                                                                Zoom
+                                                            </span>
+                                                        </button>
+                                                    )}
+
+                                                    {isAudio && m.mediaDataUrl && (
+                                                        <audio controls src={m.mediaDataUrl} className="h-9 max-w-full" />
+                                                    )}
+
+                                                    {isVideo && m.mediaDataUrl && (
+                                                        <video controls src={m.mediaDataUrl} className="max-h-60 max-w-full rounded-xl" />
+                                                    )}
+
+                                                    {m.mediaDataUrl && !isImage && !isAudio && !isVideo && (
+                                                        <a
+                                                            href={m.mediaDataUrl}
+                                                            download={m.body || `whatsapp-file-${m.id}`}
+                                                            className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-emerald-800"
+                                                        >
+                                                            <FileText className="h-4 w-4 shrink-0" />
+                                                            <span>{m.body || 'Download File'}</span>
+                                                            <Download className="h-3.5 w-3.5 shrink-0" />
+                                                        </a>
+                                                    )}
+
+                                                    {!m.mediaDataUrl && m.type === 'image' && (
+                                                        <div className="flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
+                                                            <ImageIcon className="h-3.5 w-3.5 shrink-0" />
+                                                            <span>Sent before media sync was enabled — ask customer to resend.</span>
+                                                        </div>
+                                                    )}
+
+                                                    <div className="select-text whitespace-pre-wrap break-words leading-relaxed">
+                                                        {renderMessageTextWithLinks(m.body)}
+                                                    </div>
+
+                                                    <div className="flex items-center justify-end gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleCopy(m.id, m.body, 'Message copied')}
+                                                            className="rounded px-1 py-0.5 hover:bg-black/5"
+                                                            title="Copy message"
+                                                        >
+                                                            {copiedId === m.id ? (
+                                                                <Check className="h-3 w-3 text-emerald-600" />
+                                                            ) : (
+                                                                <Copy className="h-3 w-3" />
+                                                            )}
+                                                        </button>
+                                                        <span>
+                                                            {new Date(m.createdAt).toLocaleTimeString('en-IN', {
+                                                                hour: '2-digit',
+                                                                minute: '2-digit',
+                                                            })}
+                                                        </span>
+                                                        {isOutbound && <span className="text-[9px] uppercase">• {m.status}</span>}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        );
+                                    })
+                                )}
+                            </div>
+
+                            {/* Reply Bar */}
+                            <div className="border-t border-slate-100 bg-white p-3 dark:border-slate-800 dark:bg-slate-950">
+                                {windowOpen ? (
+                                    <form onSubmit={handleSendReply} className="flex items-center gap-2">
+                                        <Input
+                                            value={replyText}
+                                            onChange={(e) => setReplyText(e.target.value)}
+                                            placeholder="Type a free reply (₹0 within 24h)..."
+                                            className="h-10 flex-1 text-xs"
+                                            disabled={sendingReply}
+                                        />
+                                        <Button
+                                            type="submit"
+                                            disabled={!replyText.trim() || sendingReply}
+                                            className="h-10 gap-1.5 bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700"
+                                        >
+                                            <Send className="h-3.5 w-3.5" />
+                                            <span>{sendingReply ? 'Sending...' : 'Send'}</span>
+                                        </Button>
+                                    </form>
+                                ) : (
+                                    <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                                        <Clock className="h-4 w-4 shrink-0" />
+                                        <span>24h reply window expired — tap WhatsApp App above to message them directly.</span>
+                                    </div>
+                                )}
+                            </div>
+                        </>
+                    ) : (
+                        <div className="flex flex-1 flex-col items-center justify-center space-y-2 p-8 text-center text-slate-500">
+                            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white shadow-sm dark:bg-slate-900">
+                                <MessageCircle className="h-6 w-6 text-emerald-600" />
+                            </div>
+                            <div className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                                Select a customer conversation
+                            </div>
+                            <p className="max-w-xs text-xs text-slate-500">
+                                Customer messages and UPI payment screenshots sent to +91 97784 04804 appear here live.
+                            </p>
+                        </div>
+                    )}
+                </div>
+            </div>
+
+            {/* Fullscreen Image Zoom Lightbox */}
+            <Dialog open={Boolean(previewMedia)} onOpenChange={(open) => !open && setPreviewMedia(null)}>
+                <DialogContent className="max-w-2xl">
+                    <DialogHeader>
+                        <DialogTitle>
+                            {previewMedia ? `Photo from ${previewMedia.customerLabel}` : 'Customer Photo'}
+                        </DialogTitle>
+                    </DialogHeader>
+                    {previewMedia && (
+                        <div className="space-y-3">
+                            <div className="flex items-center justify-between text-xs text-slate-500">
+                                <span>{previewMedia.timestamp}</span>
+                                <a
+                                    href={previewMedia.url}
+                                    download={`whatsapp-photo-${Date.now()}.jpg`}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                                >
+                                    <Download className="h-3.5 w-3.5" />
+                                    Save Photo
+                                </a>
+                            </div>
+                            <div className="flex max-h-[68vh] items-center justify-center overflow-auto rounded-xl bg-slate-100 p-2 dark:bg-slate-900">
+                                <img
+                                    src={previewMedia.url}
+                                    alt={previewMedia.caption || 'Customer photo'}
+                                    className="max-h-[64vh] w-auto rounded-lg object-contain"
+                                />
+                            </div>
+                            {previewMedia.caption && previewMedia.caption !== 'Photo attachment' && (
+                                <div className="select-text rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                                    {previewMedia.caption}
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </DialogContent>
+            </Dialog>
+        </div>
+    );
+}
