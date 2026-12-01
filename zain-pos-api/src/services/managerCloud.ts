@@ -212,6 +212,27 @@ export function redactReportForUser(report: any, actor: User) {
         storeHealth: Array.isArray(report.storeHealth)
             ? report.storeHealth.filter((l: any) => l.category !== 'MARGIN_ALERT' && l.category !== 'SUPPLIER_DUE')
             : [],
+        operationsSummary: report.operationsSummary
+            ? {
+                  ...report.operationsSummary,
+                  suppliers: Array.isArray(report.operationsSummary.suppliers)
+                      ? report.operationsSummary.suppliers.map((s: any) => ({
+                            ...s,
+                            totalPurchasedPaise: null,
+                            paidPaise: null,
+                            duePaise: null,
+                        }))
+                      : [],
+                  recentPurchases: Array.isArray(report.operationsSummary.recentPurchases)
+                      ? report.operationsSummary.recentPurchases.map((p: any) => ({
+                            ...p,
+                            totalPaise: null,
+                            paidPaise: null,
+                            duePaise: null,
+                        }))
+                      : [],
+              }
+            : undefined,
         dataConfidence: {
             ...report.dataConfidence,
             unknownCostVariants: 0,

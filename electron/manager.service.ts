@@ -6,16 +6,17 @@ import { indiaDay, shiftDay } from '../src/lib/salesOutlook';
 import { buildStoreManagerReport, type ManagerVariantInput } from '../src/lib/managerEngine';
 import { calculateSafeDiscount, resolveEffectiveCostPaise } from '../src/lib/managerDiscount';
 import { askStoreManager, generateProactiveIdeasWithAi } from './manager-ai.service';
-import {
-    DEFAULT_MANAGER_CONFIG,
-    type ManagerActionInput,
-    type ManagerActionResult,
-    type ManagerChatMessage,
-    type ManagerConfig,
-    type ProactiveIdea,
-    type ProactiveIdeaStatus,
-    type StoreManagerReport,
+import type {
+    ManagerActionInput,
+    ManagerActionResult,
+    ManagerChatMessage,
+    ManagerConfig,
+    ManagerOperationsSummary,
+    ProactiveIdea,
+    ProactiveIdeaStatus,
+    StoreManagerReport,
 } from '../src/types/manager';
+import { DEFAULT_MANAGER_CONFIG } from '../src/types/manager';
 
 export const AI_MANAGER_CONFIG_KEY = 'AI_MANAGER_CONFIG';
 export const AI_MANAGER_IDEAS_STATE_KEY = 'AI_MANAGER_IDEAS_STATE';
@@ -46,6 +47,13 @@ function maskSecret(raw?: string): string {
     if (!clean) return '';
     if (clean.length > 10) return `${clean.slice(0, 6)}...${clean.slice(-4)}`;
     return '****';
+}
+
+function maskPhoneLast4(raw?: string | null): string | null {
+    const digits = String(raw || '').replace(/\D+/g, '');
+    if (!digits) return null;
+    if (digits.length < 4) return '****';
+    return `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
 }
 
 async function readSettingJson<T>(db: any, key: string, fallback: T): Promise<T> {
@@ -321,6 +329,12 @@ export async function getStoreManagerReport(
             const lastPurchaseMap = new Map<string, { unitCostPaise: number; supplier: string }>();
             let unpaidSupplierCount = 0;
             let unpaidSupplierDuePaise = 0;
+            const operationsSummary: ManagerOperationsSummary = {
+                suppliers: [],
+                recentPurchases: [],
+                expensesSummary: { totalReviewedPaise: 0, byCategory: [], recentExpenses: [] },
+                activeCreditNotes: [],
+            };
             if (tables.has('PurchaseInvoice') && tables.has('PurchaseReceiptLine')) {
                 const lastLines: any[] = await tx.$queryRawUnsafe(
                     `SELECT prl.variantId, prl.unitCostPaise, pi.supplier, pi.invoiceDate
@@ -345,17 +359,98 @@ export async function getStoreManagerReport(
                 const payJoin = tables.has('PurchasePayment')
                     ? `COALESCE((SELECT SUM(amountPaise) FROM PurchasePayment WHERE purchaseId=i.id), 0)`
                     : '0';
-                const dues: any[] = await tx.$queryRawUnsafe(
-                    `SELECT (i.totalPaise - ${adjJoin} - ${payJoin}) AS duePaise
-                     FROM PurchaseInvoice i WHERE ${cancelCheck}`
+                const invoiceRows: any[] = await tx.$queryRawUnsafe(
+                    `SELECT i.id, i.supplier, i.invoiceNumber, i.invoiceDate, i.batchName, i.totalPaise,
+                            (${adjJoin}) AS creditPaise, (${payJoin}) AS paidPaise,
+                            (i.totalPaise - ${adjJoin} - ${payJoin}) AS duePaise,
+                            (SELECT COUNT(*) FROM PurchaseReceiptLine l WHERE l.purchaseId=i.id) AS lineCount,
+                            (SELECT COALESCE(SUM(l.quantity), 0) FROM PurchaseReceiptLine l WHERE l.purchaseId=i.id) AS totalUnits
+                     FROM PurchaseInvoice i WHERE ${cancelCheck}
+                     ORDER BY i.invoiceDate DESC, i.createdAt DESC`
                 );
-                for (const row of dues) {
-                    const due = numberVal(row.duePaise);
+                const supplierAgg = new Map<string, { invoiceCount: number; totalPurchasedPaise: number; paidPaise: number; duePaise: number; lastInvoiceDate: string }>();
+                for (const row of invoiceRows) {
+                    const due = Math.max(0, numberVal(row.duePaise));
                     if (due > 100) {
                         unpaidSupplierCount++;
                         unpaidSupplierDuePaise += due;
                     }
+                    const supplierName = String(row.supplier || 'Unknown Supplier');
+                    const invDate = String(row.invoiceDate || '');
+                    const netTotal = Math.max(0, numberVal(row.totalPaise) - numberVal(row.creditPaise));
+                    const paid = Math.max(0, numberVal(row.paidPaise));
+                    const agg = supplierAgg.get(supplierName) || {
+                        invoiceCount: 0,
+                        totalPurchasedPaise: 0,
+                        paidPaise: 0,
+                        duePaise: 0,
+                        lastInvoiceDate: invDate,
+                    };
+                    agg.invoiceCount++;
+                    agg.totalPurchasedPaise += netTotal;
+                    agg.paidPaise += paid;
+                    agg.duePaise += due;
+                    if (invDate > agg.lastInvoiceDate) agg.lastInvoiceDate = invDate;
+                    supplierAgg.set(supplierName, agg);
+                    if (operationsSummary.recentPurchases.length < 30) {
+                        operationsSummary.recentPurchases.push({
+                            id: String(row.id),
+                            supplier: supplierName,
+                            invoiceNumber: String(row.invoiceNumber || ''),
+                            invoiceDate: invDate,
+                            batchName: String(row.batchName || ''),
+                            totalPaise: costAccess ? netTotal : null,
+                            paidPaise: costAccess ? paid : null,
+                            duePaise: costAccess ? due : null,
+                            lineCount: numberVal(row.lineCount),
+                            totalUnits: numberVal(row.totalUnits),
+                        });
+                    }
                 }
+                operationsSummary.suppliers = [...supplierAgg.entries()]
+                    .map(([supplier, agg]) => ({
+                        supplier,
+                        invoiceCount: agg.invoiceCount,
+                        totalPurchasedPaise: costAccess ? agg.totalPurchasedPaise : null,
+                        paidPaise: costAccess ? agg.paidPaise : null,
+                        duePaise: costAccess ? agg.duePaise : null,
+                        lastInvoiceDate: agg.lastInvoiceDate,
+                    }))
+                    .sort((a, b) => (b.duePaise ?? b.invoiceCount) - (a.duePaise ?? a.invoiceCount))
+                    .slice(0, 40);
+            }
+
+            if (tables.has('ShopExpense')) {
+                const expRows: any[] = await tx.$queryRawUnsafe(
+                    `SELECT id, expenseDate, category, amountPaise, note, paymentSource
+                     FROM ShopExpense WHERE status = 'ACTIVE'
+                     ORDER BY expenseDate DESC, createdAt DESC LIMIT 50`
+                );
+                const byCat = new Map<string, { count: number; totalPaise: number }>();
+                let totalExp = 0;
+                for (const r of expRows) {
+                    const amt = numberVal(r.amountPaise);
+                    const cat = String(r.category || 'OTHER');
+                    totalExp += amt;
+                    const entry = byCat.get(cat) || { count: 0, totalPaise: 0 };
+                    entry.count++;
+                    entry.totalPaise += amt;
+                    byCat.set(cat, entry);
+                    if (operationsSummary.expensesSummary.recentExpenses.length < 25) {
+                        operationsSummary.expensesSummary.recentExpenses.push({
+                            id: String(r.id),
+                            date: String(r.expenseDate || ''),
+                            category: cat,
+                            amountPaise: amt,
+                            note: String(r.note || '').slice(0, 140),
+                            paymentSource: String(r.paymentSource || 'CASH_DRAWER'),
+                        });
+                    }
+                }
+                operationsSummary.expensesSummary.totalReviewedPaise = totalExp;
+                operationsSummary.expensesSummary.byCategory = [...byCat.entries()]
+                    .map(([category, v]) => ({ category, ...v }))
+                    .sort((a, b) => b.totalPaise - a.totalPaise);
             }
 
             // Unclassified cash-drawer expenses (REVIEW projection from expenses.service.ts)
@@ -382,12 +477,24 @@ export async function getStoreManagerReport(
             let activeCreditNotesPaise = 0;
             if (tables.has('CreditNote')) {
                 const cnRows: any[] = await tx.$queryRawUnsafe(
-                    `SELECT COUNT(*) AS cnt, COALESCE(SUM(remainingPaise), 0) AS rem
-                     FROM CreditNote WHERE status = 'ACTIVE' AND remainingPaise > 0`
+                    `SELECT code, customerName, customerPhone, originalBillNo, amountPaise, remainingPaise, reason, createdAt
+                     FROM CreditNote WHERE status = 'ACTIVE' AND remainingPaise > 0
+                     ORDER BY createdAt DESC LIMIT 50`
                 );
-                if (cnRows[0]) {
-                    activeCreditNotesCount = numberVal(cnRows[0].cnt);
-                    activeCreditNotesPaise = numberVal(cnRows[0].rem);
+                for (const r of cnRows) {
+                    const rem = numberVal(r.remainingPaise);
+                    activeCreditNotesCount++;
+                    activeCreditNotesPaise += rem;
+                    operationsSummary.activeCreditNotes.push({
+                        code: String(r.code || ''),
+                        customerName: r.customerName ? String(r.customerName) : null,
+                        customerPhoneMasked: maskPhoneLast4(r.customerPhone),
+                        originalBillNo: r.originalBillNo ? String(r.originalBillNo) : null,
+                        amountPaise: numberVal(r.amountPaise),
+                        remainingPaise: rem,
+                        reason: r.reason ? String(r.reason).slice(0, 140) : null,
+                        createdAt: String(r.createdAt || ''),
+                    });
                 }
             }
 
@@ -508,7 +615,7 @@ export async function getStoreManagerReport(
                 }
             }
 
-            return buildStoreManagerReport({
+            const report = buildStoreManagerReport({
                 now,
                 sourceBasis: 'DESKTOP_FULL',
                 sourceNote:
@@ -534,6 +641,8 @@ export async function getStoreManagerReport(
                 geminiConfigured,
                 lastIdeaRefreshAt: ideasState.lastIdeaRefreshAt,
             });
+            report.operationsSummary = operationsSummary;
+            return report;
         },
         { timeout: 60_000 }
     );

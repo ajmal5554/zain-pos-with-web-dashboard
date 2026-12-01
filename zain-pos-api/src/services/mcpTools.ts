@@ -5,11 +5,19 @@ import {
     getCloudManagerOverview,
     loadCloudManagerConfig,
 } from './managerCloud';
-
-const fmtRs = (paise: number | null | undefined) =>
-    paise === null || paise === undefined
-        ? 'Unavailable'
-        : `₹${Math.round(Number(paise) / 100).toLocaleString('en-IN')}`;
+import { fmtRsFromPaise as fmtRs, maskPhonesInText } from './mcpHelpers';
+import {
+    handleBillsAndReturns,
+    handleCancelPendingChange,
+    handleCashDrawerAndExpenses,
+    handleCustomersAndHistory,
+    handleInventoryMovementsAndActivity,
+    handleSalesAndSocialSummary,
+    handleSearchProductsAndStock,
+    handleSuppliersPurchasesAndCredits,
+    handleSyncAndPendingChanges,
+    handleWhatsAppAndSocialActivity,
+} from './mcpPosTools';
 
 export interface McpToolDef {
     name: string;
@@ -87,7 +95,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     {
         name: 'get_catalogue_and_gaps',
         description:
-            'Inspect current catalogue categories, price ranges, available sizes, recent anonymized WhatsApp & Instagram buyer inquiries, and proactive never-stocked-before store ideas (like balaclavas, winter wear, counter impulse packs). Use this to brainstorm brand-new items to stock.',
+            'Inspect current catalogue categories, price ranges, available sizes, recent masked WhatsApp & Instagram buyer inquiries, and proactive never-stocked-before store ideas. Use this to brainstorm brand-new items to stock.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -99,11 +107,144 @@ export const MCP_TOOLS: McpToolDef[] = [
     {
         name: 'get_sales_and_social_summary',
         description:
-            'Get recent sales totals, bill counts, average basket, top selling items, and Instagram/Facebook post performance (reach, saves, shares) to coordinate promotions and stock.',
+            'Get detailed POS sales summary by exact IST calendar date range (start_date / end_date, e.g. full November) or last N days (max 366), with optional comparison to the previous month/period, deduplicated top sellers, category/size/payment-mode/staff breakdowns, returns/exchanges, GST, estimated margin, and social queue stats.',
         inputSchema: {
             type: 'object',
             properties: {
-                days: { type: 'number', description: 'Lookback days for sales summary (default 30, max 120)' },
+                days: { type: 'number', description: 'Lookback days if start_date/end_date omitted (default 30, max 366)' },
+                start_date: { type: 'string', description: 'Optional IST start date YYYY-MM-DD (e.g. 2026-11-01)' },
+                end_date: { type: 'string', description: 'Optional IST end date YYYY-MM-DD (e.g. 2026-11-30)' },
+                compare_previous: { type: 'boolean', description: 'Compare against equal previous period or previous calendar month (default true)' },
+                include_historical: { type: 'boolean', description: 'Include imported historical bills (default false)' },
+                category: { type: 'string', description: 'Optional category name filter' },
+                top_limit: { type: 'number', description: 'Max top-selling products to list (default 20, max 100)' },
+            },
+        },
+        annotations: { readOnlyHint: true },
+    },
+    {
+        name: 'search_products_and_stock',
+        description:
+            'Search every product and variant in the POS catalogue by name, category, barcode, SKU, size, color, price range, or stock level (IN_STOCK, LOW_STOCK, OUT_OF_STOCK, INACTIVE). Returns prices, stock, 30d sales, supplier, HSN, GST, and margins when permitted.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                search: { type: 'string', description: 'Keyword matching name, category, barcode, SKU, color, or supplier' },
+                category: { type: 'string', description: 'Optional category filter' },
+                size: { type: 'string', description: 'Optional size filter (e.g. L, XL, 32)' },
+                stock_status: { type: 'string', enum: ['ALL', 'IN_STOCK', 'LOW_STOCK', 'OUT_OF_STOCK', 'INACTIVE'] },
+                min_price: { type: 'number' },
+                max_price: { type: 'number' },
+                limit: { type: 'number', description: 'Max SKUs to return (default 40, max 150)' },
+            },
+        },
+        annotations: { readOnlyHint: true },
+    },
+    {
+        name: 'get_bills_and_returns',
+        description:
+            'Inspect individual POS bills, refunds, exchanges, voided bills, high-discount bills, and staff billing history. Search by bill number, customer name or last 4 digits of phone, staff name, payment mode, or date range (all customer phone numbers are masked showing last 4 digits only).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                bill_no: { type: 'string', description: 'Exact or partial bill number' },
+                customer: { type: 'string', description: 'Customer name or last 4 phone digits' },
+                staff: { type: 'string', description: 'Cashier/staff name or username' },
+                payment_mode: { type: 'string', enum: ['ALL', 'CASH', 'UPI', 'CARD'] },
+                type: { type: 'string', enum: ['ALL', 'SALES', 'REFUNDS', 'EXCHANGES', 'VOIDED', 'HIGH_DISCOUNT'] },
+                start_date: { type: 'string', description: 'Optional IST start date YYYY-MM-DD' },
+                end_date: { type: 'string', description: 'Optional IST end date YYYY-MM-DD' },
+                days: { type: 'number', description: 'Lookback days if dates omitted (default 14)' },
+                include_historical: { type: 'boolean' },
+                limit: { type: 'number', description: 'Max rows (default 25, max 100)' },
+            },
+        },
+        annotations: { readOnlyHint: true },
+    },
+    {
+        name: 'get_customers_and_history',
+        description:
+            'Search customers, repeat buyers, GSTIN buyers, lifetime spend, visit counts, favorite categories, active credit notes, and recent bills. Customer phone numbers are always masked to show only the last 4 digits.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                search: { type: 'string', description: 'Customer name, GSTIN, or last 4 digits of phone' },
+                sort: { type: 'string', enum: ['TOP_SPEND', 'MOST_VISITS', 'RECENT'] },
+                min_visits: { type: 'number', description: 'Minimum completed visits (e.g. 2 for repeat buyers)' },
+                limit: { type: 'number', description: 'Max customers (default 30, max 100)' },
+            },
+        },
+        annotations: { readOnlyHint: true },
+    },
+    {
+        name: 'get_cash_drawer_and_expenses',
+        description:
+            'Inspect daily open/closed cash registers, opening float, expected vs actual closing cash variance, cash-in/cash-out entries (owner withdrawals, freight, municipality, expenses), and categorized shop expenses.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                date: { type: 'string', description: 'Specific IST date YYYY-MM-DD' },
+                start_date: { type: 'string', description: 'Optional start date YYYY-MM-DD' },
+                end_date: { type: 'string', description: 'Optional end date YYYY-MM-DD' },
+                days: { type: 'number', description: 'Lookback days if dates omitted (default 14)' },
+                status: { type: 'string', enum: ['ALL', 'OPEN', 'CLOSED'] },
+                tx_category: { type: 'string', enum: ['ALL', 'OWNER_WITHDRAWAL', 'FREIGHT', 'MUNICIPALITY', 'EXPENSE', 'CHANGE_FLOAT', 'TOP_UP'] },
+            },
+        },
+        annotations: { readOnlyHint: true },
+    },
+    {
+        name: 'get_inventory_movements_and_activity',
+        description:
+            'Inspect stock movement ledger (IN, OUT, ADJUSTMENT, REFUND, EXCHANGE_OUT, EXCHANGE_RETURN), POS Audit/Activity Logs, and unread notifications/security alerts.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                view: { type: 'string', enum: ['ALL', 'MOVEMENTS', 'AUDIT', 'ALERTS'] },
+                search: { type: 'string', description: 'Filter by item, barcode, action, user, or details' },
+                movement_type: { type: 'string', enum: ['ALL', 'IN', 'OUT', 'ADJUSTMENT', 'REFUND', 'EXCHANGE_OUT', 'EXCHANGE_RETURN'] },
+                start_date: { type: 'string' },
+                end_date: { type: 'string' },
+                days: { type: 'number', description: 'Default 14, max 90' },
+                limit: { type: 'number', description: 'Max entries per section (default 40)' },
+            },
+        },
+        annotations: { readOnlyHint: true },
+    },
+    {
+        name: 'get_suppliers_purchases_and_credits',
+        description:
+            'Inspect Shop PC suppliers, recent purchase invoices, unpaid supplier dues, and active customer Store Credit Notes (synced via Shop PC snapshot; phone numbers masked to last 4 digits; purchase amounts require cost permission).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                search: { type: 'string', description: 'Filter by supplier name, invoice #, credit note code, customer, or bill #' },
+            },
+        },
+        annotations: { readOnlyHint: true },
+    },
+    {
+        name: 'get_whatsapp_and_social_activity',
+        description:
+            'Inspect WhatsApp inbound customer inquiries, WhatsApp campaign dispatch delivery rates, Social Auto-Post queue (queued/published/failed posts), Instagram comment inquiries, and AI social strategy snapshots. Phone numbers are masked to last 4 digits.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                search: { type: 'string', description: 'Search keyword or last 4 digits of phone' },
+                limit: { type: 'number', description: 'Max rows per section (default 25)' },
+            },
+        },
+        annotations: { readOnlyHint: true },
+    },
+    {
+        name: 'get_sync_and_pending_changes',
+        description:
+            'Check when the Shop PC last synced to Cloud, Cloud record counts, and whether queued MCP price changes or stop-item approvals are PENDING_DESKTOP, APPLIED, FAILED, or CANCELLED.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                status: { type: 'string', enum: ['ALL', 'PENDING_DESKTOP', 'APPLIED', 'FAILED', 'CANCELLED'] },
+                limit: { type: 'number', description: 'Max directives (default 25)' },
             },
         },
         annotations: { readOnlyHint: true },
@@ -136,6 +277,19 @@ export const MCP_TOOLS: McpToolDef[] = [
             },
         },
         annotations: { readOnlyHint: false, destructiveHint: true },
+    },
+    {
+        name: 'cancel_pending_change',
+        description:
+            'Cancel/undo a previously queued price change or stop-item directive while its status is still PENDING_DESKTOP (before the Shop PC syncs and applies it).',
+        inputSchema: {
+            type: 'object',
+            required: ['directive_id'],
+            properties: {
+                directive_id: { type: 'string', description: 'Directive ID from queue response or get_sync_and_pending_changes' },
+            },
+        },
+        annotations: { readOnlyHint: false, idempotentHint: true },
     },
     {
         name: 'save_or_dismiss_store_idea',
@@ -441,8 +595,8 @@ export async function callMcpTool(
         }));
 
         const anonymizedInquiries = [
-            ...waInbound.map((m) => String(m.body || '').slice(0, 140)),
-            ...igComments.map((c) => String(c.commentText || '').slice(0, 140)),
+            ...waInbound.map((m) => maskPhonesInText(String(m.body || '').slice(0, 140))),
+            ...igComments.map((c) => maskPhonesInText(String(c.commentText || '').slice(0, 140))),
         ].filter(Boolean);
 
         const ideas = overview.report?.proactiveIdeas || [];
@@ -469,59 +623,34 @@ export async function callMcpTool(
     }
 
     if (toolName === 'get_sales_and_social_summary') {
-        const days = Math.max(1, Math.min(120, Number(args.days || 30)));
-        const since = new Date(Date.now() - days * 86_400_000);
-        const [sales, socialPosts] = await Promise.all([
-            prisma.sale.findMany({
-                where: {
-                    status: 'COMPLETED',
-                    isHistorical: false,
-                    OR: [{ actualSaleDate: { gte: since } }, { actualSaleDate: null, createdAt: { gte: since } }],
-                },
-                include: { items: true },
-            }),
-            prisma.socialQueueItem.findMany({
-                where: { status: 'PUBLISHED' },
-                orderBy: { engagementScore: 'desc' },
-                take: 10,
-                select: { category: true, fabric: true, postFormat: true, reachCount: true, likesCount: true, savesCount: true, sharesCount: true, engagementScore: true },
-            }),
-        ]);
-
-        const cleanSales = sales.filter((s) => !/^\s*(?:\[)?DEMO/i.test(s.billNo));
-        const totalRevenue = cleanSales.reduce((sum, s) => sum + Number(s.grandTotal || 0), 0);
-        const totalDiscount = cleanSales.reduce((sum, s) => sum + Number(s.discount || 0), 0);
-        const topMap = new Map<string, { qty: number; rev: number }>();
-        for (const s of cleanSales) {
-            for (const i of s.items) {
-                const cur = topMap.get(i.productName) || { qty: 0, rev: 0 };
-                cur.qty += i.quantity;
-                cur.rev += i.total;
-                topMap.set(i.productName, cur);
-            }
-        }
-        const topSellers = [...topMap.entries()]
-            .sort((a, b) => b[1].qty - a[1].qty)
-            .slice(0, 10)
-            .map(([name, stats]) => ({ name, ...stats }));
-
-        const lines = [
-            `Last ${days} Days Sales: ₹${Math.round(totalRevenue).toLocaleString('en-IN')} across ${cleanSales.length} bills (Avg bill ₹${
-                cleanSales.length ? Math.round(totalRevenue / cleanSales.length).toLocaleString('en-IN') : 0
-            }, Total Discounts ₹${Math.round(totalDiscount).toLocaleString('en-IN')}).`,
-            ``,
-            `Top Sellers:`,
-            ...topSellers.map((t) => `- ${t.name}: ${t.qty} pcs (₹${Math.round(t.rev).toLocaleString('en-IN')})`),
-            ``,
-            `Recent Instagram / Facebook Performance:`,
-            ...(socialPosts.length
-                ? socialPosts.map(
-                      (p) => `- ${p.fabric} ${p.category} (${p.postFormat}): Reach ${p.reachCount}, Saves ${p.savesCount}, Shares ${p.sharesCount}`
-                  )
-                : ['- No published social posts synced yet.']),
-        ];
-
-        return { text: lines.join('\n'), structured: { days, bills: cleanSales.length, totalRevenue, totalDiscount, topSellers, socialPosts } };
+        return handleSalesAndSocialSummary(prisma, actor, args);
+    }
+    if (toolName === 'search_products_and_stock') {
+        return handleSearchProductsAndStock(prisma, actor, args);
+    }
+    if (toolName === 'get_bills_and_returns') {
+        return handleBillsAndReturns(prisma, actor, args);
+    }
+    if (toolName === 'get_customers_and_history') {
+        return handleCustomersAndHistory(prisma, actor, args);
+    }
+    if (toolName === 'get_cash_drawer_and_expenses') {
+        return handleCashDrawerAndExpenses(prisma, actor, args);
+    }
+    if (toolName === 'get_inventory_movements_and_activity') {
+        return handleInventoryMovementsAndActivity(prisma, actor, args);
+    }
+    if (toolName === 'get_suppliers_purchases_and_credits') {
+        return handleSuppliersPurchasesAndCredits(prisma, actor, args);
+    }
+    if (toolName === 'get_whatsapp_and_social_activity') {
+        return handleWhatsAppAndSocialActivity(prisma, actor, args);
+    }
+    if (toolName === 'get_sync_and_pending_changes') {
+        return handleSyncAndPendingChanges(prisma, actor, args);
+    }
+    if (toolName === 'cancel_pending_change') {
+        return handleCancelPendingChange(prisma, actor, scope, args);
     }
 
     if (toolName === 'queue_price_change_for_shop_pc') {

@@ -222,6 +222,51 @@ export interface ManagerChatMessage {
     highlights?: string[];
 }
 
+export interface ManagerOperationsSummary {
+    suppliers: Array<{
+        supplier: string;
+        invoiceCount: number;
+        totalPurchasedPaise: number | null;
+        paidPaise: number | null;
+        duePaise: number | null;
+        lastInvoiceDate: string;
+    }>;
+    recentPurchases: Array<{
+        id: string;
+        supplier: string;
+        invoiceNumber: string;
+        invoiceDate: string;
+        batchName: string;
+        totalPaise: number | null;
+        paidPaise: number | null;
+        duePaise: number | null;
+        lineCount: number;
+        totalUnits: number;
+    }>;
+    expensesSummary: {
+        totalReviewedPaise: number;
+        byCategory: Array<{ category: string; count: number; totalPaise: number }>;
+        recentExpenses: Array<{
+            id: string;
+            date: string;
+            category: string;
+            amountPaise: number;
+            note: string;
+            paymentSource: string;
+        }>;
+    };
+    activeCreditNotes: Array<{
+        code: string;
+        customerName: string | null;
+        customerPhoneMasked: string | null;
+        originalBillNo: string | null;
+        amountPaise: number;
+        remainingPaise: number;
+        reason: string | null;
+        createdAt: string;
+    }>;
+}
+
 export interface StoreManagerReport {
     sourceBasis: ReportBasis;
     sourceNote: string;
@@ -262,6 +307,7 @@ export interface StoreManagerReport {
         geminiConfigured: boolean;
         lastIdeaRefreshAt: string | null;
     };
+    operationsSummary?: ManagerOperationsSummary;
 }
 
 export type ManagerActionInput =

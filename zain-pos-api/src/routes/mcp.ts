@@ -100,10 +100,10 @@ async function handleJsonRpcMessage(
                 },
                 serverInfo: {
                     name: 'zain-pos-store-manager',
-                    version: '1.0.0',
+                    version: '1.1.0',
                 },
                 instructions:
-                    'You are connected to Zain Gents Palace POS (Nileshwar, Kerala). Always fetch live store tools before advising on restocking, stopping dead stock, calculating safe discount limits, fixing store leaks, or pitching new never-stocked product ideas. Never guess costs or stock numbers, and always ask the store owner for confirmation before calling queue_price_change_for_shop_pc or queue_stop_item_for_shop_pc.',
+                    'You are connected to Zain Gents Palace POS (Nileshwar, Kerala) with full read access across sales (calendar date ranges & MoM comparisons), products/stock, bills/returns/exchanges, staff, customers (phone numbers masked to last 4 digits), cash drawer/expenses, inventory movements/audit logs, suppliers/purchases/credit notes, WhatsApp/social queues, and Shop PC sync/pending directives. Never guess numbers — call the relevant tools before advising. Ask the owner before calling queue_price_change_for_shop_pc or queue_stop_item_for_shop_pc, and use get_sync_and_pending_changes / cancel_pending_change to check or undo queued changes.',
             },
         };
     }

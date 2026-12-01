@@ -34,14 +34,22 @@ function buildInMemoryPrismaMock(seed) {
                 findUnique: async () => seed.snapshot || null,
             },
             managerDirective: {
-                findMany: async () => [...directives],
+                findMany: async ({ where } = {}) =>
+                    directives.filter((d) => (!where?.status ? true : d.status === where.status)),
+                findUnique: async ({ where }) => directives.find((d) => d.id === where.id) || null,
                 create: async ({ data }) => {
                     const row = { id: crypto.randomUUID(), createdAt: new Date(), ...data };
                     directives.push(row);
                     return row;
                 },
+                update: async ({ where, data }) => {
+                    const row = directives.find((d) => d.id === where.id);
+                    if (row) Object.assign(row, data);
+                    return row;
+                },
             },
             auditLog: {
+                findMany: async () => seed.auditLogs || [],
                 create: async ({ data }) => {
                     auditLogs.push(data);
                     return data;
@@ -59,13 +67,31 @@ function buildInMemoryPrismaMock(seed) {
                     return null;
                 },
                 findMany: async () => seed.products.flatMap((p) => p.variants.map((v) => ({ ...v, product: p }))),
+                count: async () => seed.products.reduce((s, p) => s + p.variants.length, 0),
             },
-            sale: { findMany: async () => seed.sales },
-            refund: { findMany: async () => [] },
-            cashRegister: { findMany: async () => [] },
-            whatsAppMessage: { findMany: async () => [{ body: 'Do you have winter balaclavas or 3XL linen shirts?' }] },
-            socialCommentReply: { findMany: async () => [{ commentText: 'Price for cargo pant?' }] },
-            socialQueueItem: { findMany: async () => [] },
+            sale: {
+                findMany: async () => seed.sales,
+                count: async () => seed.sales.length,
+            },
+            refund: { findMany: async () => seed.refunds || [] },
+            exchange: { findMany: async () => seed.exchanges || [] },
+            customer: {
+                findMany: async () => seed.customers || [],
+                count: async () => (seed.customers || []).length,
+            },
+            cashRegister: {
+                findMany: async () => seed.cashRegisters || [],
+                count: async () => (seed.cashRegisters || []).length,
+            },
+            inventoryMovement: { findMany: async () => seed.movements || [] },
+            notification: { findMany: async () => seed.notifications || [] },
+            whatsAppMessage: {
+                findMany: async () => seed.waMessages || [{ customerPhone: '9876543210', customerName: 'Riyas', direction: 'INBOUND', type: 'text', body: 'Do you have winter balaclavas? Call 9876543210', status: 'DELIVERED', createdAt: new Date() }],
+            },
+            whatsAppDispatchStatus: { findMany: async () => seed.waDispatches || [] },
+            socialCommentReply: { findMany: async () => [{ commentText: 'Price for cargo pant?', category: 'BUYING_INQUIRY', status: 'DRAFT', createdAt: new Date() }] },
+            socialQueueItem: { findMany: async () => seed.socialPosts || [] },
+            socialStrategySnapshot: { findMany: async () => [] },
         },
     };
 }
@@ -131,17 +157,90 @@ test('Remote MCP server supports OAuth 2.1 + PKCE, Streamable HTTP JSON-RPC, RBA
             {
                 id: 'sale-1',
                 billNo: 'B-101',
+                status: 'COMPLETED',
+                isHistorical: false,
+                customerName: 'Riyas K',
+                customerPhone: '9876543210',
                 grandTotal: 1200,
                 subtotal: 1200,
                 discount: 0,
                 discountPercent: 0,
+                taxAmount: 57,
                 createdAt: new Date(),
                 actualSaleDate: null,
-                user: { name: 'Shop Owner' },
-                items: [{ variantId: 'var-1', productName: 'Pure Linen Shirt', quantity: 1, total: 1200 }],
+                user: { name: 'Shop Owner', username: 'owner' },
+                items: [
+                    {
+                        variantId: 'var-1',
+                        productName: 'Shirt 650',
+                        quantity: 1,
+                        taxAmount: 28,
+                        total: 650,
+                        variant: { size: 'XL', costPrice: 400, product: { id: 'p-shirt', name: 'Shirt 650', category: { name: 'Shirts' } } },
+                    },
+                    {
+                        variantId: 'var-1b',
+                        productName: 'Shirt 650 | Standard',
+                        quantity: 2,
+                        taxAmount: 29,
+                        total: 550,
+                        variant: { size: 'Standard', costPrice: 400, product: { id: 'p-shirt', name: 'Shirt 650', category: { name: 'Shirts' } } },
+                    },
+                ],
                 payments: [{ paymentMode: 'UPI', amount: 1200 }],
+                refunds: [],
+                exchanges: [],
             },
         ],
+        customers: [
+            { id: 'c-1', name: 'Riyas K', phone: '+919876543210', gstin: null, createdAt: new Date() },
+        ],
+        cashRegisters: [
+            {
+                id: 'reg-1',
+                date: new Date().toISOString().slice(0, 10),
+                status: 'OPEN',
+                openingFloat: 2000,
+                closingExpected: null,
+                closingActual: null,
+                difference: null,
+                notes: 'Morning drawer opened',
+                transactions: [{ type: 'CASH_OUT', category: 'FREIGHT', amount: 150, note: 'Courier 9876543210', createdAt: new Date() }],
+            },
+        ],
+        movements: [
+            { id: 'm-1', type: 'IN', quantity: 20, reason: 'New stock', reference: 'PO-1', createdBy: 'owner', createdAt: new Date(), variant: { barcode: '300001', size: 'XL', product: { name: 'Pure Linen Shirt' } } },
+        ],
+        auditLogs: [
+            { action: 'DISCOUNT_APPLIED', details: 'Applied 10% for customer 9876543210', user: { name: 'Shop Owner', username: 'owner' }, createdAt: new Date() },
+        ],
+        waDispatches: [
+            { campaignName: 'Winter Drop', templateName: 'promo_1', status: 'DELIVERED', recipientPhone: '9876543210', updatedAt: new Date() },
+        ],
+        snapshot: {
+            syncedAt: new Date(),
+            sourceBasis: 'DESKTOP_FULL',
+            throughDate: '2026-12-01',
+            reportJson: JSON.stringify({
+                sourceBasis: 'DESKTOP_FULL',
+                throughDate: '2026-12-01',
+                costAccessGranted: true,
+                config: { minGrossMarginPercent: 15, storeCity: 'Nileshwar, Kerala', storeNiche: 'Zain Gents Palace' },
+                kpis: { recentSales28Paise: 120000, unpaidSupplierDuePaise: 500000 },
+                restockPlan: [],
+                stopAndClearance: [],
+                safeDiscounts: [],
+                storeHealth: [],
+                peakTiming: {},
+                proactiveIdeas: [],
+                operationsSummary: {
+                    suppliers: [{ supplier: 'Calicut Mills', invoiceCount: 2, totalPurchasedPaise: 2500000, paidPaise: 2000000, duePaise: 500000, lastInvoiceDate: '2026-11-28' }],
+                    recentPurchases: [{ id: 'p-1', supplier: 'Calicut Mills', invoiceNumber: 'CM-901', invoiceDate: '2026-11-28', batchName: 'Nov Batch', totalPaise: 1500000, paidPaise: 1000000, duePaise: 500000, lineCount: 4, totalUnits: 30 }],
+                    expensesSummary: { totalReviewedPaise: 45000, byCategory: [{ category: 'RENT', count: 1, totalPaise: 45000 }], recentExpenses: [] },
+                    activeCreditNotes: [{ code: 'CN-101', customerName: 'Riyas K', customerPhoneMasked: '******3210', originalBillNo: 'B-90', amountPaise: 65000, remainingPaise: 65000, reason: 'Exchange', createdAt: '2026-11-29' }],
+                },
+            }),
+        },
     });
 
     const origLoad = Module._load;
@@ -309,6 +408,103 @@ test('Remote MCP server supports OAuth 2.1 + PKCE, Streamable HTTP JSON-RPC, RBA
         assert.equal(mockDb.directives.length, 1);
         assert.equal(mockDb.directives[0].actionType, 'APPLY_SAFE_PRICE');
 
+        // 6b. Full POS coverage: deduped sales with date range, phone masking to last 4 digits, bills/customers/cash drawer/pending undo
+        const todayStr = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+        const salesRes = await mcpCall(
+            tokData.access_token,
+            'tools/call',
+            {
+                name: 'get_sales_and_social_summary',
+                arguments: { start_date: todayStr, end_date: todayStr, compare_previous: true },
+            },
+            71
+        );
+        const salesData = salesRes.body.result.structuredContent;
+        assert.equal(salesData.topSellers.length, 1, 'Duplicate "Shirt 650" and "Shirt 650 | Standard" must merge');
+        assert.equal(salesData.topSellers[0].qty, 3);
+        assert.equal(salesData.paymentBreakdown[0].mode, 'UPI');
+
+        const billsRes = await mcpCall(
+            tokData.access_token,
+            'tools/call',
+            { name: 'get_bills_and_returns', arguments: { customer: '3210' } },
+            72
+        );
+        const billsTxt = billsRes.body.result.content[0].text;
+        assert.doesNotMatch(billsTxt, /9876543210/);
+        assert.match(billsTxt, /\*{6}3210/);
+
+        const custRes = await mcpCall(
+            tokData.access_token,
+            'tools/call',
+            { name: 'get_customers_and_history', arguments: { search: '3210' } },
+            73
+        );
+        const custTxt = custRes.body.result.content[0].text;
+        assert.doesNotMatch(custTxt, /9876543210/);
+        assert.match(custTxt, /\*{6}3210/);
+
+        const drawerRes = await mcpCall(
+            tokData.access_token,
+            'tools/call',
+            { name: 'get_cash_drawer_and_expenses', arguments: {} },
+            74
+        );
+        assert.match(drawerRes.body.result.content[0].text, /OPEN/);
+        assert.doesNotMatch(drawerRes.body.result.content[0].text, /9876543210/);
+
+        const prodRes = await mcpCall(
+            tokData.access_token,
+            'tools/call',
+            { name: 'search_products_and_stock', arguments: { search: 'Linen' } },
+            75
+        );
+        assert.match(prodRes.body.result.content[0].text, /Pure Linen Shirt/);
+
+        const actRes = await mcpCall(
+            tokData.access_token,
+            'tools/call',
+            { name: 'get_inventory_movements_and_activity', arguments: {} },
+            76
+        );
+        assert.doesNotMatch(actRes.body.result.content[0].text, /9876543210/);
+        assert.match(actRes.body.result.content[0].text, /\*{6}3210/);
+
+        const waRes = await mcpCall(
+            tokData.access_token,
+            'tools/call',
+            { name: 'get_whatsapp_and_social_activity', arguments: {} },
+            77
+        );
+        assert.doesNotMatch(waRes.body.result.content[0].text, /9876543210/);
+        assert.match(waRes.body.result.content[0].text, /\*{6}3210/);
+
+        const syncRes = await mcpCall(
+            tokData.access_token,
+            'tools/call',
+            { name: 'get_sync_and_pending_changes', arguments: {} },
+            78
+        );
+        const pendingId = syncRes.body.result.structuredContent.directives[0].directiveId;
+        const cancelRes = await mcpCall(
+            tokData.access_token,
+            'tools/call',
+            { name: 'cancel_pending_change', arguments: { directive_id: pendingId } },
+            79
+        );
+        assert.equal(cancelRes.body.result.isError, false);
+        assert.equal(mockDb.directives[0].status, 'CANCELLED');
+
+        const supRes = await mcpCall(
+            tokData.access_token,
+            'tools/call',
+            { name: 'get_suppliers_purchases_and_credits', arguments: {} },
+            80
+        );
+        assert.match(supRes.body.result.content[0].text, /Calicut Mills/);
+        assert.match(supRes.body.result.content[0].text, /CN-101/);
+        assert.match(supRes.body.result.content[0].text, /\*{6}3210/);
+
         // 7. Staff without permViewCostPrice gets redacted cost/discount output over MCP
         const staffVerifier = crypto.randomBytes(32).toString('base64url');
         const staffChallenge = crypto.createHash('sha256').update(staffVerifier).digest('base64url');
@@ -347,6 +543,23 @@ test('Remote MCP server supports OAuth 2.1 + PKCE, Streamable HTTP JSON-RPC, RBA
             8
         );
         assert.match(staffDisc.body.result.content[0].text, /Cost-price permission/i);
+
+        const staffBills = await mcpCall(
+            staffTok.access_token,
+            'tools/call',
+            { name: 'get_bills_and_returns', arguments: {} },
+            9
+        );
+        assert.equal(staffBills.body.result.isError, true);
+
+        const staffSup = await mcpCall(
+            staffTok.access_token,
+            'tools/call',
+            { name: 'get_suppliers_purchases_and_credits', arguments: {} },
+            10
+        );
+        assert.match(staffSup.body.result.content[0].text, /requires View Cost Price/i);
+        assert.equal(staffSup.body.result.structuredContent.suppliers[0].duePaise, null);
     } finally {
         Module._load = origLoad;
         if (server) await new Promise((r) => server.close(r));
