@@ -4,6 +4,7 @@ import { PrismaClient } from '@prisma/client';
 import { authMiddleware } from '../middleware/auth';
 import { getIO } from '../socket';
 import { getShopId } from '../lib/runtime';
+import { notificationService } from '../services/notificationService';
 import {
     downloadMetaWhatsAppMedia,
     extractInboundMessageContent,
@@ -295,6 +296,30 @@ async function processWebhookPayload(payload: any): Promise<void> {
                 } catch {
                     // Socket server might not have connected clients
                 }
+
+                // Dispatch mobile Web Push + in-app bell notification so owner gets alerted immediately
+                const senderLabel = createdInbound.customerName || `+${customerPhone}`;
+                const cleanPreview = String(createdInbound.body || '').replace(/\s+/g, ' ').trim();
+                const previewText =
+                    cleanPreview.length > 140 ? `${cleanPreview.slice(0, 137)}...` : cleanPreview || 'Sent a message';
+                void notificationService
+                    .send({
+                        shopId: String(getShopId()),
+                        type: 'whatsapp_inbound',
+                        title: `WhatsApp: ${senderLabel}`,
+                        message: previewText,
+                        referenceId: createdInbound.id,
+                        metadata: {
+                            phone: customerPhone,
+                            customerName: createdInbound.customerName,
+                            messageType: type,
+                            hasMedia: Boolean(mediaId),
+                            route: 'whatsapp-inbox',
+                        },
+                    })
+                    .catch((notifErr) => {
+                        console.warn('WhatsApp inbound push notification error:', notifErr);
+                    });
 
                 // Trigger Smart Auto-Reply (Option A) if enabled and cooldown has elapsed
                 if (config.autoReplyEnabled && !isOptOut) {

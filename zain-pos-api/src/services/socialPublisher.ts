@@ -1,5 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { buildReelMp4FromJpegs } from './socialReelBuilder';
+import { notificationService } from './notificationService';
+import { getShopId } from '../lib/runtime';
 
 export const SOCIAL_CONFIG_KEY = 'SOCIAL_AUTOPOST_CONFIG';
 
@@ -526,8 +528,27 @@ export async function processDueSocialPosts(prisma: PrismaClient): Promise<{ pro
 
         for (const due of dueItems) {
             try {
-                await publishSocialQueueItem(prisma, due.id);
+                const updated = await publishSocialQueueItem(prisma, due.id);
                 processed++;
+                const isIssue = updated.status === 'FAILED' || updated.status === 'PARTIAL';
+                void notificationService
+                    .send({
+                        shopId: String(getShopId()),
+                        type: 'social_alert',
+                        title: isIssue
+                            ? `Social Auto-Post ${updated.status === 'FAILED' ? 'Failed' : 'Partial'}`
+                            : 'Social Auto-Post Published',
+                        message: isIssue
+                            ? `${updated.category} (${updated.fabric}): ${String(updated.error || 'Check Social Queue').slice(0, 140)}`
+                            : `${updated.category} (${updated.fabric}) went live on social channels.`,
+                        referenceId: updated.id,
+                        metadata: {
+                            postId: updated.id,
+                            status: updated.status,
+                            route: 'social',
+                        },
+                    })
+                    .catch(() => {});
             } catch (err) {
                 console.error('Failed publishing due social post:', due.id, err);
             }

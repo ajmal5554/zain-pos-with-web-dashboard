@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Bell, Check, BellOff, BellRing } from 'lucide-react';
+import { Bell, Check, BellOff, BellRing, Send } from 'lucide-react';
 import { useNotifications } from '@/contexts/NotificationContext';
 import type { Notification } from '@/contexts/NotificationContext';
 import { Button } from '@/components/ui/button';
@@ -9,7 +9,17 @@ import { cn } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 
 export function NotificationBell() {
-    const { notifications, unreadCount, markAsRead, markAllAsRead, subscribePush, pushStatus } = useNotifications();
+    const {
+        notifications,
+        unreadCount,
+        markAsRead,
+        markAllAsRead,
+        subscribePush,
+        sendTestPush,
+        pushStatus,
+        needsHomeScreenInstall
+    } = useNotifications();
+    const [sendingTest, setSendingTest] = useState(false);
 
     const [isOpen, setIsOpen] = useState(false);
     const dropdownRef = useRef<HTMLDivElement>(null);
@@ -98,14 +108,31 @@ export function NotificationBell() {
                                     <Button
                                         variant="outline"
                                         size="sm"
-                                        onClick={subscribePush}
+                                        onClick={() => void subscribePush()}
                                         className="h-7 px-2.5 text-xs border-primary text-primary hover:bg-primary hover:text-primary-foreground"
                                     >
-                                        🔔 Enable Push
+                                        <BellRing className="h-3.5 w-3.5 mr-1" />
+                                        Enable Push
                                     </Button>
                                 )
                             ) : pushStatus === 'subscribed' ? (
-                                <span className="text-xs text-green-500 font-medium">✓ Push On</span>
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={sendingTest}
+                                    onClick={async () => {
+                                        setSendingTest(true);
+                                        try {
+                                            await sendTestPush();
+                                        } finally {
+                                            setSendingTest(false);
+                                        }
+                                    }}
+                                    className="h-7 px-2 text-xs text-emerald-600 hover:text-emerald-700"
+                                >
+                                    <Send className="h-3 w-3 mr-1" />
+                                    {sendingTest ? 'Sending...' : 'Push On (Test)'}
+                                </Button>
                             ) : null}
 
                             {unreadCount > 0 && (
@@ -121,10 +148,15 @@ export function NotificationBell() {
                         </div>
                     </CardHeader>
 
-                    {/* Banner if push is denied */}
+                    {/* Banner if push is denied or needs iOS Home Screen install */}
                     {pushStatus === 'denied' && (
                         <div className="px-3 sm:px-4 py-2 bg-destructive/10 border-b border-destructive/20 text-xs text-destructive shrink-0">
-                            ⚠️ Notifications blocked. Go to browser Settings → Site permissions → Notifications → Reset for this site.
+                            Notifications are blocked. Open browser Site Settings -&gt; Notifications -&gt; Allow for this site, then reload.
+                        </div>
+                    )}
+                    {pushStatus === 'unsupported' && needsHomeScreenInstall && (
+                        <div className="px-3 sm:px-4 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-800 shrink-0">
+                            On iPhone/iPad, tap Share -&gt; Add to Home Screen and open Zain POS from your Home Screen to enable push notifications.
                         </div>
                     )}
 
@@ -175,6 +207,43 @@ export function NotificationBell() {
                                                     }
                                                     const billNo = parsedMeta?.billNo;
 
+                                                    if (notification.type === 'whatsapp_inbound' || notification.type === 'whatsapp_failed') {
+                                                        const phone = parsedMeta?.phone ? String(parsedMeta.phone) : '';
+                                                        const target = phone
+                                                            ? `/whatsapp-inbox?phone=${encodeURIComponent(phone)}`
+                                                            : '/whatsapp-inbox';
+                                                        return (
+                                                            <Link
+                                                                to={target}
+                                                                className="text-xs font-medium text-emerald-700 hover:underline flex items-center gap-1"
+                                                                onClick={() => setIsOpen(false)}
+                                                            >
+                                                                {notification.type === 'whatsapp_failed' ? 'View WhatsApp' : 'Reply in Inbox'}
+                                                            </Link>
+                                                        );
+                                                    }
+                                                    if (notification.type === 'social_alert') {
+                                                        return (
+                                                            <Link
+                                                                to="/social"
+                                                                className="text-xs font-medium text-primary hover:underline flex items-center gap-1"
+                                                                onClick={() => setIsOpen(false)}
+                                                            >
+                                                                View Social Queue
+                                                            </Link>
+                                                        );
+                                                    }
+                                                    if (notification.type === 'test') {
+                                                        return (
+                                                            <Link
+                                                                to="/settings"
+                                                                className="text-xs font-medium text-primary hover:underline flex items-center gap-1"
+                                                                onClick={() => setIsOpen(false)}
+                                                            >
+                                                                Alert Settings
+                                                            </Link>
+                                                        );
+                                                    }
                                                     if (notification.type === 'product_added') {
                                                         return (
                                                             <Link

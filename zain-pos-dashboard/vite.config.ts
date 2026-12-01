@@ -20,6 +20,8 @@ export default defineConfig({
         'apple-touch-icon.png',
         'masked-icon.svg',
         'icons/badge.png',
+        'icons/icon-192.png',
+        'icons/icon-512.png',
         'icons/icon-512x512.png',
         'icons/icon-maskable-512x512.png',
         'icons/icon-monochrome-512x512.png',

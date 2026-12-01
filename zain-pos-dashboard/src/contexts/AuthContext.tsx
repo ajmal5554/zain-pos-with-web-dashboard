@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import api from '../lib/api';
+import { API_URL } from '../lib/config';
 import { socket } from '../lib/socket';
 
 export interface User {
@@ -86,6 +87,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     const logout = () => {
+        const currentToken = localStorage.getItem('token');
+        if (currentToken && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+            navigator.serviceWorker.ready
+                .then((reg) => reg.pushManager.getSubscription())
+                .then((sub) => {
+                    if (!sub?.endpoint) return;
+                    return fetch(`${API_URL}/api/notifications/subscribe`, {
+                        method: 'DELETE',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            Authorization: `Bearer ${currentToken}`
+                        },
+                        body: JSON.stringify({ endpoint: sub.endpoint }),
+                        keepalive: true
+                    });
+                })
+                .catch(() => {});
+        }
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         setUser(null);

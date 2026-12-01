@@ -1,13 +1,26 @@
 import type { ReactNode } from 'react';
-import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import { io } from 'socket.io-client';
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import { toast } from 'react-hot-toast';
 import { API_URL } from '../lib/config';
+import { socket } from '../lib/socket';
 
 export interface Notification {
     id: string;
-    type: 'sale' | 'invoice_deleted' | 'invoice_updated' | 'product_added' | 'low_stock' | string;
+    type:
+        | 'sale'
+        | 'invoice_deleted'
+        | 'invoice_updated'
+        | 'product_added'
+        | 'low_stock'
+        | 'cash_drawer'
+        | 'audit_alert'
+        | 'whatsapp_inbound'
+        | 'whatsapp_failed'
+        | 'social_alert'
+        | 'test'
+        | string;
     title: string;
     message: string;
     read: boolean;
@@ -18,204 +31,459 @@ export interface Notification {
 
 export type PushStatus = 'unknown' | 'unsupported' | 'denied' | 'subscribed' | 'unsubscribed';
 
+export interface ServerPushStatus {
+    configured: boolean;
+    publicKey?: string;
+    userSubscriptionCount: number;
+    totalActiveSubscriptions: number;
+    devices?: Array<{ id: string; endpointHint: string; updatedAt: string }>;
+}
+
+export interface TestPushResult {
+    configured: boolean;
+    targetSubscriptions: number;
+    sent: number;
+    failed: number;
+    removed: number;
+    errors?: Array<{ statusCode?: number; message: string; endpointHint: string }>;
+}
+
 interface NotificationContextType {
     notifications: Notification[];
     unreadCount: number;
     loading: boolean;
     pushStatus: PushStatus;
+    isPushEnabled: boolean;
+    needsHomeScreenInstall: boolean;
+    lastPushError: string | null;
+    serverPushStatus: ServerPushStatus | null;
     markAsRead: (id: string) => Promise<void>;
     markAllAsRead: () => Promise<void>;
-    subscribePush: () => Promise<void>;
-    isPushEnabled: boolean;
+    subscribePush: (forceRefresh?: boolean) => Promise<boolean>;
+    unsubscribePush: () => Promise<boolean>;
+    sendTestPush: () => Promise<TestPushResult | null>;
+    refreshPushStatus: () => Promise<void>;
+    refreshNotifications: () => Promise<void>;
 }
 
-const VAPID_PUBLIC_KEY = 'BDJxTZeB4JeyjNGNYEVBzMcOL2GbbeqK_zT86JaoH23gqrxVtOJMeVUuroZ_yiL8Ay2t8y1KM6Fm273kNC34XPY';
+const DEFAULT_VAPID_PUBLIC_KEY =
+    'BDJxTZeB4JeyjNGNYEVBzMcOL2GbbeqK_zT86JaoH23gqrxVtOJMeVUuroZ_yiL8Ay2t8y1KM6Fm273kNC34XPY';
 
 const NotificationContext = createContext<NotificationContextType | undefined>(undefined);
 
+function detectIosNeedsInstall(): boolean {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    const isStandalone =
+        window.matchMedia?.('(display-mode: standalone)')?.matches ||
+        (window.navigator as any).standalone === true;
+    return isIos && !isStandalone && !('PushManager' in window);
+}
+
+function uint8ArraysEqual(a: ArrayBuffer | null | undefined, b: Uint8Array): boolean {
+    if (!a) return false;
+    const viewA = new Uint8Array(a);
+    if (viewA.byteLength !== b.byteLength) return false;
+    for (let i = 0; i < viewA.byteLength; i++) {
+        if (viewA[i] !== b[i]) return false;
+    }
+    return true;
+}
+
 export function NotificationProvider({ children }: { children: ReactNode }) {
     const { user, token } = useAuth();
+    const navigate = useNavigate();
+
     const [notifications, setNotifications] = useState<Notification[]>([]);
     const [unreadCount, setUnreadCount] = useState(0);
     const [loading, setLoading] = useState(false);
     const [pushStatus, setPushStatus] = useState<PushStatus>('unknown');
-    const subscribeAttempted = useRef(false);
+    const [lastPushError, setLastPushError] = useState<string | null>(null);
+    const [serverPushStatus, setServerPushStatus] = useState<ServerPushStatus | null>(null);
 
+    const needsHomeScreenInstall = detectIosNeedsInstall();
     const isPushEnabled = pushStatus === 'subscribed';
+    const seenNotificationIds = useRef<Set<string>>(new Set());
 
-    // ── Register push subscription with backend ──────────────────────────────
-    const saveSubscriptionToBackend = useCallback(async (sub: PushSubscription, authToken: string) => {
+    const getActiveVapidKey = useCallback(async (): Promise<string> => {
+        try {
+            const res = await fetch(`${API_URL}/api/notifications/vapid-public-key`);
+            if (res.ok) {
+                const json = await res.json();
+                if (typeof json?.publicKey === 'string' && json.publicKey.trim()) {
+                    return json.publicKey.trim();
+                }
+            }
+        } catch {
+            // Fall back to compile-time key below
+        }
+        return (import.meta.env.VITE_VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY).trim();
+    }, []);
+
+    const saveSubscriptionToBackend = useCallback(async (sub: PushSubscriptionJSON, authToken: string) => {
         const res = await fetch(`${API_URL}/api/notifications/subscribe`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${authToken}`
             },
-            body: JSON.stringify(sub.toJSON())
+            body: JSON.stringify(sub)
         });
-        if (!res.ok) throw new Error(`Backend subscribe failed: ${res.status}`);
+        if (!res.ok) {
+            const body = await res.json().catch(() => ({}));
+            throw new Error(body?.error || `Backend subscribe failed (HTTP ${res.status})`);
+        }
     }, []);
 
-    // ── Core subscribe function ───────────────────────────────────────────────
-    const subscribePush = useCallback(async () => {
-        if (!user || !token) return;
-
-        if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-            console.warn('[Push] Not supported in this browser');
-            setPushStatus('unsupported');
-            return;
+    const refreshPushStatus = useCallback(async () => {
+        if (!token) return;
+        try {
+            const res = await fetch(`${API_URL}/api/notifications/push-status`, {
+                headers: { Authorization: `Bearer ${token}` }
+            });
+            if (res.ok) {
+                const json = await res.json();
+                setServerPushStatus(json);
+            }
+        } catch {
+            // Non-blocking status check
         }
+    }, [token]);
 
+    const refreshNotifications = useCallback(async () => {
+        if (!user || !token) return;
+        try {
+            const res = await fetch(`${API_URL}/api/notifications`, {
+                headers: { Authorization: `Bearer ${token}` }
+            });
+            const data = await res.json();
+            if (Array.isArray(data)) {
+                seenNotificationIds.current = new Set(data.map((n: Notification) => n.id));
+                setNotifications(data);
+                setUnreadCount(data.filter((n: Notification) => !n.read).length);
+            }
+        } catch (err) {
+            console.error('[Notifications] Fetch failed:', err);
+        }
+    }, [user, token]);
+
+    // Register or refresh push subscription using a live user gesture (or already-granted state)
+    const subscribePush = useCallback(
+        async (forceRefresh = false): Promise<boolean> => {
+            if (!user || !token) return false;
+            setLastPushError(null);
+
+            if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+                setPushStatus('unsupported');
+                setLastPushError(
+                    needsHomeScreenInstall
+                        ? 'On iPhone/iPad, tap Share -> Add to Home Screen first, then open Zain POS from your Home Screen.'
+                        : 'Push notifications are not supported in this browser.'
+                );
+                return false;
+            }
+
+            try {
+                const registration = await navigator.serviceWorker.ready;
+                let permission = Notification.permission;
+                if (permission === 'default') {
+                    permission = await Notification.requestPermission();
+                }
+
+                if (permission !== 'granted') {
+                    setPushStatus(permission === 'denied' ? 'denied' : 'unsubscribed');
+                    setLastPushError(
+                        permission === 'denied'
+                            ? 'Notifications are blocked in browser site settings.'
+                            : 'Permission prompt was dismissed.'
+                    );
+                    return false;
+                }
+
+                const vapidKey = await getActiveVapidKey();
+                const expectedKeyBytes = urlBase64ToUint8Array(vapidKey);
+                let sub = await registration.pushManager.getSubscription();
+
+                // Recreate subscription when missing, forced, or bound to a mismatched VAPID key
+                const keyMatches = sub ? uint8ArraysEqual(sub.options?.applicationServerKey, expectedKeyBytes) : false;
+                if (sub && (forceRefresh || !keyMatches)) {
+                    try {
+                        await fetch(`${API_URL}/api/notifications/subscribe`, {
+                            method: 'DELETE',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                Authorization: `Bearer ${token}`
+                            },
+                            body: JSON.stringify({ endpoint: sub.endpoint })
+                        }).catch(() => {});
+                        await sub.unsubscribe();
+                    } catch {
+                        // Proceed with fresh subscribe even if unsubscribe fails
+                    }
+                    sub = null;
+                }
+
+                if (!sub) {
+                    sub = await registration.pushManager.subscribe({
+                        userVisibleOnly: true,
+                        applicationServerKey: expectedKeyBytes as BufferSource
+                    });
+                }
+
+                await saveSubscriptionToBackend(sub.toJSON(), token);
+                setPushStatus('subscribed');
+                setLastPushError(null);
+                await refreshPushStatus();
+                toast.success('Push notifications enabled on this device!');
+                return true;
+            } catch (error: any) {
+                const msg = error?.message || 'Push setup failed';
+                console.error('[Push] Subscribe failed:', error);
+                setLastPushError(msg);
+                setPushStatus(Notification.permission === 'denied' ? 'denied' : 'unsubscribed');
+                if (error?.name !== 'NotAllowedError') {
+                    toast.error(msg);
+                }
+                return false;
+            }
+        },
+        [user, token, needsHomeScreenInstall, getActiveVapidKey, saveSubscriptionToBackend, refreshPushStatus]
+    );
+
+    const unsubscribePush = useCallback(async (): Promise<boolean> => {
+        if (!token || !('serviceWorker' in navigator)) return false;
         try {
             const registration = await navigator.serviceWorker.ready;
-
-            // Request permission if not already granted
-            let permission = Notification.permission;
-            if (permission === 'default') {
-                permission = await Notification.requestPermission();
-            }
-
-            if (permission !== 'granted') {
-                console.warn('[Push] Permission denied or dismissed:', permission);
-                setPushStatus('denied');
-                return;
-            }
-
-            // Check if a subscription already exists
-            let sub = await registration.pushManager.getSubscription();
-
-            if (!sub) {
-                // Create new subscription
-                sub = await registration.pushManager.subscribe({
-                    userVisibleOnly: true,
-                    applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
-                });
-                console.log('[Push] New subscription created:', sub.endpoint.slice(0, 60) + '...');
-            } else {
-                console.log('[Push] Existing subscription found, re-registering with backend');
-            }
-
-            // Always save/re-save to backend to ensure DB is in sync
-            await saveSubscriptionToBackend(sub, token);
-
-            setPushStatus('subscribed');
-            toast.success('🔔 Push notifications enabled!');
-        } catch (error: any) {
-            console.error('[Push] Subscribe failed:', error);
-            // Don't show error toast for dismissed permission dialogs
-            if (error?.name !== 'NotAllowedError') {
-                toast.error('Push setup failed — check console');
+            const sub = await registration.pushManager.getSubscription();
+            if (sub) {
+                await fetch(`${API_URL}/api/notifications/subscribe`, {
+                    method: 'DELETE',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${token}`
+                    },
+                    body: JSON.stringify({ endpoint: sub.endpoint })
+                }).catch(() => {});
+                await sub.unsubscribe();
             }
             setPushStatus('unsubscribed');
+            await refreshPushStatus();
+            toast.success('Push alerts turned off for this device.');
+            return true;
+        } catch (err: any) {
+            toast.error(err?.message || 'Failed to turn off push notifications');
+            return false;
         }
-    }, [user, token, saveSubscriptionToBackend]);
+    }, [token, refreshPushStatus]);
 
-    // ── Socket + initial fetch ────────────────────────────────────────────────
+    const sendTestPush = useCallback(async (): Promise<TestPushResult | null> => {
+        if (!token) return null;
+        try {
+            let endpoint: string | undefined;
+            if ('serviceWorker' in navigator) {
+                const reg = await navigator.serviceWorker.ready.catch(() => null);
+                const sub = await reg?.pushManager?.getSubscription().catch(() => null);
+                endpoint = sub?.endpoint;
+            }
+
+            const res = await fetch(`${API_URL}/api/notifications/test`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`
+                },
+                body: JSON.stringify({ endpoint })
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                throw new Error(data?.error || `HTTP ${res.status}`);
+            }
+
+            if (data.sent > 0) {
+                toast.success(`Test push accepted by ${data.sent} device(s)!`);
+            } else if (data.targetSubscriptions === 0) {
+                toast.error('No push subscription saved on server yet. Tap Enable Push first.');
+            } else {
+                const firstErr = data.errors?.[0]?.message || 'Push gateway rejected delivery';
+                setLastPushError(firstErr);
+                toast.error(`Push failed (${firstErr}). Tap Refresh Push Key.`);
+            }
+            await refreshPushStatus();
+            return data;
+        } catch (err: any) {
+            const msg = err?.message || 'Failed to send test push';
+            setLastPushError(msg);
+            toast.error(msg);
+            return null;
+        }
+    }, [token, refreshPushStatus]);
+
+    // Shared socket listener + initial load + wake/focus sync
     useEffect(() => {
         if (!user || !token) return;
 
         setLoading(true);
+        void refreshNotifications().finally(() => setLoading(false));
 
-        fetch(`${API_URL}/api/notifications`, {
-            headers: { Authorization: `Bearer ${token}` }
-        })
-            .then(res => res.json())
-            .then(data => {
-                if (Array.isArray(data)) {
-                    setNotifications(data);
-                    setUnreadCount(data.filter((n: Notification) => !n.read).length);
-                }
-            })
-            .catch(err => console.error('[Notifications] Fetch failed:', err))
-            .finally(() => setLoading(false));
+        if (!socket.connected) {
+            socket.connect();
+        }
 
-        // WebSocket — prefer WS transport, reconnect forever
-        const socket = io(API_URL, {
-            auth: { token },
-            transports: ['websocket', 'polling'],
-            reconnection: true,
-            reconnectionAttempts: Infinity,
-            reconnectionDelay: 1000,
-            reconnectionDelayMax: 10000,
-        });
+        const handleConnect = () => {
+            void refreshNotifications();
+        };
 
-        socket.on('connect', () => console.log('[Socket] Connected:', socket.id));
-        socket.on('disconnect', reason => console.warn('[Socket] Disconnected:', reason));
+        const handleNotification = (notification: Notification) => {
+            if (notification?.id && seenNotificationIds.current.has(notification.id)) return;
+            if (notification?.id) seenNotificationIds.current.add(notification.id);
 
-        socket.on('notification', (notification: Notification) => {
             const soundUrl = notification.type === 'sale' ? '/sounds/cash-register.wav' : '/sounds/notification.mp3';
             const audio = new Audio(soundUrl);
-            audio.play().catch(() => { });
-            const toastIcon = notification.type === 'sale' ? '🛍️' : (notification.type === 'low_stock' ? '⚠️' : (notification.type === 'product_added' ? '📦' : (notification.type === 'invoice_deleted' ? '🚫' : '🔔')));
-            toast(`${notification.title}: ${notification.message}`, { icon: toastIcon, duration: 5000 });
-            setNotifications(prev => [notification, ...prev]);
-            setUnreadCount(prev => prev + 1);
-        });
+            audio.play().catch(() => {});
 
-        return () => { socket.disconnect(); };
-    }, [user, token]);
+            toast(`${notification.title}: ${notification.message}`, { duration: 5000 });
+            setNotifications((prev) => [notification, ...prev]);
+            setUnreadCount((prev) => prev + 1);
+        };
 
-    // ── Check current push state on login ─────────────────────────────────────
+        const handleRead = ({ id }: { id?: string }) => {
+            if (!id) return;
+            setNotifications((prev) => {
+                const next = prev.map((n) => (n.id === id ? { ...n, read: true } : n));
+                setUnreadCount(next.filter((n) => !n.read).length);
+                return next;
+            });
+        };
+
+        const handleReadAll = () => {
+            setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+            setUnreadCount(0);
+        };
+
+        const handleWake = () => {
+            if (document.visibilityState === 'visible') {
+                void refreshNotifications();
+            }
+        };
+
+        socket.on('connect', handleConnect);
+        socket.on('notification', handleNotification);
+        socket.on('notification:read', handleRead);
+        socket.on('notification:read-all', handleReadAll);
+        window.addEventListener('focus', handleWake);
+        document.addEventListener('visibilitychange', handleWake);
+
+        return () => {
+            socket.off('connect', handleConnect);
+            socket.off('notification', handleNotification);
+            socket.off('notification:read', handleRead);
+            socket.off('notification:read-all', handleReadAll);
+            window.removeEventListener('focus', handleWake);
+            document.removeEventListener('visibilitychange', handleWake);
+        };
+    }, [user, token, refreshNotifications]);
+
+    // Handle Service Worker click navigation + background subscription rotation
+    useEffect(() => {
+        if (!('serviceWorker' in navigator)) return;
+        const handleSwMessage = (event: MessageEvent) => {
+            const msg = event.data;
+            if (!msg) return;
+            if (msg.type === 'NAVIGATE' && typeof msg.url === 'string') {
+                navigate(msg.url);
+            } else if (msg.type === 'PUSH_SUBSCRIPTION_CHANGED' && msg.subscription && token) {
+                void saveSubscriptionToBackend(msg.subscription, token)
+                    .then(() => {
+                        setPushStatus('subscribed');
+                        void refreshPushStatus();
+                    })
+                    .catch(() => {});
+            }
+        };
+        navigator.serviceWorker.addEventListener('message', handleSwMessage);
+        return () => navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+    }, [navigate, token, saveSubscriptionToBackend, refreshPushStatus]);
+
+    // Sync push state silently on login (without firing background permission prompts!)
     useEffect(() => {
         if (!user || !token) return;
-        if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+        if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
             setPushStatus('unsupported');
             return;
         }
 
-        navigator.serviceWorker.ready.then(async reg => {
-            const sub = await reg.pushManager.getSubscription();
-            const permission = Notification.permission;
-
-            if (permission === 'denied') {
-                setPushStatus('denied');
-                return;
-            }
-
-            if (sub) {
-                // Has subscription — re-register with backend silently
-                try {
-                    await saveSubscriptionToBackend(sub, token);
-                    setPushStatus('subscribed');
-                    console.log('[Push] Subscription re-confirmed with backend');
-                } catch (e) {
-                    console.warn('[Push] Backend re-registration failed:', e);
-                    setPushStatus('subscribed'); // still subscribed in browser
+        let cancelled = false;
+        navigator.serviceWorker.ready
+            .then(async (reg) => {
+                if (cancelled) return;
+                const permission = Notification.permission;
+                if (permission === 'denied') {
+                    setPushStatus('denied');
+                    await refreshPushStatus();
+                    return;
                 }
-            } else {
-                setPushStatus('unsubscribed');
-            }
-        }).catch(e => {
-            console.warn('[Push] SW ready failed:', e);
-            setPushStatus('unsupported');
-        });
-    }, [user, token, saveSubscriptionToBackend]);
 
-    // ── Auto-subscribe 3s after login if push not enabled ────────────────────
-    useEffect(() => {
-        if (!user || !token) return;
-        if (pushStatus === 'subscribed' || pushStatus === 'denied' || pushStatus === 'unsupported') return;
-        if (subscribeAttempted.current) return;
+                const vapidKey = await getActiveVapidKey();
+                const expectedBytes = urlBase64ToUint8Array(vapidKey);
+                let sub = await reg.pushManager.getSubscription();
 
-        const timer = setTimeout(async () => {
-            subscribeAttempted.current = true;
-            console.log('[Push] Auto-subscribing...');
-            await subscribePush();
-        }, 3500);
+                if (sub) {
+                    const matches = uint8ArraysEqual(sub.options?.applicationServerKey, expectedBytes);
+                    if (!matches && permission === 'granted') {
+                        await sub.unsubscribe().catch(() => {});
+                        sub = await reg.pushManager
+                            .subscribe({
+                                userVisibleOnly: true,
+                                applicationServerKey: expectedBytes as BufferSource
+                            })
+                            .catch(() => null);
+                    }
+                    if (sub) {
+                        await saveSubscriptionToBackend(sub.toJSON(), token).catch((e) => {
+                            setLastPushError(e?.message || 'Could not sync subscription');
+                        });
+                        if (!cancelled) setPushStatus('subscribed');
+                    } else if (!cancelled) {
+                        setPushStatus('unsubscribed');
+                    }
+                } else if (permission === 'granted') {
+                    // Permission is already granted — safe to auto-subscribe silently without a gesture
+                    const created = await reg.pushManager
+                        .subscribe({
+                            userVisibleOnly: true,
+                            applicationServerKey: expectedBytes as BufferSource
+                        })
+                        .catch((err) => {
+                            setLastPushError(err?.message || 'Could not create push subscription');
+                            return null;
+                        });
+                    if (created) {
+                        await saveSubscriptionToBackend(created.toJSON(), token).catch(() => {});
+                        if (!cancelled) setPushStatus('subscribed');
+                    } else if (!cancelled) {
+                        setPushStatus('unsubscribed');
+                    }
+                } else {
+                    // Permission is still 'default': wait for explicit user tap so mobile browsers allow it
+                    if (!cancelled) setPushStatus('unsubscribed');
+                }
 
-        return () => clearTimeout(timer);
-    }, [user, token, pushStatus, subscribePush]);
+                await refreshPushStatus();
+            })
+            .catch((e) => {
+                console.warn('[Push] SW ready check failed:', e);
+                if (!cancelled) setPushStatus('unsupported');
+            });
 
-    // Reset attempt flag on logout
-    useEffect(() => {
-        if (!user) subscribeAttempted.current = false;
-    }, [user]);
+        return () => {
+            cancelled = true;
+        };
+    }, [user, token, getActiveVapidKey, saveSubscriptionToBackend, refreshPushStatus]);
 
-    // ── Actions ───────────────────────────────────────────────────────────────
     const markAsRead = async (id: string) => {
         try {
-            setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
-            setUnreadCount(prev => Math.max(0, prev - 1));
+            setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+            setUnreadCount((prev) => Math.max(0, prev - 1));
             await fetch(`${API_URL}/api/notifications/${id}/read`, {
                 method: 'PATCH',
                 headers: { Authorization: `Bearer ${token}` }
@@ -227,7 +495,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
     const markAllAsRead = async () => {
         try {
-            setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+            setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
             setUnreadCount(0);
             await fetch(`${API_URL}/api/notifications/read-all`, {
                 method: 'PATCH',
@@ -239,16 +507,25 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     };
 
     return (
-        <NotificationContext.Provider value={{
-            notifications,
-            unreadCount,
-            loading,
-            pushStatus,
-            markAsRead,
-            markAllAsRead,
-            subscribePush,
-            isPushEnabled
-        }}>
+        <NotificationContext.Provider
+            value={{
+                notifications,
+                unreadCount,
+                loading,
+                pushStatus,
+                isPushEnabled,
+                needsHomeScreenInstall,
+                lastPushError,
+                serverPushStatus,
+                markAsRead,
+                markAllAsRead,
+                subscribePush,
+                unsubscribePush,
+                sendTestPush,
+                refreshPushStatus,
+                refreshNotifications
+            }}
+        >
             {children}
         </NotificationContext.Provider>
     );
@@ -260,9 +537,8 @@ export const useNotifications = () => {
     return context;
 };
 
-// Utility
 function urlBase64ToUint8Array(base64String: string) {
-    const padding = '='.repeat((4 - base64String.length % 4) % 4);
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
     const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
     const rawData = window.atob(base64);
     const outputArray = new Uint8Array(rawData.length);

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
     ArrowLeft,
@@ -253,6 +254,15 @@ export default function WhatsAppInboxPage() {
         }, 4000);
         return () => clearInterval(timer);
     }, [selectedPhone, loadMessages]);
+
+    const [searchParams] = useSearchParams();
+    useEffect(() => {
+        const deepPhone = searchParams.get('phone');
+        if (deepPhone && deepPhone !== selectedPhone) {
+            setSelectedPhone(deepPhone);
+            void loadMessages(deepPhone, false);
+        }
+    }, [searchParams, selectedPhone, loadMessages]);
 
     useEffect(() => {
         const el = messagesContainerRef.current;

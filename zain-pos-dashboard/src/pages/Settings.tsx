@@ -12,6 +12,7 @@ import {
     Printer,
     RefreshCw,
     Save,
+    Send,
     Server,
     Store,
     Wifi,
@@ -102,8 +103,21 @@ export default function SettingsPage() {
     const [backupConfig, setBackupConfig] = useState<Record<string, any>>({});
     const [showAdvancedRaw, setShowAdvancedRaw] = useState(false);
 
-    const { pushStatus, subscribePush, isPushEnabled, unreadCount } = useNotifications();
+    const {
+        pushStatus,
+        subscribePush,
+        unsubscribePush,
+        sendTestPush,
+        isPushEnabled,
+        unreadCount,
+        needsHomeScreenInstall,
+        lastPushError,
+        serverPushStatus,
+        refreshPushStatus
+    } = useNotifications();
     const [subscribingPush, setSubscribingPush] = useState(false);
+    const [testingPush, setTestingPush] = useState(false);
+    const [lastTestSummary, setLastTestSummary] = useState<string | null>(null);
 
     useEffect(() => {
         void loadSettings();
@@ -262,15 +276,33 @@ export default function SettingsPage() {
         }
     }
 
-    async function handleEnablePush() {
+    async function handleEnablePush(forceRefresh = false) {
         setSubscribingPush(true);
         try {
-            await subscribePush();
-            toast.success('Push alerts checked');
-        } catch (err: any) {
-            toast.error(err?.message || 'Push setup failed');
+            await subscribePush(forceRefresh);
+            await refreshPushStatus();
         } finally {
             setSubscribingPush(false);
+        }
+    }
+
+    async function handleSendTestPush() {
+        setTestingPush(true);
+        setLastTestSummary(null);
+        try {
+            const res = await sendTestPush();
+            if (res) {
+                if (res.sent > 0) {
+                    setLastTestSummary(`Delivered to ${res.sent}/${res.targetSubscriptions} subscribed device(s).`);
+                } else if (res.targetSubscriptions === 0) {
+                    setLastTestSummary('No saved device subscription found on server. Tap Enable Push Alerts first.');
+                } else {
+                    const detail = res.errors?.[0]?.message || 'Gateway rejected delivery';
+                    setLastTestSummary(`Failed (${res.failed}/${res.targetSubscriptions}): ${detail}`);
+                }
+            }
+        } finally {
+            setTestingPush(false);
         }
     }
 
@@ -701,7 +733,7 @@ export default function SettingsPage() {
                                 <CardContent className="p-4 sm:p-6 space-y-4">
                                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border p-4 bg-slate-50/70">
                                         <div className="space-y-1">
-                                            <div className="flex items-center gap-2">
+                                            <div className="flex flex-wrap items-center gap-2">
                                                 <p className="text-sm font-semibold">This Device Push Status</p>
                                                 <Badge
                                                     variant={isPushEnabled ? 'outline' : pushStatus === 'denied' ? 'destructive' : 'secondary'}
@@ -715,24 +747,71 @@ export default function SettingsPage() {
                                                                 ? 'Unsupported Browser'
                                                                 : 'Not Subscribed'}
                                                 </Badge>
+                                                {serverPushStatus && (
+                                                    <Badge variant="outline" className="text-[11px]">
+                                                        {serverPushStatus.userSubscriptionCount} saved for you • {serverPushStatus.totalActiveSubscriptions} shop total
+                                                    </Badge>
+                                                )}
                                             </div>
                                             <p className="text-xs text-muted-foreground">
-                                                {unreadCount} unread in-app alert{unreadCount === 1 ? '' : 's'} currently in your notification bell.
+                                                Covers WhatsApp customer replies, new bills, voids, refunds, low stock, cash drawer &amp; social alerts ({unreadCount} unread in bell).
                                             </p>
                                         </div>
-                                        <Button
-                                            size="sm"
-                                            onClick={() => void handleEnablePush()}
-                                            disabled={subscribingPush || pushStatus === 'unsupported' || pushStatus === 'denied'}
-                                        >
-                                            {subscribingPush ? 'Checking...' : isPushEnabled ? 'Refresh Push Key' : 'Enable Push Alerts'}
-                                        </Button>
+                                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                            <Button
+                                                size="sm"
+                                                onClick={() => void handleEnablePush(isPushEnabled)}
+                                                disabled={subscribingPush || pushStatus === 'unsupported' || pushStatus === 'denied'}
+                                            >
+                                                {subscribingPush
+                                                    ? 'Checking...'
+                                                    : isPushEnabled
+                                                        ? 'Refresh Push Key'
+                                                        : 'Enable Push Alerts'}
+                                            </Button>
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => void handleSendTestPush()}
+                                                disabled={testingPush || !isPushEnabled}
+                                            >
+                                                <Send className="h-3.5 w-3.5 mr-1.5" />
+                                                {testingPush ? 'Sending...' : 'Send Test Alert'}
+                                            </Button>
+                                            {isPushEnabled && (
+                                                <Button
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    onClick={() => void unsubscribePush()}
+                                                    className="text-muted-foreground hover:text-destructive"
+                                                >
+                                                    Turn Off
+                                                </Button>
+                                            )}
+                                        </div>
                                     </div>
+
+                                    {needsHomeScreenInstall && (
+                                        <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                                            iPhone/iPad requires installing this dashboard first: open in Safari, tap Share -&gt; Add to Home Screen, then launch Zain POS from your Home Screen and tap Enable Push Alerts.
+                                        </p>
+                                    )}
 
                                     {pushStatus === 'denied' && (
                                         <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-3">
-                                            Notifications are blocked in your browser site settings. Click the lock/site-info icon next to the URL bar and set Notifications to Allow, then reload.
+                                            Notifications are blocked in your browser site settings. Tap the lock/site-info icon next to the address bar, set Notifications to Allow, then reload.
                                         </p>
+                                    )}
+
+                                    {(lastTestSummary || lastPushError) && (
+                                        <div className="rounded-lg border bg-white p-3 text-xs space-y-1">
+                                            {lastTestSummary && (
+                                                <p className="font-medium text-slate-800">{lastTestSummary}</p>
+                                            )}
+                                            {lastPushError && (
+                                                <p className="text-rose-700">Last error: {lastPushError}</p>
+                                            )}
+                                        </div>
                                     )}
                                 </CardContent>
                             </Card>

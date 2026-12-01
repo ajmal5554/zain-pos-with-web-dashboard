@@ -10,6 +10,20 @@ precacheAndRoute(self.__WB_MANIFEST);
 self.skipWaiting();
 clientsClaim();
 
+function getDefaultPushRoute(rawType: string, data: any, billNumber?: string): string {
+    if (rawType === 'product_added') return '/products';
+    if (rawType === 'low_stock') return '/inventory';
+    if (rawType === 'cash_drawer') return '/cash-drawer';
+    if (rawType === 'audit_alert') return '/activity';
+    if (rawType === 'social_alert') return '/social';
+    if (rawType === 'test') return '/settings';
+    if (rawType === 'whatsapp_inbound' || rawType === 'whatsapp_failed') {
+        const phone = data?.data?.metadata?.phone || data?.metadata?.phone;
+        return phone ? `/whatsapp-inbox?phone=${encodeURIComponent(String(phone))}` : '/whatsapp-inbox';
+    }
+    return billNumber ? `/sales?billNo=${encodeURIComponent(billNumber)}` : '/sales';
+}
+
 // Handle Push Notification
 self.addEventListener('push', (event) => {
     let data: any = {};
@@ -38,6 +52,10 @@ self.addEventListener('push', (event) => {
     const isLowStock = rawType === 'low_stock';
     const isCashDrawer = rawType === 'cash_drawer';
     const isAudit = rawType === 'audit_alert';
+    const isWhatsappIn = rawType === 'whatsapp_inbound';
+    const isWhatsappFail = rawType === 'whatsapp_failed';
+    const isSocial = rawType === 'social_alert';
+    const isTest = rawType === 'test';
 
     let actionTitle = 'View Details';
 
@@ -74,34 +92,37 @@ self.addEventListener('push', (event) => {
     } else if (isCashDrawer) {
         if (!data.title) title = 'Cash Drawer Update';
         actionTitle = 'View Drawer';
+    } else if (isWhatsappIn) {
+        if (!data.title) title = 'New WhatsApp Message';
+        actionTitle = 'Reply Now';
+    } else if (isWhatsappFail) {
+        if (!data.title) title = 'WhatsApp Delivery Failed';
+        actionTitle = 'View Inbox';
+    } else if (isSocial) {
+        if (!data.title) title = 'Social Auto-Post Update';
+        actionTitle = 'View Social';
+    } else if (isTest) {
+        if (!data.title) title = 'Zain POS Test Alert';
+        actionTitle = 'Open Settings';
     } else if (isAudit) {
         actionTitle = 'View Logs';
     }
 
     if (!body) body = 'New activity recorded';
 
-    // Stable tag per event type
-    const tag = data.tag || (billNumber ? `${rawType || 'notif'}-${billNumber}` : (rawType ? `${rawType}-${Date.now()}` : undefined));
+    const tag =
+        data.tag ||
+        (billNumber ? `${rawType || 'notif'}-${billNumber}` : rawType ? `${rawType}-${Date.now()}` : undefined);
 
-    // Deep link target URL
-    const defaultUrl = isProductAdded
-        ? '/products'
-        : isLowStock
-            ? '/inventory'
-            : isCashDrawer
-                ? '/cash-drawer'
-                : isAudit
-                    ? '/activity'
-                    : (billNumber ? `/sales?billNo=${encodeURIComponent(billNumber)}` : '/sales');
-    const targetUrl = data.data?.url || data.url || defaultUrl;
+    const targetUrl = data.data?.url || data.url || getDefaultPushRoute(rawType, data, billNumber);
 
     const options: any = {
         body,
-        icon: data.icon || '/icons/icon-192.png',
+        icon: data.icon || '/icons/icon-192x192.png',
         badge: data.badge || '/icons/badge.png',
         tag,
         renotify: true,
-        sound: isSale ? '/sounds/cash-register.wav' : '/sounds/notification.mp3',
+        vibrate: isWhatsappIn || isVoid || isAudit ? [180, 80, 180] : [120, 60, 120],
         data: {
             url: targetUrl,
             billNo: billNumber,
@@ -115,8 +136,37 @@ self.addEventListener('push', (event) => {
         ]
     };
 
+    event.waitUntil(self.registration.showNotification(title, options));
+});
+
+// Keep browser push subscription fresh when mobile OS rotates the FCM/APNs token
+self.addEventListener('pushsubscriptionchange', (event: any) => {
     event.waitUntil(
-        self.registration.showNotification(title, options)
+        (async () => {
+            const appServerKey = event.oldSubscription?.options?.applicationServerKey;
+            let newSubscription = event.newSubscription || null;
+
+            if (!newSubscription && appServerKey) {
+                try {
+                    newSubscription = await self.registration.pushManager.subscribe({
+                        userVisibleOnly: true,
+                        applicationServerKey: appServerKey
+                    });
+                } catch {
+                    newSubscription = null;
+                }
+            }
+
+            if (newSubscription) {
+                const clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+                for (const client of clientsList) {
+                    client.postMessage({
+                        type: 'PUSH_SUBSCRIPTION_CHANGED',
+                        subscription: newSubscription.toJSON()
+                    });
+                }
+            }
+        })()
     );
 });
 
@@ -127,22 +177,26 @@ self.addEventListener('notificationclick', (event) => {
     const targetUrl = event.notification.data?.url || '/sales';
 
     event.waitUntil(
-        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
-            // Find if there's already an open tab on the same origin
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windowClients) => {
             for (const client of windowClients) {
                 const windowClient = client as WindowClient;
                 const clientOrigin = new URL(windowClient.url, self.location.origin).origin;
                 if (clientOrigin === self.location.origin) {
-                    if (windowClient.focus) {
-                        void windowClient.focus();
-                    }
-                    if (windowClient.navigate) {
-                        return windowClient.navigate(targetUrl);
+                    try {
+                        if (windowClient.focus) {
+                            await windowClient.focus();
+                        }
+                        if (windowClient.navigate) {
+                            await windowClient.navigate(targetUrl);
+                        } else {
+                            windowClient.postMessage({ type: 'NAVIGATE', url: targetUrl });
+                        }
+                    } catch {
+                        windowClient.postMessage({ type: 'NAVIGATE', url: targetUrl });
                     }
                     return;
                 }
             }
-            // If no window is currently open, open a new window
             if (self.clients.openWindow) {
                 return self.clients.openWindow(targetUrl);
             }
