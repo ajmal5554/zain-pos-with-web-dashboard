@@ -188,6 +188,11 @@ export const InvoiceMessageModal: React.FC<InvoiceMessageModalProps> = ({
         const items = (sale.items || []).map((item: any) => ({
             name: item.name || item.productName || 'Item',
             variantInfo: item.variantInfo,
+            hsn: item.hsn || item.hsnCode,
+            taxRate: item.taxRate,
+            taxAmount: item.taxAmount,
+            mrp: item.mrp,
+            discount: item.discount,
             quantity: item.quantity || 1,
             sellingPrice: item.rate || item.sellingPrice || 0,
             total: item.total || ((item.rate || item.sellingPrice || 0) * (item.quantity || 1)),
@@ -202,9 +207,17 @@ export const InvoiceMessageModal: React.FC<InvoiceMessageModalProps> = ({
             date: sale.actualSaleDate || sale.createdAt || new Date(),
             customerName: cleanName || (cleanPhone ? `Customer ${cleanPhone}` : 'Walk-in Customer'),
             customerPhone: cleanPhone,
+            customerGstin: sale.customer?.gstin || undefined,
             items,
             subtotal: sale.subtotal || 0,
             discount: sale.discount || 0,
+            taxAmount: sale.taxAmount,
+            cgst: sale.cgst,
+            sgst: sale.sgst,
+            taxableAmount:
+                typeof sale.grandTotal === 'number' && typeof sale.taxAmount === 'number'
+                    ? Number((sale.grandTotal - sale.taxAmount).toFixed(2))
+                    : undefined,
             grandTotal: sale.grandTotal || 0,
             paymentMethod: sale.paymentMethod || 'CASH',
             paidAmount: sale.paidAmount,

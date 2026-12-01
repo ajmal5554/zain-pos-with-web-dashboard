@@ -15,10 +15,15 @@ import {
     Ban,
     ChevronDown,
     ChevronUp,
-    Check
+    Check,
+    Download,
+    FileText,
+    Image as ImageIcon,
+    ZoomIn,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
+import { Modal } from '../ui/Modal';
 import { showToast } from '../ui/Toast';
 import { messagingService } from '../../services/messaging.service';
 import { useWhatsAppInboxStore } from '../../store/whatsappInboxStore';
@@ -50,6 +55,12 @@ export const WhatsAppInboxTab: React.FC = () => {
     // Reply box
     const [replyText, setReplyText] = useState('');
     const [sendingReply, setSendingReply] = useState(false);
+    const [previewMedia, setPreviewMedia] = useState<{
+        url: string;
+        caption: string;
+        customerLabel: string;
+        timestamp: string;
+    } | null>(null);
 
     // Auto-reply & webhook setup panel
     const [showConfigPanel, setShowConfigPanel] = useState(false);
@@ -215,6 +226,34 @@ export const WhatsAppInboxTab: React.FC = () => {
         () => conversations.find((c) => c.phone === selectedPhone) || null,
         [conversations, selectedPhone]
     );
+
+    const renderMessageTextWithLinks = (text: string) => {
+        const urlRegex = /(https?:\/\/[^\s<>"']+)/gi;
+        const parts = String(text || '').split(urlRegex);
+        return parts.map((part, idx) => {
+            if (/^https?:\/\//i.test(part)) {
+                const trimmedUrl = part.replace(/[),.!?;:]+$/, '');
+                const trailing = part.slice(trimmedUrl.length);
+                return (
+                    <React.Fragment key={idx}>
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                messagingService.openUrl(trimmedUrl);
+                            }}
+                            className="inline text-left font-medium text-emerald-700 underline decoration-emerald-500/60 underline-offset-2 hover:text-emerald-800 dark:text-emerald-300 dark:hover:text-emerald-200 break-all"
+                            title={`Open ${trimmedUrl}`}
+                        >
+                            {trimmedUrl}
+                        </button>
+                        {trailing}
+                    </React.Fragment>
+                );
+            }
+            return <React.Fragment key={idx}>{part}</React.Fragment>;
+        });
+    };
 
     const openPersonalWhatsApp = (phone: string) => {
         const digits = phone.replace(/\D/g, '');
@@ -534,7 +573,17 @@ export const WhatsAppInboxTab: React.FC = () => {
                                             </span>
                                         )}
                                     </div>
-                                    <div className="text-[11px] font-mono text-gray-500">+{selectedPhone}</div>
+                                    <div className="flex items-center gap-2 text-[11px] font-mono text-gray-500">
+                                        <span className="selectable select-text cursor-text">+{selectedPhone}</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleCopy('Phone number', `+${selectedPhone}`)}
+                                            className="rounded p-0.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                                            title="Copy phone number"
+                                        >
+                                            {copiedField === 'Phone number' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                                        </button>
+                                    </div>
                                 </div>
 
                                 <div className="flex items-center gap-2">
@@ -585,8 +634,73 @@ export const WhatsAppInboxTab: React.FC = () => {
                                                             <span>Automated Redirect Reply (₹0)</span>
                                                         </div>
                                                     )}
-                                                    <div className="whitespace-pre-wrap leading-relaxed">{m.body}</div>
-                                                    <div className="text-[10px] text-gray-500 dark:text-gray-400 text-right flex items-center justify-end gap-1">
+                                                    {m.mediaDataUrl && (m.mediaMimeType?.startsWith('image/') || m.type === 'image' || m.type === 'sticker') && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setPreviewMedia({
+                                                                    url: m.mediaDataUrl!,
+                                                                    caption: m.body,
+                                                                    customerLabel: activeConversation?.name || `+${selectedPhone}`,
+                                                                    timestamp: new Date(m.createdAt).toLocaleString('en-IN'),
+                                                                })
+                                                            }
+                                                            className="group relative block overflow-hidden rounded-xl border border-black/10 dark:border-white/10 bg-black/5"
+                                                        >
+                                                            <img
+                                                                src={m.mediaDataUrl}
+                                                                alt={m.body || 'Customer WhatsApp attachment'}
+                                                                className="max-h-60 w-auto max-w-full rounded-xl object-contain"
+                                                            />
+                                                            <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-white opacity-90 group-hover:opacity-100">
+                                                                <ZoomIn className="w-3 h-3" />
+                                                                Zoom
+                                                            </span>
+                                                        </button>
+                                                    )}
+                                                    {m.mediaDataUrl && (m.mediaMimeType?.startsWith('audio/') || m.type === 'audio') && (
+                                                        <audio controls src={m.mediaDataUrl} className="max-w-full h-9" />
+                                                    )}
+                                                    {m.mediaDataUrl && (m.mediaMimeType?.startsWith('video/') || m.type === 'video') && (
+                                                        <video controls src={m.mediaDataUrl} className="max-h-60 max-w-full rounded-xl" />
+                                                    )}
+                                                    {m.mediaDataUrl &&
+                                                        !m.mediaMimeType?.startsWith('image/') &&
+                                                        !m.mediaMimeType?.startsWith('audio/') &&
+                                                        !m.mediaMimeType?.startsWith('video/') &&
+                                                        !['image', 'sticker', 'audio', 'video'].includes(m.type) && (
+                                                            <a
+                                                                href={m.mediaDataUrl}
+                                                                download={m.body || `whatsapp-file-${m.id}`}
+                                                                className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+                                                            >
+                                                                <FileText className="w-4 h-4 shrink-0" />
+                                                                <span>{m.body || 'Download Document'}</span>
+                                                                <Download className="w-3.5 h-3.5 shrink-0" />
+                                                            </a>
+                                                        )}
+                                                    {!m.mediaDataUrl && m.type === 'image' && (
+                                                        <div className="flex items-center gap-1.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
+                                                            <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                                                            <span>Photo received before media sync was enabled — ask customer to resend once updated.</span>
+                                                        </div>
+                                                    )}
+                                                    <div className="whitespace-pre-wrap leading-relaxed selectable select-text cursor-text break-words">
+                                                        {renderMessageTextWithLinks(m.body)}
+                                                    </div>
+                                                    <div className="text-[10px] text-gray-500 dark:text-gray-400 text-right flex items-center justify-end gap-1.5">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleCopy(`msg-${m.id}`, m.body)}
+                                                            className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-gray-400 hover:bg-black/5 hover:text-gray-700 dark:hover:bg-white/10 dark:hover:text-gray-200"
+                                                            title="Copy message text"
+                                                        >
+                                                            {copiedField === `msg-${m.id}` ? (
+                                                                <Check className="w-3 h-3 text-emerald-600" />
+                                                            ) : (
+                                                                <Copy className="w-3 h-3" />
+                                                            )}
+                                                        </button>
                                                         <span>
                                                             {new Date(m.createdAt).toLocaleTimeString('en-IN', {
                                                                 hour: '2-digit',
@@ -649,6 +763,41 @@ export const WhatsAppInboxTab: React.FC = () => {
                     )}
                 </div>
             </div>
+
+            <Modal
+                isOpen={Boolean(previewMedia)}
+                onClose={() => setPreviewMedia(null)}
+                title={previewMedia ? `Photo from ${previewMedia.customerLabel}` : 'Customer Photo'}
+                size="xl"
+            >
+                {previewMedia && (
+                    <div className="space-y-3">
+                        <div className="flex items-center justify-between text-xs text-gray-500">
+                            <span>{previewMedia.timestamp}</span>
+                            <a
+                                href={previewMedia.url}
+                                download={`whatsapp-photo-${Date.now()}.jpg`}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                            >
+                                <Download className="w-3.5 h-3.5" />
+                                Save Photo
+                            </a>
+                        </div>
+                        <div className="flex max-h-[70vh] items-center justify-center overflow-auto rounded-xl bg-gray-100 dark:bg-gray-900 p-2">
+                            <img
+                                src={previewMedia.url}
+                                alt={previewMedia.caption || 'Customer photo'}
+                                className="max-h-[66vh] w-auto object-contain rounded-lg"
+                            />
+                        </div>
+                        {previewMedia.caption && previewMedia.caption !== 'Photo attachment' && (
+                            <div className="rounded-xl bg-gray-50 dark:bg-gray-800 px-3 py-2 text-xs text-gray-700 dark:text-gray-200">
+                                {previewMedia.caption}
+                            </div>
+                        )}
+                    </div>
+                )}
+            </Modal>
         </div>
     );
 };

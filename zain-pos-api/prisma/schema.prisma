@@ -339,6 +339,9 @@ model WhatsAppMessage {
   direction     String   // 'INBOUND' | 'OUTBOUND'
   type          String   @default("text") // 'text', 'image', 'button', 'interactive', 'template'
   body          String
+  mediaId       String?  @map("media_id")
+  mediaMimeType String?  @map("media_mime_type")
+  mediaBase64   String?  @map("media_base64")
   isAutoReply   Boolean  @default(false) @map("is_auto_reply")
   read          Boolean  @default(false)
   status        String   @default("DELIVERED") // 'SENT', 'DELIVERED', 'READ', 'FAILED'

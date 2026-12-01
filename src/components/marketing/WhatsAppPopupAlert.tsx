@@ -85,7 +85,7 @@ export const WhatsAppPopupAlert: React.FC = () => {
                     </button>
                 </div>
 
-                <div className="bg-gray-50 dark:bg-gray-800/80 rounded-xl px-3 py-2 text-xs text-gray-800 dark:text-gray-200 border border-gray-100 dark:border-gray-700/60 line-clamp-3">
+                <div className="bg-gray-50 dark:bg-gray-800/80 rounded-xl px-3 py-2 text-xs text-gray-800 dark:text-gray-200 border border-gray-100 dark:border-gray-700/60 line-clamp-3 selectable select-text cursor-text">
                     {popupAlert.preview}
                 </div>
 

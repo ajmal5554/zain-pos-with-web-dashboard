@@ -4,6 +4,10 @@ import { PrismaClient } from '@prisma/client';
 import { authMiddleware } from '../middleware/auth';
 import { getIO } from '../socket';
 import { getShopId } from '../lib/runtime';
+import {
+    downloadMetaWhatsAppMedia,
+    extractInboundMessageContent,
+} from '../services/whatsappMedia';
 
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -152,30 +156,6 @@ async function sendMetaTextMessage(
     return { messageId: data?.messages?.[0]?.id };
 }
 
-function extractInboundMessageContent(msg: any): { type: string; body: string } {
-    const msgType = msg?.type || 'text';
-    if (msgType === 'text') {
-        return { type: 'text', body: msg.text?.body || '' };
-    }
-    if (msgType === 'button') {
-        return { type: 'button', body: msg.button?.text || '[Quick Reply]' };
-    }
-    if (msgType === 'interactive') {
-        const title = msg.interactive?.button_reply?.title || msg.interactive?.list_reply?.title || '[Interactive Reply]';
-        return { type: 'interactive', body: title };
-    }
-    if (msgType === 'image') {
-        return { type: 'image', body: msg.image?.caption ? `[Image] ${msg.image.caption}` : '[Customer sent an image]' };
-    }
-    if (msgType === 'audio') {
-        return { type: 'audio', body: '[Customer sent a voice message]' };
-    }
-    if (msgType === 'document') {
-        return { type: 'document', body: msg.document?.filename ? `[Document] ${msg.document.filename}` : '[Customer sent a document]' };
-    }
-    return { type: msgType, body: `[${msgType} message]` };
-}
-
 async function processWebhookPayload(payload: any): Promise<void> {
     if (payload?.object !== 'whatsapp_business_account') return;
 
@@ -240,7 +220,7 @@ async function processWebhookPayload(payload: any): Promise<void> {
 
                 const customerPhone = normalizeWaPhone(rawFrom);
                 const profileName = contacts.find((c: any) => c.wa_id === rawFrom)?.profile?.name || null;
-                const { type, body } = extractInboundMessageContent(msg);
+                const { type, body, mediaId, mediaMimeType } = extractInboundMessageContent(msg);
                 const trimmedUpper = body.trim().toUpperCase();
 
                 const isOptOut = ['STOP', 'UNSUBSCRIBE', 'CANCEL', 'OPT OUT', 'OPTOUT'].includes(trimmedUpper);
@@ -252,6 +232,11 @@ async function processWebhookPayload(payload: any): Promise<void> {
                 const existingMsg = await prisma.whatsAppMessage.findUnique({ where: { waMessageId } });
                 if (existingMsg) continue;
 
+                let downloadedMedia: { base64: string; mimeType: string } | null = null;
+                if (mediaId && config.metaAccessToken) {
+                    downloadedMedia = await downloadMetaWhatsAppMedia(mediaId, config.metaAccessToken).catch(() => null);
+                }
+
                 const now = new Date();
                 const createdInbound = await prisma.whatsAppMessage.create({
                     data: {
@@ -261,6 +246,9 @@ async function processWebhookPayload(payload: any): Promise<void> {
                         direction: 'INBOUND',
                         type,
                         body,
+                        mediaId,
+                        mediaMimeType: downloadedMedia?.mimeType || mediaMimeType,
+                        mediaBase64: downloadedMedia?.base64 || null,
                         isAutoReply: false,
                         read: false,
                         status: 'DELIVERED',
@@ -284,7 +272,10 @@ async function processWebhookPayload(payload: any): Promise<void> {
 
                 try {
                     const io = getIO();
-                    io.to(`shop_${getShopId()}`).emit('whatsapp:inbound', createdInbound);
+                    io.to(`shop_${getShopId()}`).emit('whatsapp:inbound', {
+                        ...createdInbound,
+                        mediaBase64: undefined,
+                    });
                 } catch {
                     // Socket server might not have connected clients
                 }
@@ -422,7 +413,20 @@ router.get('/conversations', requireInboxAuth, async (_req, res) => {
     try {
         const [contacts, recentMessages] = await Promise.all([
             prisma.whatsAppContact.findMany({ orderBy: { updatedAt: 'desc' } }),
-            prisma.whatsAppMessage.findMany({ orderBy: { createdAt: 'desc' }, take: 500 }),
+            prisma.whatsAppMessage.findMany({
+                orderBy: { createdAt: 'desc' },
+                take: 500,
+                select: {
+                    id: true,
+                    customerPhone: true,
+                    customerName: true,
+                    direction: true,
+                    type: true,
+                    body: true,
+                    read: true,
+                    createdAt: true,
+                },
+            }),
         ]);
 
         const contactMap = new Map<string, any>();
@@ -469,11 +473,53 @@ router.get('/conversations', requireInboxAuth, async (_req, res) => {
 router.get('/messages/:phone', requireInboxAuth, async (req, res) => {
     try {
         const phone = normalizeWaPhone(String(req.params.phone || ''));
-        const messages = await prisma.whatsAppMessage.findMany({
+        const rawMessages = await prisma.whatsAppMessage.findMany({
             where: { customerPhone: phone },
             orderBy: { createdAt: 'asc' },
             take: 200,
         });
+
+        const missingMediaMsgs = rawMessages.filter((m) => m.mediaId && !m.mediaBase64);
+        if (missingMediaMsgs.length > 0) {
+            const config = await getWebhookConfig();
+            if (config.metaAccessToken) {
+                await Promise.all(
+                    missingMediaMsgs.slice(0, 5).map(async (m) => {
+                        const dl = await downloadMetaWhatsAppMedia(m.mediaId!, config.metaAccessToken).catch(() => null);
+                        if (dl?.base64) {
+                            m.mediaBase64 = dl.base64;
+                            m.mediaMimeType = dl.mimeType;
+                            await prisma.whatsAppMessage
+                                .update({
+                                    where: { id: m.id },
+                                    data: { mediaBase64: dl.base64, mediaMimeType: dl.mimeType },
+                                })
+                                .catch(() => {});
+                        }
+                    })
+                );
+            }
+        }
+
+        const messages = rawMessages.map((m) => ({
+            id: m.id,
+            waMessageId: m.waMessageId,
+            customerPhone: m.customerPhone,
+            customerName: m.customerName,
+            direction: m.direction,
+            type: m.type,
+            body: m.body,
+            mediaId: m.mediaId,
+            mediaMimeType: m.mediaMimeType,
+            mediaDataUrl: m.mediaBase64
+                ? `data:${m.mediaMimeType || 'image/jpeg'};base64,${m.mediaBase64}`
+                : null,
+            isAutoReply: m.isAutoReply,
+            read: m.read,
+            status: m.status,
+            error: m.error,
+            createdAt: m.createdAt,
+        }));
 
         const contact = await prisma.whatsAppContact.findUnique({ where: { phone } });
         const lastInboundMs = contact?.lastInboundAt ? new Date(contact.lastInboundAt).getTime() : 0;
@@ -489,6 +535,41 @@ router.get('/messages/:phone', requireInboxAuth, async (req, res) => {
         });
     } catch (err: any) {
         res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+router.get('/media/:messageId', requireInboxAuth, async (req, res) => {
+    try {
+        const msg = await prisma.whatsAppMessage.findUnique({
+            where: { id: String(req.params.messageId || '') },
+            select: { id: true, mediaId: true, mediaMimeType: true, mediaBase64: true },
+        });
+        if (!msg) return res.status(404).send('Message not found');
+
+        let base64 = msg.mediaBase64;
+        let mimeType = msg.mediaMimeType || 'image/jpeg';
+
+        if (!base64 && msg.mediaId) {
+            const config = await getWebhookConfig();
+            if (config.metaAccessToken) {
+                const dl = await downloadMetaWhatsAppMedia(msg.mediaId, config.metaAccessToken).catch(() => null);
+                if (dl?.base64) {
+                    base64 = dl.base64;
+                    mimeType = dl.mimeType;
+                    await prisma.whatsAppMessage
+                        .update({ where: { id: msg.id }, data: { mediaBase64: base64, mediaMimeType: mimeType } })
+                        .catch(() => {});
+                }
+            }
+        }
+
+        if (!base64) return res.status(404).send('Media unavailable');
+        const buf = Buffer.from(base64, 'base64');
+        res.setHeader('Content-Type', mimeType);
+        res.setHeader('Cache-Control', 'private, max-age=86400');
+        res.send(buf);
+    } catch (err: any) {
+        res.status(500).send(err.message || 'Failed to load WhatsApp media');
     }
 });
 

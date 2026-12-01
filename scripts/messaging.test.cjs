@@ -557,6 +557,13 @@ test('buildInvoicePdfHtml renders itemized A4 invoice with QR code and escapes H
     assert.ok(html.includes('Formal Shirt'));
     assert.ok(html.includes('Chino Trouser'));
     assert.ok(html.includes('₹2598.00'));
+    assert.ok(html.includes('GSTIN: 32PVGPS0686J1ZV'));
+    assert.ok(html.includes('Kerala (Code: 32)'));
+    assert.ok(html.includes('GST Tax Breakdown'));
+    assert.ok(html.includes('CGST @ 2.5%'));
+    assert.ok(html.includes('SGST @ 2.5%'));
+    assert.ok(html.includes('Taxable Value'));
+    assert.ok(html.includes('Rupees Two Thousand Five Hundred Ninety Eight Only'));
     assert.ok(html.includes('CN-101'));
     assert.ok(html.includes('<svg '));
 });
@@ -638,6 +645,69 @@ test('META_API sendInvoiceMessage uploads PDF document template and falls back c
     } finally {
         axios.post = origPost;
     }
+});
+
+test('extractInboundMessageContent & downloadMetaWhatsAppMedia capture UPI screenshot image cleanly', async () => {
+    const mediaMod = loadTsModule(
+        path.resolve(__dirname, '../zain-pos-api/src/services/whatsappMedia.ts')
+    );
+
+    const extracted = mediaMod.extractInboundMessageContent({
+        type: 'image',
+        image: {
+            id: 'media_upi_777',
+            mime_type: 'image/jpeg',
+            caption: 'Paid 2598 via GPay',
+        },
+    });
+    assert.equal(extracted.type, 'image');
+    assert.equal(extracted.mediaId, 'media_upi_777');
+    assert.equal(extracted.mediaMimeType, 'image/jpeg');
+    assert.equal(extracted.body, 'Paid 2598 via GPay');
+
+    const fakeBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+    const mockFetch = async (url) => {
+        if (String(url).includes('graph.facebook.com')) {
+            return {
+                ok: true,
+                json: async () => ({
+                    url: 'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=777',
+                    mime_type: 'image/jpeg',
+                }),
+            };
+        }
+        return {
+            ok: true,
+            headers: { get: () => 'image/jpeg' },
+            arrayBuffer: async () => fakeBytes.buffer.slice(fakeBytes.byteOffset, fakeBytes.byteOffset + fakeBytes.byteLength),
+        };
+    };
+
+    const downloaded = await mediaMod.downloadMetaWhatsAppMedia('media_upi_777', 'tok_abc', mockFetch);
+    assert.equal(downloaded.mimeType, 'image/jpeg');
+    assert.equal(downloaded.base64, fakeBytes.toString('base64'));
+
+    const loc = mediaMod.extractInboundMessageContent({
+        type: 'location',
+        location: { latitude: 12.2556, longitude: 75.1342, name: 'Nileshwar', address: 'Raja Road' },
+    });
+    assert.equal(loc.type, 'location');
+    assert.match(loc.body, /https:\/\/maps\.google\.com\/\?q=12\.2556,75\.1342/);
+
+    const contact = mediaMod.extractInboundMessageContent({
+        type: 'contacts',
+        contacts: [{ name: { formatted_name: 'Faisal' }, phones: [{ phone: '+91 9847001122' }] }],
+    });
+    assert.equal(contact.type, 'contacts');
+    assert.match(contact.body, /Faisal: \+91 9847001122/);
+
+    const adReply = mediaMod.extractInboundMessageContent({
+        type: 'text',
+        text: { body: 'Size XL available?' },
+        referral: { source_type: 'ad', headline: 'Pure Linen Shirts' },
+    });
+    assert.match(adReply.body, /From AD: Pure Linen Shirts/);
+    assert.match(adReply.body, /Size XL available\?/);
 });
 
 

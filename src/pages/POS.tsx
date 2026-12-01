@@ -1526,12 +1526,24 @@ export const POS: React.FC = () => {
                                 items: (sale.items || []).map((i: any) => ({
                                     name: i.productName || i.name || 'Item',
                                     variantInfo: i.variantInfo,
+                                    hsn: i.hsn || i.hsnCode,
+                                    taxRate: i.taxRate,
+                                    taxAmount: i.taxAmount,
+                                    mrp: i.mrp,
+                                    discount: i.discount,
                                     quantity: i.quantity,
                                     sellingPrice: i.sellingPrice || i.rate || 0,
                                     total: i.total || 0,
                                 })),
                                 subtotal: sale.subtotal,
                                 discount: sale.discount,
+                                taxAmount: sale.taxAmount,
+                                cgst: sale.cgst,
+                                sgst: sale.sgst,
+                                taxableAmount:
+                                    typeof sale.grandTotal === 'number' && typeof sale.taxAmount === 'number'
+                                        ? roundCurrency(sale.grandTotal - sale.taxAmount)
+                                        : undefined,
                                 grandTotal: sale.grandTotal,
                                 paymentMethod: sale.paymentMethod,
                                 paidAmount: sale.paidAmount,

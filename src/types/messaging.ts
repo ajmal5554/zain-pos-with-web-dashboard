@@ -77,6 +77,11 @@ export const DEFAULT_MESSAGING_CONFIG: MessagingConfig = {
 export interface InvoiceMessageItem {
     name: string;
     variantInfo?: string;
+    hsn?: string;
+    taxRate?: number;
+    taxAmount?: number;
+    mrp?: number;
+    discount?: number;
     quantity: number;
     sellingPrice: number;
     total: number;
@@ -88,9 +93,16 @@ export interface InvoiceMessagePayload {
     date?: string | Date;
     customerName?: string;
     customerPhone: string;
+    customerGstin?: string;
+    placeOfSupply?: string;
+    cashierName?: string;
     items: InvoiceMessageItem[];
     subtotal: number;
     discount?: number;
+    taxableAmount?: number;
+    taxAmount?: number;
+    cgst?: number;
+    sgst?: number;
     grandTotal: number;
     paymentMethod: string;
     paidAmount?: number;
@@ -213,6 +225,9 @@ export interface WhatsAppInboxMessage {
     direction: 'INBOUND' | 'OUTBOUND';
     type: string;
     body: string;
+    mediaId?: string | null;
+    mediaMimeType?: string | null;
+    mediaDataUrl?: string | null;
     isAutoReply: boolean;
     read: boolean;
     status: string;

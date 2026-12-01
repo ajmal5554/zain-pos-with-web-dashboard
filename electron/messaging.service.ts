@@ -789,7 +789,7 @@ export async function sendInvoiceMessage(
             }
         }
 
-        if (config.metaIncludeReviewParam === true && config.includeReviewLink !== false && cleanReviewUrl) {
+        if (!headerDocument && config.metaIncludeReviewParam === true && config.includeReviewLink !== false && cleanReviewUrl) {
             templateParams.push(cleanReviewUrl);
         }
 

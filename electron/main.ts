@@ -6728,6 +6728,51 @@ createSecureIpcHandler(
                 // Non-fatal: continue sending invoice without optional shop metadata
             }
 
+            if (enrichedPayload?.saleId) {
+                try {
+                    const saleRecord: any = await prisma.sale.findUnique({
+                        where: { id: String(enrichedPayload.saleId) },
+                        include: {
+                            customer: { select: { gstin: true } },
+                            user: { select: { fullName: true } },
+                            items: {
+                                include: {
+                                    variant: { include: { product: { select: { hsn: true, taxRate: true } } } },
+                                },
+                            },
+                        },
+                    });
+                    if (saleRecord) {
+                        const dbItems = Array.isArray(saleRecord.items) ? saleRecord.items : [];
+                        const mergedItems = Array.isArray(enrichedPayload.items)
+                            ? enrichedPayload.items.map((it: any, i: number) => {
+                                  const dbIt = dbItems[i];
+                                  return {
+                                      ...it,
+                                      hsn: it.hsn || dbIt?.variant?.product?.hsn || undefined,
+                                      taxRate: it.taxRate ?? dbIt?.taxRate ?? dbIt?.variant?.product?.taxRate ?? 5,
+                                      taxAmount: it.taxAmount ?? dbIt?.taxAmount,
+                                  };
+                              })
+                            : enrichedPayload.items;
+                        enrichedPayload = {
+                            ...enrichedPayload,
+                            items: mergedItems,
+                            taxAmount: enrichedPayload.taxAmount ?? saleRecord.taxAmount,
+                            cgst: enrichedPayload.cgst ?? saleRecord.cgst,
+                            sgst: enrichedPayload.sgst ?? saleRecord.sgst,
+                            taxableAmount:
+                                enrichedPayload.taxableAmount ??
+                                Number(((saleRecord.grandTotal || 0) - (saleRecord.taxAmount || 0)).toFixed(2)),
+                            customerGstin: enrichedPayload.customerGstin || saleRecord.customer?.gstin || undefined,
+                            cashierName: enrichedPayload.cashierName || saleRecord.user?.fullName || undefined,
+                        };
+                    }
+                } catch {
+                    // Non-fatal: use payload fields as passed
+                }
+            }
+
             const result = await sendInvoiceMessage(prisma, enrichedPayload, config, {
                 generatePdf: async (invoiceData) =>
                     renderInvoicePdfBuffer(BrowserWindow, buildInvoicePdfHtml(invoiceData, { shopLogo })),
