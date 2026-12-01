@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import api from '../lib/api';
+import { socket } from '../lib/socket';
 
 export interface User {
     id: string;
@@ -80,6 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         localStorage.setItem('user', JSON.stringify(nextUser));
         setUser(nextUser);
         setToken(nextToken);
+        if (!socket.connected) socket.connect();
         return true;
     };
 
@@ -88,6 +90,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         localStorage.removeItem('user');
         setUser(null);
         setToken(null);
+        if (socket.connected) socket.disconnect();
     };
 
     return (

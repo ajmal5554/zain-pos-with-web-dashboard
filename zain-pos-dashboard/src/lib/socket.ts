@@ -2,8 +2,10 @@ import { io } from 'socket.io-client';
 import { API_URL } from './config';
 
 export const socket = io(API_URL, {
-    autoConnect: true,
+    autoConnect: typeof window !== 'undefined' && Boolean(localStorage.getItem('token')),
     reconnection: true,
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 2000,
     auth: (cb) => {
         const token = localStorage.getItem('token');
         cb({ token });

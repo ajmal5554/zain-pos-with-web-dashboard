@@ -90,13 +90,25 @@ export const WhatsAppInboxTab: React.FC = () => {
         }
     }, [targetPhoneToOpen, conversations.length]);
 
-    // Auto-refresh active chat thread messages every 3.5 seconds when Inbox is open
+    // Auto-refresh active chat thread messages every 3.5 seconds & immediately on window focus
     useEffect(() => {
         if (!selectedPhone) return;
         const interval = setInterval(() => {
             void loadMessagesForPhone(selectedPhone, true);
         }, 3500);
-        return () => clearInterval(interval);
+        const onWakeSync = () => {
+            if (document.visibilityState === 'visible') {
+                void refreshInbox(true);
+                void loadMessagesForPhone(selectedPhone, true);
+            }
+        };
+        window.addEventListener('focus', onWakeSync);
+        document.addEventListener('visibilitychange', onWakeSync);
+        return () => {
+            clearInterval(interval);
+            window.removeEventListener('focus', onWakeSync);
+            document.removeEventListener('visibilitychange', onWakeSync);
+        };
     }, [selectedPhone]);
 
     // Also trigger immediate active-chat reload when the store detects a new message in this thread

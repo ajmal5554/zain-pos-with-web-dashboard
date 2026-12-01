@@ -95,6 +95,7 @@ export default function WhatsAppInboxPage() {
     const [searchQuery, setSearchQuery] = useState('');
     const [replyText, setReplyText] = useState('');
     const [sendingReply, setSendingReply] = useState(false);
+    const [socketLive, setSocketLive] = useState(socket.connected);
     const [copiedId, setCopiedId] = useState<string | null>(null);
     const [previewMedia, setPreviewMedia] = useState<{
         url: string;
@@ -152,18 +153,96 @@ export default function WhatsAppInboxPage() {
 
     useEffect(() => {
         void loadConversations(false);
-    }, [loadConversations]);
-
-    useEffect(() => {
-        const handleInbound = (msg: any) => {
+        if (!socket.connected && localStorage.getItem('token')) {
+            socket.connect();
+        }
+        const pollThreads = setInterval(() => {
             void loadConversations(true);
-            if (selectedPhone && msg?.customerPhone === selectedPhone) {
-                void loadMessages(selectedPhone, true);
+        }, 4500);
+        const onWakeSync = () => {
+            if (document.visibilityState === 'visible') {
+                if (!socket.connected && localStorage.getItem('token')) socket.connect();
+                void loadConversations(true);
+                if (selectedPhone) void loadMessages(selectedPhone, true);
             }
         };
-        socket.on('whatsapp:inbound', handleInbound);
+        window.addEventListener('focus', onWakeSync);
+        document.addEventListener('visibilitychange', onWakeSync);
         return () => {
+            clearInterval(pollThreads);
+            window.removeEventListener('focus', onWakeSync);
+            document.removeEventListener('visibilitychange', onWakeSync);
+        };
+    }, [loadConversations, loadMessages, selectedPhone]);
+
+    useEffect(() => {
+        const handleConnect = () => {
+            setSocketLive(true);
+            void loadConversations(true);
+            if (selectedPhone) void loadMessages(selectedPhone, true);
+        };
+        const handleDisconnect = () => setSocketLive(false);
+        const handleInbound = (msg: InboxMessage) => {
+            if (msg?.id) {
+                setConversations((prev) => {
+                    const existing = prev.find((c) => c.phone === msg.customerPhone);
+                    const isViewing = selectedPhone === msg.customerPhone;
+                    const updated: InboxConversation = existing
+                        ? {
+                              ...existing,
+                              name: msg.customerName || existing.name,
+                              lastMessage: msg.body,
+                              lastDirection: 'INBOUND',
+                              lastMessageAt: msg.createdAt,
+                              lastInboundAt: msg.createdAt,
+                              windowOpen: true,
+                              unreadCount: isViewing ? 0 : (existing.unreadCount || 0) + 1,
+                          }
+                        : {
+                              phone: msg.customerPhone,
+                              name: msg.customerName || msg.customerPhone,
+                              lastMessage: msg.body,
+                              lastDirection: 'INBOUND',
+                              lastMessageAt: msg.createdAt,
+                              lastInboundAt: msg.createdAt,
+                              windowOpen: true,
+                              optedOut: false,
+                              unreadCount: isViewing ? 0 : 1,
+                          };
+                    return [updated, ...prev.filter((c) => c.phone !== msg.customerPhone)];
+                });
+
+                if (selectedPhone === msg.customerPhone) {
+                    setMessages((prev) =>
+                        prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]
+                    );
+                    setWindowOpen(true);
+                    void api.post(`/whatsapp/mark-read/${encodeURIComponent(msg.customerPhone)}`).catch(() => {});
+                    if (!msg.mediaDataUrl && msg.mediaId) {
+                        void loadMessages(msg.customerPhone, true);
+                    }
+                } else {
+                    toast.success(`New WhatsApp from ${msg.customerName || msg.customerPhone}`);
+                }
+            }
+            void loadConversations(true);
+        };
+        const handleStatus = (ev: { waMessageId?: string; status?: string }) => {
+            if (!ev?.waMessageId || !ev?.status) return;
+            setMessages((prev) =>
+                prev.map((m) => (m.waMessageId === ev.waMessageId ? { ...m, status: ev.status! } : m))
+            );
+        };
+
+        socket.on('connect', handleConnect);
+        socket.on('disconnect', handleDisconnect);
+        socket.on('whatsapp:inbound', handleInbound);
+        socket.on('whatsapp:status', handleStatus);
+        return () => {
+            socket.off('connect', handleConnect);
+            socket.off('disconnect', handleDisconnect);
             socket.off('whatsapp:inbound', handleInbound);
+            socket.off('whatsapp:status', handleStatus);
         };
     }, [loadConversations, loadMessages, selectedPhone]);
 
@@ -171,7 +250,7 @@ export default function WhatsAppInboxPage() {
         if (!selectedPhone) return;
         const timer = setInterval(() => {
             void loadMessages(selectedPhone, true);
-        }, 5000);
+        }, 4000);
         return () => clearInterval(timer);
     }, [selectedPhone, loadMessages]);
 
@@ -252,6 +331,16 @@ export default function WhatsAppInboxPage() {
                     <h1 className="flex items-center gap-2 text-xl font-bold text-slate-900 dark:text-white">
                         <MessageCircle className="h-5 w-5 text-emerald-600" />
                         Live WhatsApp Inbox
+                        <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                socketLive
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : 'bg-slate-100 text-slate-600 border border-slate-200'
+                            }`}
+                        >
+                            <span className={`h-1.5 w-1.5 rounded-full ${socketLive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
+                            {socketLive ? 'Live Push' : 'Auto-Sync'}
+                        </span>
                         {totalUnread > 0 && (
                             <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-xs font-bold text-white">
                                 {totalUnread} new

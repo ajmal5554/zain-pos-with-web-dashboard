@@ -210,6 +210,17 @@ async function processWebhookPayload(payload: any): Promise<void> {
                     .catch((err) => {
                         console.warn('Failed to store WhatsAppDispatchStatus:', err);
                     });
+
+                try {
+                    const io = getIO();
+                    io.to(`shop_${getShopId()}`).emit('whatsapp:status', {
+                        waMessageId: st.id,
+                        customerPhone: recipientPhone,
+                        status: mappedStatus,
+                    });
+                } catch {
+                    // Socket server might not have connected clients
+                }
             }
 
             // Process incoming customer messages
@@ -272,9 +283,14 @@ async function processWebhookPayload(payload: any): Promise<void> {
 
                 try {
                     const io = getIO();
+                    const inlineSocketMedia =
+                        createdInbound.mediaBase64 && createdInbound.mediaBase64.length <= 2 * 1024 * 1024
+                            ? `data:${createdInbound.mediaMimeType || 'image/jpeg'};base64,${createdInbound.mediaBase64}`
+                            : null;
                     io.to(`shop_${getShopId()}`).emit('whatsapp:inbound', {
                         ...createdInbound,
                         mediaBase64: undefined,
+                        mediaDataUrl: inlineSocketMedia,
                     });
                 } catch {
                     // Socket server might not have connected clients
