@@ -219,6 +219,7 @@ const api = {
         getConfig: () => ipcRenderer.invoke('manager:getConfig') as Promise<{ success: boolean; data?: any; error?: string }>,
         saveConfig: (args: Partial<import('../src/types/manager').ManagerConfig>) =>
             ipcRenderer.invoke('manager:saveConfig', args) as Promise<{ success: boolean; data?: any; error?: string }>,
+        getMcpInfo: () => ipcRenderer.invoke('manager:getMcpInfo') as Promise<{ success: boolean; data?: any; error?: string }>,
         syncMobileDirectives: () => ipcRenderer.invoke('manager:syncMobileDirectives') as Promise<{ success: boolean; data?: any; error?: string }>,
     },
     profit: { get:(input:{from:string;to:string})=>ipcRenderer.invoke('profit:get',input) as Promise<{success:boolean;data?:Awaited<ReturnType<typeof import('./profit.service').getProfitReport>>;error?:string}> },

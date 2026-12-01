@@ -53,4 +53,14 @@ export const mobileManagerService = {
         const res = await api.post('/manager/config', config);
         return res.data.data;
     },
+
+    async getMcpInfo() {
+        const res = await api.get('/manager/mcp-info');
+        return res.data.data as { mcpUrl: string; sseUrl: string; oauthMetadataUrl: string; username: string };
+    },
+
+    async createMcpToken(allowActions = true) {
+        const res = await api.post('/manager/mcp-token', { allowActions });
+        return res.data.data as { mcpUrl: string; sseUrl: string; token: string; scope: string; expiresInDays: number };
+    },
 };

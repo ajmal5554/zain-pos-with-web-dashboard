@@ -9,6 +9,7 @@ import {
     CheckCircle2,
     Clock,
     Compass,
+    Copy,
     Lightbulb,
     Package,
     Percent,
@@ -17,6 +18,7 @@ import {
     Send,
     ShieldCheck,
     SlidersHorizontal,
+    Smartphone,
     TrendingUp,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -98,6 +100,45 @@ export default function StoreManagerPage() {
     const [question, setQuestion] = useState('');
     const [asking, setAsking] = useState(false);
     const [refreshingIdeas, setRefreshingIdeas] = useState(false);
+
+    // Phone MCP Connector modal
+    const [mcpOpen, setMcpOpen] = useState(false);
+    const [mcpInfo, setMcpInfo] = useState<{ mcpUrl: string; sseUrl: string } | null>(null);
+    const [mcpToken, setMcpToken] = useState('');
+    const [mintingToken, setMintingToken] = useState(false);
+
+    const openMcpDialog = async () => {
+        setMcpOpen(true);
+        try {
+            const info = await mobileManagerService.getMcpInfo();
+            setMcpInfo({ mcpUrl: info.mcpUrl, sseUrl: info.sseUrl });
+        } catch (err: any) {
+            toast.error(err?.response?.data?.error || 'Could not load MCP connection info');
+        }
+    };
+
+    const generateToken = async () => {
+        setMintingToken(true);
+        try {
+            const res = await mobileManagerService.createMcpToken(true);
+            setMcpToken(res.token);
+            setMcpInfo({ mcpUrl: res.mcpUrl, sseUrl: res.sseUrl });
+            toast.success('Personal MCP Bearer token created (valid 30 days)');
+        } catch (err: any) {
+            toast.error(err?.response?.data?.error || 'Could not generate MCP token');
+        } finally {
+            setMintingToken(false);
+        }
+    };
+
+    const copyVal = async (val: string, label: string) => {
+        try {
+            await navigator.clipboard.writeText(val);
+            toast.success(`${label} copied`);
+        } catch {
+            toast.error('Copy failed — please copy manually');
+        }
+    };
 
     const loadOverview = async () => {
         try {
@@ -251,7 +292,11 @@ export default function StoreManagerPage() {
                     </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <Button variant="outline" size="sm" onClick={() => void openMcpDialog()}>
+                        <Smartphone className="h-3.5 w-3.5 mr-1.5" />
+                        Phone AI (MCP)
+                    </Button>
                     {canEditSettings && (
                         <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
                             <SlidersHorizontal className="h-3.5 w-3.5 mr-1.5" />
@@ -345,8 +390,8 @@ export default function StoreManagerPage() {
                                                 d.status === 'APPLIED'
                                                     ? 'default'
                                                     : d.status === 'FAILED'
-                                                    ? 'destructive'
-                                                    : 'secondary'
+                                                        ? 'destructive'
+                                                        : 'secondary'
                                             }
                                             className="shrink-0 text-[10px]"
                                         >
@@ -928,6 +973,67 @@ export default function StoreManagerPage() {
                         >
                             {submittingAction ? 'Sending...' : confirmTarget?.confirmLabel || 'Confirm'}
                         </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* Connect Phone AI App via MCP Dialog */}
+            <Dialog open={mcpOpen} onOpenChange={setMcpOpen}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Connect Phone AI App (MCP)</DialogTitle>
+                        <DialogDescription>
+                            Connect Claude, ChatGPT, or any MCP client on your phone directly to your live Zain POS store data — no Gemini API key needed.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-3 text-xs">
+                        {mcpInfo && (
+                            <>
+                                <div>
+                                    <label className="font-semibold block mb-1">Primary MCP Server URL (Streamable HTTP + OAuth)</label>
+                                    <div className="flex gap-2">
+                                        <Input readOnly value={mcpInfo.mcpUrl} className="font-mono text-xs" />
+                                        <Button size="sm" variant="outline" onClick={() => void copyVal(mcpInfo.mcpUrl, 'MCP URL')}>
+                                            <Copy className="h-3.5 w-3.5" />
+                                        </Button>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label className="font-semibold block mb-1">Legacy SSE URL (if needed)</label>
+                                    <div className="flex gap-2">
+                                        <Input readOnly value={mcpInfo.sseUrl} className="font-mono text-xs" />
+                                        <Button size="sm" variant="outline" onClick={() => void copyVal(mcpInfo.sseUrl, 'SSE URL')}>
+                                            <Copy className="h-3.5 w-3.5" />
+                                        </Button>
+                                    </div>
+                                </div>
+                            </>
+                        )}
+                        <div className="p-3 rounded-xl bg-slate-50 border space-y-1.5 text-slate-700">
+                            <p className="font-bold text-slate-900">Quick Setup in Claude / ChatGPT:</p>
+                            <p>1. Open <strong>Connectors / Apps → Add Custom Connector</strong>.</p>
+                            <p>2. Paste the <strong>Primary MCP Server URL</strong> above.</p>
+                            <p>3. Sign in with your normal Zain POS username &amp; password when asked.</p>
+                        </div>
+                        <div className="border-t pt-3 space-y-2">
+                            <div className="flex items-center justify-between">
+                                <span className="font-semibold">Optional Personal Bearer Token (for header-auth apps)</span>
+                                <Button size="sm" variant="outline" onClick={() => void generateToken()} disabled={mintingToken}>
+                                    {mintingToken ? 'Generating...' : 'Generate Token'}
+                                </Button>
+                            </div>
+                            {mcpToken && (
+                                <div className="flex gap-2">
+                                    <Input readOnly value={mcpToken} className="font-mono text-xs" />
+                                    <Button size="sm" variant="outline" onClick={() => void copyVal(mcpToken, 'MCP Token')}>
+                                        <Copy className="h-3.5 w-3.5" />
+                                    </Button>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                    <DialogFooter>
+                        <Button onClick={() => setMcpOpen(false)}>Done</Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

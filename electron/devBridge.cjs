@@ -407,6 +407,12 @@ function createDevBridgeHandler(options = {}) {
                         break;
                     }
 
+                    case 'manager:getMcpInfo': {
+                        const managerSvc = loadTypeScriptModule(path.resolve(__dirname, 'manager.service.ts'));
+                        responseData = { success: true, data: await managerSvc.getMcpConnectionInfo(prisma, user) };
+                        break;
+                    }
+
                     case 'manager:syncMobileDirectives': {
                         responseData = { success: false, error: 'Mobile sync requires the desktop Electron app.' };
                         break;

@@ -85,6 +85,7 @@ export function initBrowserBridge() {
             applyAction: (args: any) => callIpc('manager:applyAction', args),
             getConfig: () => callIpc('manager:getConfig'),
             saveConfig: (args: any) => callIpc('manager:saveConfig', args),
+            getMcpInfo: () => callIpc('manager:getMcpInfo'),
             syncMobileDirectives: () => callIpc('manager:syncMobileDirectives'),
         },
         settings: {

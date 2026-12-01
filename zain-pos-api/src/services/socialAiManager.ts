@@ -43,7 +43,7 @@ function parseGeminiJson<T>(rawText: string): T {
     return JSON.parse(cleaned) as T;
 }
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 
 const EXCLUDED_MODEL_KEYWORDS = [
     'tts',
@@ -286,8 +286,8 @@ Return strict JSON with keys:
         parsed.suggestedFormat === 'REEL'
             ? 'REEL'
             : params.imagesBase64.length > 1
-              ? 'CAROUSEL'
-              : 'SINGLE';
+                ? 'CAROUSEL'
+                : 'SINGLE';
 
     return {
         visualSummary: String(parsed.visualSummary || `${params.fabric} ${params.category}`).trim(),

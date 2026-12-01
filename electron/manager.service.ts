@@ -617,6 +617,43 @@ export async function refreshDesktopProactiveIdeas(db: any, user: any): Promise<
     return updated.proactiveIdeas;
 }
 
+export async function getMcpConnectionInfo(db: any, user: any) {
+    authorizeInsights(user);
+    const urlRow = await db.setting.findUnique({ where: { key: 'CLOUD_API_URL' } }).catch(() => null);
+    const cloudUrl = String(urlRow?.value || '').trim().replace(/\/+$/, '');
+    if (!cloudUrl) {
+        return {
+            configured: false,
+            cloudUrl: '',
+            mcpUrl: '',
+            sseUrl: '',
+            reachable: false,
+            error: 'Configure Cloud API URL in Settings -> Cloud Sync first so your phone AI apps can reach your store over HTTPS.',
+        };
+    }
+
+    let reachable = false;
+    let checkError = '';
+    try {
+        const res = await axios.get(`${cloudUrl}/.well-known/oauth-protected-resource`, { timeout: 8000 });
+        reachable = Boolean(res.data?.resource);
+        if (!reachable) checkError = 'Cloud API responded, but MCP metadata was not found. Redeploy zain-pos-api.';
+    } catch (err: any) {
+        checkError = err?.response?.status === 404
+            ? 'Cloud API is online, but needs redeployment to enable the /mcp endpoint.'
+            : err?.message || 'Could not reach Cloud API right now.';
+    }
+
+    return {
+        configured: true,
+        cloudUrl,
+        mcpUrl: `${cloudUrl}/mcp`,
+        sseUrl: `${cloudUrl}/mcp/sse`,
+        reachable,
+        error: checkError || null,
+    };
+}
+
 export async function executeManagerAction(
     db: any,
     input: ManagerActionInput,

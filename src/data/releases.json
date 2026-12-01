@@ -7,8 +7,8 @@
     "changes": [
       {
         "type": "feature",
-        "title": "AI Store Manager (Desktop POS & Mobile Web Dashboard)",
-        "description": "Added an AI Store Manager command center that turns sales, FIFO stock costs, purchases, expenses, cash register checks, and WhatsApp/social trends into clear daily direction: exact variant/size restock budgets, dead/slow-stock stop alerts, margin-safe discount floor simulator, store profit-leak fixes, proactive never-stocked-before product ideas, and an interactive hybrid offline + Gemini Q&A chat."
+        "title": "AI Store Manager & Remote MCP Connector for Phone AI Apps",
+        "description": "Added an AI Store Manager command center (Desktop POS & Mobile Web Dashboard) plus a Streamable HTTP + OAuth 2.1 MCP server (/mcp) so Claude, ChatGPT, and other phone AI apps can securely read live sales, restock budgets, dead stock, safe discount floors, profit leaks, and pitch new product ideas without requiring a Gemini API key."
       },
       {
         "type": "fix",

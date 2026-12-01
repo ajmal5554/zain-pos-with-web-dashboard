@@ -8,6 +8,7 @@ import {
     executeManagerAction,
     getManagerConfig,
     saveManagerConfig,
+    getMcpConnectionInfo,
 } from './manager.service';
 import { app, BrowserWindow, ipcMain, dialog, screen, nativeImage, shell, Notification } from 'electron';
 import * as path from 'path';
@@ -6364,6 +6365,14 @@ createSecureIpcHandler('manager:saveConfig', PermissionMiddleware.editSettings, 
         return { success: true, data: await saveManagerConfig(prisma, args || {}, user) };
     } catch (error) {
         return { success: false, error: error instanceof Error ? error.message : 'Could not save AI Manager settings.' };
+    }
+}, { trustedSession: true });
+
+createSecureIpcHandler('manager:getMcpInfo', PermissionMiddleware.authenticated, async (_event, _args: any, user) => {
+    try {
+        return { success: true, data: await getMcpConnectionInfo(prisma, user) };
+    } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : 'Could not check MCP connection info.' };
     }
 }, { trustedSession: true });
 

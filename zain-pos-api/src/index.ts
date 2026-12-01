@@ -19,6 +19,8 @@ import whatsappRoutes from './routes/whatsapp';
 import socialRoutes from './routes/social';
 import cashDrawerRoutes from './routes/cashDrawer';
 import managerRoutes from './routes/manager';
+import mcpRoutes from './routes/mcp';
+import { oauthRouter, wellKnownRouter } from './routes/oauth';
 import { ensureLocalDefaults } from './bootstrap';
 import { PrismaClient } from '@prisma/client';
 import { processDueSocialPosts } from './services/socialPublisher';
@@ -27,16 +29,22 @@ import { syncAllPostInsights } from './services/socialInsights';
 dotenv.config();
 
 const app = express();
+app.set('trust proxy', 1);
 const httpServer = createServer(app); // Create HTTP server
 const io = initSocket(httpServer); // Initialize Socket.IO
 
 const PORT = process.env.PORT || 3001;
 
 // Middleware
-app.use(helmet());
+app.use(helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    contentSecurityPolicy: false,
+}));
 app.use(cors({
     origin: process.env.CORS_ORIGIN || '*',
-    credentials: true
+    credentials: true,
+    allowedHeaders: ['Content-Type', 'Authorization', 'Mcp-Session-Id', 'MCP-Protocol-Version', 'x-sync-secret', 'x-mcp-token'],
+    exposedHeaders: ['Mcp-Session-Id', 'WWW-Authenticate'],
 }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
@@ -65,6 +73,9 @@ app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/social', socialRoutes);
 app.use('/api/cash-drawer', cashDrawerRoutes);
 app.use('/api/manager', managerRoutes);
+app.use('/.well-known', wellKnownRouter);
+app.use('/oauth', oauthRouter);
+app.use('/mcp', mcpRoutes);
 
 const socialSchedulerPrisma = new PrismaClient();
 let lastInsightsSyncMs = 0;

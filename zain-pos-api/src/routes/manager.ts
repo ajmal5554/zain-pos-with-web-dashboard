@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { authMiddleware, isValidSyncSecret, type AuthRequest } from '../middleware/auth';
 import { requireAnyPermission } from '../lib/rbac';
 import { getShopId } from '../lib/runtime';
+import { getPublicOrigin, mintMcpAccessToken } from './oauth';
 import {
     AI_MANAGER_CONFIG_KEY,
     AI_MANAGER_IDEAS_STATE_KEY,
@@ -302,6 +303,62 @@ router.post('/actions', async (req: AuthRequest, res) => {
     }
 
     return res.status(400).json({ success: false, error: 'Unsupported action on Mobile Dashboard.' });
+});
+
+// Returns the public MCP endpoint URL and optionally mints a long-lived personal Bearer token
+router.get('/mcp-info', async (req: AuthRequest, res) => {
+    const actor = await requireAnyPermission(
+        req,
+        res,
+        (u) => Boolean(u.permViewInsights),
+        'Missing permission: AI Store Manager'
+    );
+    if (!actor) return;
+
+    const origin = getPublicOrigin(req);
+    res.json({
+        success: true,
+        data: {
+            mcpUrl: `${origin}/mcp`,
+            sseUrl: `${origin}/mcp/sse`,
+            oauthMetadataUrl: `${origin}/.well-known/oauth-protected-resource`,
+            username: actor.username,
+        },
+    });
+});
+
+router.post('/mcp-token', async (req: AuthRequest, res) => {
+    const actor = await requireAnyPermission(
+        req,
+        res,
+        (u) => Boolean(u.permViewInsights),
+        'Missing permission: AI Store Manager'
+    );
+    if (!actor) return;
+
+    const origin = getPublicOrigin(req);
+    const allowActions = Boolean(req.body?.allowActions) && (actor.role === 'ADMIN' || Boolean(actor.permManageProducts));
+    const scope = allowActions ? 'mcp:read mcp:actions' : 'mcp:read';
+    const token = mintMcpAccessToken(actor.id, scope, origin);
+
+    await prisma.auditLog.create({
+        data: {
+            action: 'MCP_PERSONAL_TOKEN_CREATED',
+            details: `Generated personal MCP access token (${scope}) for ${actor.username}`,
+            userId: actor.id,
+        },
+    });
+
+    res.json({
+        success: true,
+        data: {
+            mcpUrl: `${origin}/mcp`,
+            sseUrl: `${origin}/mcp/sse`,
+            token,
+            scope,
+            expiresInDays: 30,
+        },
+    });
 });
 
 export default router;

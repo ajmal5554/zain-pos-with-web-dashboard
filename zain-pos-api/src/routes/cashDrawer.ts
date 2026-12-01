@@ -2,12 +2,18 @@ import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { authMiddleware, type AuthRequest } from '../middleware/auth';
 import { requireAnyPermission } from '../lib/rbac';
+import {
+    SHOP_TZ_OFFSET_MINUTES,
+    round2,
+    getLocalDateStr,
+    getLocalDayUtcBounds,
+    computeDayCashFromRecords,
+    computeRegisterTotals,
+    dedupeLatestClosedPerDate
+} from '../lib/cashDrawerMath';
 
 const router = Router();
 const prisma = new PrismaClient();
-
-// Shop registers always operate in Indian Standard Time (UTC+5:30).
-const SHOP_TZ_OFFSET_MINUTES = -330;
 
 router.use(authMiddleware);
 router.use(async (req: AuthRequest, res, next) => {
@@ -20,18 +26,6 @@ router.use(async (req: AuthRequest, res, next) => {
     if (!actor) return;
     return next();
 });
-
-function getLocalDateStr(date: Date, offsetMinutes = SHOP_TZ_OFFSET_MINUTES): string {
-    const shifted = new Date(date.getTime() - offsetMinutes * 60_000);
-    return shifted.toISOString().slice(0, 10);
-}
-
-function getLocalDayUtcBounds(dateStr: string, offsetMinutes = SHOP_TZ_OFFSET_MINUTES): { dayStart: Date; dayEnd: Date } {
-    const [y, m, d] = dateStr.split('-').map(Number);
-    const startMs = Date.UTC(y, m - 1, d, 0, 0, 0, 0) + offsetMinutes * 60_000;
-    const endMs = Date.UTC(y, m - 1, d, 23, 59, 59, 999) + offsetMinutes * 60_000;
-    return { dayStart: new Date(startMs), dayEnd: new Date(endMs) };
-}
 
 function buildEffectiveSaleDateWhere(startDate: Date, endDate: Date) {
     return {
@@ -71,78 +65,7 @@ async function computeDayCashSales(dateStr: string, offsetMinutes = SHOP_TZ_OFFS
         })
     ]);
 
-    let grossCashSales = 0;
-    const saleEntries: Array<{
-        id: string;
-        type: 'CASH_SALE';
-        category: 'POS_SALE';
-        amount: number;
-        note: string;
-        createdAt: Date;
-        billNo: string;
-    }> = [];
-
-    for (const sale of sales) {
-        const cashPaid = sale.payments.length > 0
-            ? sale.payments
-                .filter((p) => String(p.paymentMode || '').toUpperCase() === 'CASH')
-                .reduce((s, p) => s + Number(p.amount || 0), 0)
-            : (String(sale.paymentMethod || '').toUpperCase() === 'CASH' ? Number(sale.grandTotal || 0) : 0);
-
-        if (cashPaid > 0) {
-            grossCashSales += cashPaid;
-            saleEntries.push({
-                id: `sale-${sale.id}`,
-                type: 'CASH_SALE',
-                category: 'POS_SALE',
-                amount: cashPaid,
-                note: `Bill #${sale.billNo}${sale.customerName ? ` (${sale.customerName})` : ''}`,
-                createdAt: sale.actualSaleDate || sale.createdAt,
-                billNo: sale.billNo
-            });
-        }
-    }
-
-    let cashRefunds = 0;
-    const refundEntries: Array<{
-        id: string;
-        type: 'CASH_REFUND';
-        category: 'REFUND';
-        amount: number;
-        note: string;
-        createdAt: Date;
-        billNo?: string;
-    }> = [];
-
-    for (const refund of refunds) {
-        const refundCash = refund.payments.length > 0
-            ? refund.payments
-                .filter((p) => String(p.paymentMode || '').toUpperCase() === 'CASH')
-                .reduce((s, p) => s + Number(p.amount || 0), 0)
-            : Number(refund.totalRefundAmount || 0);
-
-        if (refundCash > 0) {
-            cashRefunds += refundCash;
-            refundEntries.push({
-                id: `refund-${refund.id}`,
-                type: 'CASH_REFUND',
-                category: 'REFUND',
-                amount: refundCash,
-                note: `Refund on Bill #${refund.invoice?.billNo || '—'}${refund.reason ? ` — ${refund.reason}` : ''}`,
-                createdAt: refund.refundDate,
-                billNo: refund.invoice?.billNo
-            });
-        }
-    }
-
-    return {
-        grossCashSales,
-        cashRefunds,
-        netCashSales: grossCashSales - cashRefunds,
-        entries: [...saleEntries, ...refundEntries].sort(
-            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-        )
-    };
+    return computeDayCashFromRecords(sales, refunds);
 }
 
 // Live Cash Drawer summary for current open register (or latest closed today)
@@ -233,21 +156,17 @@ router.get('/summary', async (_req, res) => {
         }
 
         const salesData = await computeDayCashSales(register.date, SHOP_TZ_OFFSET_MINUTES);
-        const cashIn = register.transactions
-            .filter((t) => t.type === 'CASH_IN')
-            .reduce((s, t) => s + Number(t.amount || 0), 0);
-        const cashOut = register.transactions
-            .filter((t) => t.type === 'CASH_OUT')
-            .reduce((s, t) => s + Number(t.amount || 0), 0);
-
-        const openingFloat = Number(register.openingFloat || 0);
-        const expectedCash = openingFloat + salesData.netCashSales + cashIn - cashOut;
+        const { openingFloat, cashIn, cashOut, expectedCash } = computeRegisterTotals({
+            openingFloat: register.openingFloat,
+            netCashSales: salesData.netCashSales,
+            transactions: register.transactions
+        });
 
         const manualEntries = register.transactions.map((t) => ({
             id: t.id,
             type: t.type,
             category: t.category,
-            amount: Number(t.amount || 0),
+            amount: round2(Number(t.amount || 0)),
             note: t.note,
             createdAt: t.createdAt
         }));
@@ -311,8 +230,13 @@ router.get('/registers', async (req, res) => {
             include: {
                 transactions: { orderBy: { createdAt: 'asc' } }
             },
-            orderBy: [{ date: 'desc' }, { closedAt: 'desc' }, { openedAt: 'desc' }, { id: 'desc' }],
-            take: mode === 'history' ? Math.min(5000, limit * 2) : limit
+            orderBy: [
+                { date: 'desc' },
+                { closedAt: { sort: 'desc', nulls: 'last' } },
+                { openedAt: 'desc' },
+                { id: 'desc' }
+            ],
+            take: mode === 'history' ? Math.min(5000, limit * 3) : limit
         });
 
         // Deduplicate per day in history mode (latest saved closing per date, excluding days with still-open register like Desktop does)
@@ -321,27 +245,23 @@ router.get('/registers', async (req, res) => {
             const openDates = new Set(
                 (await prisma.cashRegister.findMany({ where: { status: 'OPEN' }, select: { date: true } })).map((r) => r.date)
             );
-            const seenDates = new Set<string>();
-            deduped = [];
-            for (const reg of registers) {
-                if (openDates.has(reg.date)) continue;
-                if (seenDates.has(reg.date)) continue;
-                seenDates.add(reg.date);
-                deduped.push(reg);
-                if (deduped.length >= limit) break;
-            }
+            deduped = dedupeLatestClosedPerDate(registers, openDates, limit);
         }
 
         const enriched = await Promise.all(deduped.map(async (reg) => {
-            const cashIn = reg.transactions
-                .filter((t) => t.type === 'CASH_IN')
-                .reduce((s, t) => s + Number(t.amount || 0), 0);
-            const cashOut = reg.transactions
-                .filter((t) => t.type === 'CASH_OUT')
-                .reduce((s, t) => s + Number(t.amount || 0), 0);
+            const cashIn = round2(
+                reg.transactions
+                    .filter((t) => t.type === 'CASH_IN')
+                    .reduce((s, t) => s + Number(t.amount || 0), 0)
+            );
+            const cashOut = round2(
+                reg.transactions
+                    .filter((t) => t.type === 'CASH_OUT')
+                    .reduce((s, t) => s + Number(t.amount || 0), 0)
+            );
 
             const cashSales = reg.closingExpected != null
-                ? Number(reg.closingExpected) - Number(reg.openingFloat || 0) + cashOut - cashIn
+                ? round2(Number(reg.closingExpected) - Number(reg.openingFloat || 0) + cashOut - cashIn)
                 : (await computeDayCashSales(reg.date, SHOP_TZ_OFFSET_MINUTES)).netCashSales;
 
             return {

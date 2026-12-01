@@ -20,6 +20,7 @@ import {
     Search,
     ShieldCheck,
     SlidersHorizontal,
+    Smartphone,
     TrendingUp,
 } from 'lucide-react';
 import {
@@ -38,6 +39,7 @@ import { showToast } from '../components/ui/Toast';
 import { DiscountSimulatorModal } from '../components/manager/DiscountSimulatorModal';
 import { ManagerChatPanel } from '../components/manager/ManagerChatPanel';
 import { ManagerSettingsModal } from '../components/manager/ManagerSettingsModal';
+import { McpConnectModal } from '../components/manager/McpConnectModal';
 import type {
     ManagerChatMessage,
     ManagerConfig,
@@ -80,6 +82,7 @@ export const StoreManager: React.FC = () => {
     const [stopTarget, setStopTarget] = useState<SlowOrStopItem | null>(null);
     const [stopping, setStopping] = useState(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
+    const [mcpModalOpen, setMcpModalOpen] = useState(false);
     const [refreshingIdeas, setRefreshingIdeas] = useState(false);
     const [syncingMobile, setSyncingMobile] = useState(false);
     const [busyAction, setBusyAction] = useState(false);
@@ -421,6 +424,14 @@ export const StoreManager: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setMcpModalOpen(true)}
+                    >
+                        <Smartphone className="w-4 h-4 mr-1.5" />
+                        Connect Phone AI (MCP)
+                    </Button>
                     <Button
                         variant="secondary"
                         size="sm"
@@ -1161,6 +1172,11 @@ export const StoreManager: React.FC = () => {
                 config={configState}
                 canEdit={canEditSettings}
                 onSave={handleSaveConfig}
+            />
+
+            <McpConnectModal
+                isOpen={mcpModalOpen}
+                onClose={() => setMcpModalOpen(false)}
             />
         </div>
     );
