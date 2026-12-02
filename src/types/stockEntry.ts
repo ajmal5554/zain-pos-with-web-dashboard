@@ -5,6 +5,8 @@ export interface StockEntryRow {
     brand: string;
     size: string;
     mrp: number;
+    sellingPrice?: number;
+    taxRate?: number;
     quantity: number;
     attributes: Record<string, string | null>;
     attributeLabels?: Record<string, string>;

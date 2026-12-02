@@ -1,6 +1,6 @@
 import express from 'express';
 import crypto from 'crypto';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../lib/prisma';
 import { authMiddleware } from '../middleware/auth';
 import { getIO } from '../socket';
 import { getShopId } from '../lib/runtime';
@@ -11,7 +11,6 @@ import {
 } from '../services/whatsappMedia';
 
 const router = express.Router();
-const prisma = new PrismaClient();
 
 const WHATSAPP_CONFIG_KEY = 'WHATSAPP_WEBHOOK_CONFIG';
 const DEFAULT_VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN || 'zain_pos_wa_webhook_2026';

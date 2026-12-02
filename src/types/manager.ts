@@ -230,6 +230,9 @@ export interface ManagerOperationsSummary {
         paidPaise: number | null;
         duePaise: number | null;
         lastInvoiceDate: string;
+        paymentTerms?: string | null;
+        leadTimeDays?: number | null;
+        moq?: number | null;
     }>;
     recentPurchases: Array<{
         id: string;

@@ -1,8 +1,7 @@
 import { Server } from 'socket.io';
 import { Server as HttpServer } from 'http';
 import { getShopId } from './lib/runtime';
-import { PrismaClient } from '@prisma/client';
-const prisma = new PrismaClient();
+import { prisma } from './lib/prisma';
 
 let io: Server;
 

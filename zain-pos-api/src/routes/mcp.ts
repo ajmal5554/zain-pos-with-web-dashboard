@@ -1,13 +1,13 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
-import { PrismaClient, User } from '@prisma/client';
+import { User } from '@prisma/client';
+import { prisma } from '../lib/prisma';
 import { getPublicOrigin } from './oauth';
 import { callMcpTool, MCP_TOOLS } from '../services/mcpTools';
 import { getCloudManagerOverview } from '../services/managerCloud';
 
 const router = Router();
-const prisma = new PrismaClient();
 
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 

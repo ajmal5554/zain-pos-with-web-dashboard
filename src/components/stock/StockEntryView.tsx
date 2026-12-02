@@ -23,6 +23,8 @@ function attributeFields(category: string, attributes: Entry['attributes']) {
 export const StockEntryView: React.FC<{ mode: 'MANUAL' | 'EXCEL'; onSaved: () => void; onBlockedChange: (blocked: boolean) => void }> = ({ mode, onSaved, onBlockedChange }) => {
     const [rows, setRows] = useState<Entry[]>(mode === 'MANUAL' ? [blank()] : []);
     const [batchName, setBatchName] = useState('');
+    const [defaultTaxRate, setDefaultTaxRate] = useState('');
+    const [mergeMatching, setMergeMatching] = useState(false);
     const [fileHash, setFileHash] = useState<string>();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -69,9 +71,28 @@ export const StockEntryView: React.FC<{ mode: 'MANUAL' | 'EXCEL'; onSaved: () =>
         } catch (failure) { if (current()) setError((failure as Error).message || 'Could not read the workbook.'); }
         finally { inFlight.current = false; if (current()) setBusy(false); }
     };
-    const payload = (): StockEntryInput => ({ operationId: crypto.randomUUID(), batchName: batchName.trim() || `Stock ${new Date().toLocaleDateString('en-IN')}`,
-        ...(fileHash ? { fileHash } : {}), rows: rows.map(row => ({ sourceRowId: row.sourceRowId, name: row.name.trim() || [row.brand, row.attributes.pattern, row.size].filter(Boolean).join(' - ') || row.category,
-            category: row.category.trim(), brand: row.brand.trim(), size: row.size.trim(), mrp: Number(row.mrp), quantity: Number(row.quantity), attributes: row.attributes })) });
+    const payload = (): StockEntryInput => {
+        const parsedTax = defaultTaxRate.trim() !== '' && Number.isFinite(Number(defaultTaxRate))
+            ? Math.min(100, Math.max(0, Number(defaultTaxRate)))
+            : undefined;
+        return {
+            operationId: crypto.randomUUID(),
+            batchName: batchName.trim() || `Stock ${new Date().toLocaleDateString('en-IN')}`,
+            ...(fileHash ? { fileHash } : {}),
+            ...(mergeMatching ? { mergeMatching: true } : {}),
+            rows: rows.map(row => ({
+                sourceRowId: row.sourceRowId,
+                name: row.name.trim() || [row.brand, row.attributes.pattern, row.size].filter(Boolean).join(' - ') || row.category,
+                category: row.category.trim(),
+                brand: row.brand.trim(),
+                size: row.size.trim(),
+                mrp: Number(row.mrp),
+                quantity: Number(row.quantity),
+                ...(parsedTax !== undefined ? { taxRate: parsedTax } : {}),
+                attributes: row.attributes,
+            })),
+        };
+    };
     const valid = rows.length > 0 && rows.every(row => row.category.trim() && row.mrp.trim() && Number.isFinite(Number(row.mrp)) && Number(row.mrp) > 0 && row.quantity.trim() && Number.isSafeInteger(Number(row.quantity)) && Number(row.quantity) >= 0);
     const save = async () => {
         if (!current() || inFlight.current || !valid) return;
@@ -92,7 +113,7 @@ export const StockEntryView: React.FC<{ mode: 'MANUAL' | 'EXCEL'; onSaved: () =>
             }
         } finally { inFlight.current = false; if (current()) setBusy(false); }
     };
-    const reset = () => { if (inFlight.current || pending) return; setRows(mode === 'MANUAL' ? [blank()] : []); setFileHash(undefined); setDirty(false); setDiscard(false); setError(''); setBatchName(''); setPage(1); setSkipped(0); request.current = null; };
+    const reset = () => { if (inFlight.current || pending) return; setRows(mode === 'MANUAL' ? [blank()] : []); setFileHash(undefined); setDirty(false); setDiscard(false); setError(''); setBatchName(''); setDefaultTaxRate(''); setMergeMatching(false); setPage(1); setSkipped(0); request.current = null; };
     const pageCount = Math.max(1, Math.ceil(rows.length / 25));
     return <div className="space-y-4">
         <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-dark-card p-5 space-y-4">
@@ -100,6 +121,15 @@ export const StockEntryView: React.FC<{ mode: 'MANUAL' | 'EXCEL'; onSaved: () =>
             <p className="text-sm text-gray-500">Enter the actual pieces being added. Review names, attributes and counts, then save directly to inventory. Each row receives a separate short barcode. Names may repeat.</p>
             {mode === 'EXCEL' && <><label className="label" htmlFor="stock-workbook">Stock audit workbook</label><input id="stock-workbook" type="file" accept=".xlsx,.xls" disabled={busy || pending || dirty} onChange={event => { void loadWorkbook(event.target.files?.[0]); event.target.value = ''; }} /><p className="text-xs text-gray-500">Use your audit app export: Category, Brand, Size, Quantity, MRP, and garment attributes. Existing saved rows are skipped. Discard this preview before choosing another file.</p></>}
             <Input label="Batch name (optional)" placeholder="e.g. October shirt audit — rack 1" value={batchName} maxLength={200} disabled={busy || pending} onChange={event => { setBatchName(event.target.value); setDirty(true); request.current = null; }} />
+            <div className="flex flex-wrap items-end gap-4">
+                <div className="w-48">
+                    <Input label="Default GST % (optional)" type="number" min="0" max="100" step="0.5" placeholder="Defaults to 5%" value={defaultTaxRate} disabled={busy || pending} onChange={event => { setDefaultTaxRate(event.target.value); setDirty(true); request.current = null; }} />
+                </div>
+                <label className="flex items-center gap-2 pb-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
+                    <input type="checkbox" aria-label="Group identical styles and sizes into one product" checked={mergeMatching} disabled={busy || pending} onChange={event => { setMergeMatching(event.target.checked); setDirty(true); request.current = null; }} />
+                    Group identical styles/sizes into one product
+                </label>
+            </div>
             {skipped > 0 && <p className="text-sm text-amber-700">{skipped} previously saved rows skipped. Change those counts in Inventory.</p>}
             {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         </div>

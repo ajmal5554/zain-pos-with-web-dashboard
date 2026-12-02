@@ -1,10 +1,9 @@
 
 import express from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../lib/prisma';
 import bcrypt from 'bcryptjs';
 
 const router = express.Router();
-const prisma = new PrismaClient();
 
 // Secret key for maintenance operations (simple protection)
 const MAINTENANCE_SECRET = process.env.MAINTENANCE_SECRET;

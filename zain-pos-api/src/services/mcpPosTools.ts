@@ -390,7 +390,7 @@ export async function handleSearchProductsAndStock(
     const limit = Math.max(1, Math.min(150, Number(args.limit || 40)));
 
     const since30 = new Date(Date.now() - 30 * 86_400_000);
-    const [variants, recentSales, overview] = await Promise.all([
+    const [variants, recentSales, overview, garmentProfiles] = await Promise.all([
         prisma.productVariant.findMany({
             include: { product: { include: { category: true } } },
             orderBy: [{ stock: 'asc' }, { updatedAt: 'desc' }],
@@ -400,7 +400,13 @@ export async function handleSearchProductsAndStock(
             include: { items: true },
         }),
         getCloudManagerOverview(prisma, actor).catch(() => null),
+        ((prisma as any).productVariantGarmentProfile?.findMany().catch(() => []) ?? Promise.resolve([])) as Promise<any[]>,
     ]);
+
+    const profileMap = new Map<string, any>();
+    for (const gp of garmentProfiles) {
+        if (gp?.variantId) profileMap.set(gp.variantId, gp);
+    }
 
     const sold30 = new Map<string, number>();
     for (const s of recentSales as any[]) {
@@ -436,7 +442,12 @@ export async function handleSearchProductsAndStock(
             if (minPrice !== null && Number.isFinite(minPrice) && v.sellingPrice < minPrice) return false;
             if (maxPrice !== null && Number.isFinite(maxPrice) && v.sellingPrice > maxPrice) return false;
             if (search) {
-                const hay = `${pName} ${cName} ${v.barcode || ''} ${v.sku || ''} ${v.size || ''} ${v.color || ''} ${supplierMap.get(v.id) || ''}`.toLowerCase();
+                const gp = profileMap.get(v.id);
+                const gpText = gp
+                    ? `${gp.brand || ''} ${gp.fabric || ''} ${gp.quality || ''} ${gp.pattern || ''} ${gp.sleeve || ''} ${gp.fit || ''} ${gp.collar || ''} ${gp.pocket || ''} ${gp.styleRef || ''} ${gp.formattedDescription || ''}`
+                    : '';
+                const supName = v.lastSupplierName || supplierMap.get(v.id) || '';
+                const hay = `${pName} ${cName} ${v.barcode || ''} ${v.sku || ''} ${v.size || ''} ${v.color || ''} ${supName} ${gpText}`.toLowerCase();
                 if (!hay.includes(search)) return false;
             }
             return true;
@@ -452,6 +463,8 @@ export async function handleSearchProductsAndStock(
             canCost && v.costPrice > 0 && netExGst > 0
                 ? Math.round(((netExGst - v.costPrice) / netExGst) * 1000) / 10
                 : null;
+        const gp = profileMap.get(v.id);
+        const lastSupplier = v.lastSupplierName || supplierMap.get(v.id) || null;
         return {
             variantId: v.id,
             productId: v.productId,
@@ -465,11 +478,35 @@ export async function handleSearchProductsAndStock(
             taxRate: v.product?.taxRate ?? 5,
             mrp: v.mrp,
             sellingPrice: v.sellingPrice,
-            ...(canCost ? { costPrice: v.costPrice, estMarginPercent: marginPct } : {}),
+            ...(canCost
+                ? {
+                      costPrice: v.costPrice,
+                      estMarginPercent: marginPct,
+                      lastPurchaseUnitCost: v.lastPurchaseUnitCost ?? null,
+                  }
+                : {}),
+            costConfidence: v.costConfidence || (Number(v.costPrice || 0) > 0 ? 'CATALOGUE' : 'UNKNOWN'),
+            isPrepared: Boolean(v.isPrepared || gp?.isPrepared),
+            isTracked: Boolean(v.isTracked),
             stock: v.stock,
             minStock: v.minStock,
             sold30d: sold30.get(v.id) || 0,
-            lastSupplier: supplierMap.get(v.id) || null,
+            lastSupplier,
+            lastPurchasedAt: v.lastPurchasedAt ?? null,
+            garmentProfile: gp
+                ? {
+                      brand: gp.brand ?? null,
+                      fabric: gp.fabric ?? null,
+                      quality: gp.quality ?? null,
+                      pattern: gp.pattern ?? null,
+                      sleeve: gp.sleeve ?? null,
+                      fit: gp.fit ?? null,
+                      collar: gp.collar ?? null,
+                      pocket: gp.pocket ?? null,
+                      styleRef: gp.styleRef ?? null,
+                      formattedDescription: gp.formattedDescription ?? null,
+                  }
+                : null,
             isActive: Boolean(v.isActive && v.product?.isActive),
         };
     });
@@ -480,9 +517,13 @@ export async function handleSearchProductsAndStock(
         }). Showing top ${rows.length}:`,
         ...rows.map(
             (r) =>
-                `• ${r.name}${r.size ? ` (${r.size})` : ''}${r.color ? ` [${r.color}]` : ''} · ${r.category} · id: ${r.variantId} · Barcode: ${r.barcode} · Stock: ${r.stock} (min ${r.minStock}) · 30d Sold: ${r.sold30d} · MRP ${fmtRs(r.mrp)}, Sell ${fmtRs(r.sellingPrice)}${
-                    canCost ? `, Cost ${fmtRs(r.costPrice)}${r.estMarginPercent != null ? ` (${r.estMarginPercent}% margin)` : ''}` : ''
-                }${r.lastSupplier ? ` · Supplier: ${r.lastSupplier}` : ''}`
+                `• ${r.name}${r.size ? ` (${r.size})` : ''}${r.color ? ` [${r.color}]` : ''} · ${r.category}${
+                    r.isPrepared ? ' · [Prepared]' : ''
+                } · id: ${r.variantId} · Barcode: ${r.barcode} · Stock: ${r.stock} (min ${r.minStock}) · 30d Sold: ${r.sold30d} · MRP ${fmtRs(r.mrp)}, Sell ${fmtRs(r.sellingPrice)}${
+                    canCost ? `, Cost ${fmtRs(r.costPrice)} [${r.costConfidence}]${r.estMarginPercent != null ? ` (${r.estMarginPercent}% margin)` : ''}` : ''
+                }${r.lastSupplier ? ` · Supplier: ${r.lastSupplier}` : ''}${
+                    r.garmentProfile?.formattedDescription ? ` · Details: ${r.garmentProfile.formattedDescription}` : ''
+                }`
         ),
     ];
 
@@ -865,7 +906,7 @@ export async function handleCashDrawerAndExpenses(
         maxDays: 120,
     });
 
-    const [registers, overview] = await Promise.all([
+    const [registers, overview, dbExpenses] = await Promise.all([
         prisma.cashRegister
             .findMany({
                 where: {
@@ -880,6 +921,16 @@ export async function handleCashDrawerAndExpenses(
             })
             .catch(() => [] as any[]),
         getCloudManagerOverview(prisma, actor).catch(() => null),
+        ((prisma as any).shopExpenseSummary
+            ?.findMany({
+                where: {
+                    status: 'ACTIVE',
+                    expenseDate: { gte: range.startDay, lte: range.endDay },
+                },
+                orderBy: { expenseDate: 'desc' },
+                take: 100,
+            })
+            .catch(() => []) ?? Promise.resolve([])) as Promise<any[]>,
     ]);
 
     const mappedRegs = (registers as any[]).map((r) => {
@@ -904,7 +955,32 @@ export async function handleCashDrawerAndExpenses(
         };
     });
 
-    const syncedExp = overview?.report?.operationsSummary?.expensesSummary;
+    let syncedExp = overview?.report?.operationsSummary?.expensesSummary;
+    if (dbExpenses.length > 0) {
+        const catMap = new Map<string, { category: string; count: number; totalPaise: number }>();
+        let totalReviewedPaise = 0;
+        for (const e of dbExpenses) {
+            const cat = String(e.category || 'OTHER');
+            const amt = Number(e.amountPaise || 0);
+            totalReviewedPaise += amt;
+            const prev = catMap.get(cat) || { category: cat, count: 0, totalPaise: 0 };
+            prev.count += 1;
+            prev.totalPaise += amt;
+            catMap.set(cat, prev);
+        }
+        syncedExp = {
+            totalReviewedPaise,
+            byCategory: [...catMap.values()].sort((a, b) => b.totalPaise - a.totalPaise),
+            recentExpenses: dbExpenses.slice(0, 20).map((e) => ({
+                id: e.id,
+                date: e.expenseDate,
+                category: e.category,
+                amountPaise: e.amountPaise,
+                note: e.note,
+                paymentSource: e.paymentSource,
+            })),
+        };
+    }
     const lines = [
         `Cash Registers (${range.label}, ${mappedRegs.length} registers shown):`,
         ...(mappedRegs.length
@@ -1083,9 +1159,26 @@ export async function handleSuppliersPurchasesAndCredits(
 ): Promise<McpToolResult> {
     const canCost = actor.role === 'ADMIN' || Boolean(actor.permViewCostPrice);
     const search = String(args.search || '').trim().toLowerCase();
-    const overview = await getCloudManagerOverview(prisma, actor);
-    const report = overview.report;
+    const maskPhoneValue = (raw?: string | null) => {
+        const digits = String(raw || '').replace(/\D/g, '');
+        if (digits.length < 4) return null;
+        return '*'.repeat(Math.max(4, digits.length - 4)) + digits.slice(-4);
+    };
+
+    const [overview, dbSuppliers, dbPurchases, dbCreditNotes] = await Promise.all([
+        getCloudManagerOverview(prisma, actor).catch(() => null),
+        ((prisma as any).supplier?.findMany({ where: { isActive: true }, orderBy: { name: 'asc' } }).catch(() => []) ?? Promise.resolve([])) as Promise<any[]>,
+        ((prisma as any).purchaseInvoiceSummary
+            ?.findMany({ where: { status: 'ACTIVE' }, include: { lines: true }, orderBy: { invoiceDate: 'desc' }, take: 60 })
+            .catch(() => []) ?? Promise.resolve([])) as Promise<any[]>,
+        ((prisma as any).creditNoteSummary
+            ?.findMany({ where: { status: 'ACTIVE' }, orderBy: { createdAt: 'desc' }, take: 60 })
+            .catch(() => []) ?? Promise.resolve([])) as Promise<any[]>,
+    ]);
+
+    const report = overview?.report;
     const ops = report?.operationsSummary;
+    const hasNormalizedOps = dbSuppliers.length > 0 || dbPurchases.length > 0 || dbCreditNotes.length > 0;
 
     const restockSuppliers = new Map<string, { supplier: string; items: number }>();
     for (const r of report?.restockPlan || []) {
@@ -1095,10 +1188,10 @@ export async function handleSuppliersPurchasesAndCredits(
         restockSuppliers.set(r.lastSupplier, e);
     }
 
-    if (!ops) {
+    if (!ops && !hasNormalizedOps) {
         const list = [...restockSuppliers.values()].filter((s) => (!search ? true : s.supplier.toLowerCase().includes(search)));
         const lines = [
-            `Suppliers, Purchases & Credit Notes (Basis: ${report?.sourceBasis}, synced ${fmtIstDateTime(overview.syncedAt)}):`,
+            `Suppliers, Purchases & Credit Notes (Basis: ${report?.sourceBasis || 'CLOUD'}, synced ${fmtIstDateTime(overview?.syncedAt || null)}):`,
             canCost && report?.kpis?.unpaidSupplierDuePaise != null
                 ? `- Total Unpaid Supplier Dues: ${fmtRsFromPaise(report.kpis.unpaidSupplierDuePaise)}`
                 : '',
@@ -1110,18 +1203,143 @@ export async function handleSuppliersPurchasesAndCredits(
         return { text: lines.join('\n'), structured: { syncedFromUpdatedBuild: false, suppliers: list } };
     }
 
-    const suppliers = (ops.suppliers || []).filter((s: any) => (!search ? true : String(s.supplier).toLowerCase().includes(search)));
-    const purchases = (ops.recentPurchases || []).filter((p: any) =>
-        !search ? true : `${p.supplier} ${p.invoiceNumber} ${p.batchName}`.toLowerCase().includes(search)
+    let rawSuppliers: any[] = ops?.suppliers || [];
+    if (dbPurchases.length > 0 || dbSuppliers.length > 0) {
+        const supMetaByKey = new Map<string, any>();
+        for (const s of dbSuppliers) {
+            supMetaByKey.set(String(s.supplierKey || s.name || '').trim().toLowerCase(), s);
+        }
+        const agg = new Map<string, any>();
+        for (const s of dbSuppliers) {
+            const key = String(s.supplierKey || s.name || '').trim().toLowerCase();
+            if (!key) continue;
+            agg.set(key, {
+                supplier: s.name,
+                invoiceCount: 0,
+                lastInvoiceDate: null as string | null,
+                totalPurchasedPaise: canCost ? 0 : null,
+                paidPaise: canCost ? 0 : null,
+                duePaise: canCost ? 0 : null,
+                phoneMasked: maskPhoneValue(s.phone),
+                gstin: s.gstin || null,
+                paymentTerms: s.paymentTerms || null,
+                leadTimeDays: s.leadTimeDays ?? null,
+                moq: s.moq ?? null,
+            });
+        }
+        if (dbPurchases.length > 0) {
+            for (const p of dbPurchases) {
+                const name = String(p.supplierName || '').trim();
+                const key = name.toLowerCase();
+                if (!key) continue;
+                const meta = supMetaByKey.get(key);
+                const prev = agg.get(key) || {
+                    supplier: name,
+                    invoiceCount: 0,
+                    lastInvoiceDate: null as string | null,
+                    totalPurchasedPaise: canCost ? 0 : null,
+                    paidPaise: canCost ? 0 : null,
+                    duePaise: canCost ? 0 : null,
+                    phoneMasked: meta ? maskPhoneValue(meta.phone) : null,
+                    gstin: meta?.gstin || null,
+                    paymentTerms: meta?.paymentTerms || null,
+                    leadTimeDays: meta?.leadTimeDays ?? null,
+                    moq: meta?.moq ?? null,
+                };
+                prev.invoiceCount += 1;
+                if (!prev.lastInvoiceDate || String(p.invoiceDate) > prev.lastInvoiceDate) {
+                    prev.lastInvoiceDate = p.invoiceDate;
+                }
+                if (canCost) {
+                    prev.totalPurchasedPaise = Number(prev.totalPurchasedPaise || 0) + Number(p.totalPaise || 0);
+                    prev.paidPaise = Number(prev.paidPaise || 0) + Number(p.paidPaise || 0);
+                    prev.duePaise = Number(prev.duePaise || 0) + Number(p.duePaise || 0);
+                }
+                agg.set(key, prev);
+            }
+            rawSuppliers = [...agg.values()];
+        } else if (rawSuppliers.length > 0) {
+            rawSuppliers = rawSuppliers.map((s: any) => {
+                const meta = supMetaByKey.get(String(s.supplier || '').trim().toLowerCase());
+                return meta
+                    ? {
+                          ...s,
+                          phoneMasked: s.phoneMasked ?? maskPhoneValue(meta.phone),
+                          gstin: s.gstin ?? meta.gstin ?? null,
+                          paymentTerms: s.paymentTerms ?? meta.paymentTerms ?? null,
+                          leadTimeDays: s.leadTimeDays ?? meta.leadTimeDays ?? null,
+                          moq: s.moq ?? meta.moq ?? null,
+                      }
+                    : s;
+            });
+        } else {
+            rawSuppliers = [...agg.values()];
+        }
+    }
+
+    const rawPurchases =
+        dbPurchases.length > 0
+            ? dbPurchases.map((p: any) => ({
+                  id: p.id,
+                  supplier: p.supplierName,
+                  invoiceNumber: p.invoiceNumber,
+                  invoiceDate: p.invoiceDate,
+                  batchName: p.batchName,
+                  totalPaise: canCost ? p.totalPaise : null,
+                  paidPaise: canCost ? p.paidPaise : null,
+                  duePaise: canCost ? p.duePaise : null,
+                  lineCount: p.lineCount,
+                  totalUnits: p.totalUnits,
+                  lines: (p.lines || []).slice(0, 25).map((l: any) => ({
+                      variantId: l.variantId,
+                      productName: l.productName,
+                      barcode: l.barcode,
+                      size: l.size,
+                      quantity: l.quantity,
+                      ...(canCost
+                          ? {
+                                unitCostPaise: l.unitCostPaise,
+                                landedUnitCostPaise: l.landedUnitCostPaise,
+                                landedTotalPaise: l.landedTotalPaise,
+                            }
+                          : {}),
+                      sellingPricePaise: l.sellingPricePaise,
+                      mrpPaise: l.mrpPaise,
+                  })),
+              }))
+            : ops?.recentPurchases || [];
+
+    const rawCreditNotes =
+        dbCreditNotes.length > 0
+            ? dbCreditNotes.map((c: any) => ({
+                  code: c.code,
+                  customerName: c.customerName,
+                  customerPhoneMasked: c.customerPhoneMasked ? maskPhonesInText(c.customerPhoneMasked) : null,
+                  originalBillNo: c.originalBillNo,
+                  amountPaise: c.amountPaise,
+                  remainingPaise: c.remainingPaise,
+                  reason: c.reason,
+                  createdAt: c.createdAt,
+              }))
+            : ops?.activeCreditNotes || [];
+
+    const suppliers = rawSuppliers.filter((s: any) => (!search ? true : String(s.supplier).toLowerCase().includes(search)));
+    const purchases = rawPurchases.filter((p: any) =>
+        !search ? true : `${p.supplier} ${p.invoiceNumber} ${p.batchName || ''}`.toLowerCase().includes(search)
     );
-    const creditNotes = (ops.activeCreditNotes || []).filter((c: any) =>
+    const creditNotes = rawCreditNotes.filter((c: any) =>
         !search ? true : `${c.code} ${c.customerName || ''} ${c.customerPhoneMasked || ''} ${c.originalBillNo || ''}`.toLowerCase().includes(search)
     );
+    const totalUnpaidDuePaise = canCost
+        ? dbPurchases.length > 0
+            ? dbPurchases.reduce((sum: number, p: any) => sum + Number(p.duePaise || 0), 0)
+            : report?.kpis?.unpaidSupplierDuePaise ?? null
+        : null;
 
     const lines = [
-        `Suppliers, Purchases & Credit Notes (Shop PC Sync: ${fmtIstDateTime(overview.syncedAt)}):`,
-        canCost && report?.kpis?.unpaidSupplierDuePaise != null
-            ? `- Total Unpaid Supplier Dues: ${fmtRsFromPaise(report.kpis.unpaidSupplierDuePaise)}`
+        `Suppliers, Purchases & Credit Notes (Shop PC Sync: ${fmtIstDateTime(overview?.syncedAt || null)}):`,
+        canCost && totalUnpaidDuePaise != null
+            ? `- Total Unpaid Supplier Dues: ${fmtRsFromPaise(totalUnpaidDuePaise)}`
             : !canCost
             ? '- Supplier invoice rupee totals & dues are hidden (requires View Cost Price permission).'
             : '',
@@ -1131,6 +1349,8 @@ export async function handleSuppliersPurchasesAndCredits(
             ? suppliers.map(
                   (s: any) =>
                       `- ${s.supplier}: ${s.invoiceCount} bills (Last ${s.lastInvoiceDate || 'N/A'})${
+                          s.paymentTerms ? ` · Terms: ${s.paymentTerms}` : ''
+                      }${s.leadTimeDays != null ? ` · Lead ${s.leadTimeDays}d` : ''}${s.moq != null ? ` · MOQ ${s.moq}` : ''}${
                           canCost ? ` · Purchased ${fmtRsFromPaise(s.totalPurchasedPaise)}, Paid ${fmtRsFromPaise(s.paidPaise)}, Due ${fmtRsFromPaise(s.duePaise)}` : ''
                       }`
               )
@@ -1161,10 +1381,10 @@ export async function handleSuppliersPurchasesAndCredits(
         text: lines.join('\n'),
         structured: {
             syncedFromUpdatedBuild: true,
-            syncedAt: overview.syncedAt,
+            syncedAt: overview?.syncedAt || null,
             suppliers,
             recentPurchases: purchases,
-            expensesSummary: ops.expensesSummary,
+            expensesSummary: ops?.expensesSummary || null,
             activeCreditNotes: creditNotes,
         },
     };

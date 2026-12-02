@@ -214,7 +214,7 @@ export const Products: React.FC = () => {
             }
             hasLoadedProducts.current = true;
 
-            if (typeof window !== 'undefined' && window.location.hash.includes('from=manager') && user?.id) {
+            if (typeof window !== 'undefined' && window.location?.hash?.includes('from=manager') && user?.id) {
                 const draftKey = `manager-new-product-draft-v1:${user.id}`;
                 const rawDraft = localStorage.getItem(draftKey);
                 if (rawDraft) {
@@ -1458,6 +1458,12 @@ export const Products: React.FC = () => {
                                                 value={variant.styleRef}
                                                 onChange={(e) => updateVariantField(variant.id, 'styleRef', e.target.value)}
                                                 placeholder="e.g. 700 / Premium"
+                                            />
+                                            <Input
+                                                label="Color"
+                                                value={variant.color}
+                                                onChange={(e) => updateVariantField(variant.id, 'color', e.target.value)}
+                                                placeholder="e.g. Color, White, Black, Khaki"
                                             />
                                         </div>
                                     </>

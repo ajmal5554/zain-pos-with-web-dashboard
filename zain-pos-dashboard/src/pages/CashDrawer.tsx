@@ -275,11 +275,24 @@ export default function CashDrawerPage() {
             {/* Top 4 Stat Cards — Mirrors Desktop POS Order & Labels */}
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <StatCard
-                    title={summary?.isPreviousDayUnclosed ? 'Opening Float' : "Yesterday's Float"}
+                    title={
+                        summary?.isPreviousDayUnclosed ||
+                        (summary?.register &&
+                            summary.yesterdayClosingActual != null &&
+                            Math.abs(summary.openingFloat - summary.yesterdayClosingActual) >= 0.01)
+                            ? 'Opening Float'
+                            : "Yesterday's Float"
+                    }
                     value={fmtExact(summary?.openingFloat ?? 0)}
-                    subtitle={summary?.floatSourceDate
-                        ? `Carried from ${fmtDateStr(summary.floatSourceDate)}`
-                        : 'Initial till float'}
+                    subtitle={
+                        summary?.register &&
+                        summary.yesterdayClosingActual != null &&
+                        Math.abs(summary.openingFloat - summary.yesterdayClosingActual) >= 0.01
+                            ? `Adjusted (Prior close ${fmtExact(summary.yesterdayClosingActual)})`
+                            : summary?.floatSourceDate
+                                ? `Carried from ${fmtDateStr(summary.floatSourceDate)}`
+                                : 'Initial till float'
+                    }
                     icon={<Wallet className="h-4 w-4" />}
                     loading={loading}
                 />

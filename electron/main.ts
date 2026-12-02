@@ -29,7 +29,7 @@ import {prepareStockCosts,syncSaleCosts,restoreSaleCosts,getSaleCosts} from './s
 import { prepareAuditStyle, postStockBatch, adjustTrackedStock, getAuditRowStatuses, saveStockEntry } from './stock-conversion.service';
 import { getStockAuditSetup, saveStockAuditSetup } from './stock-audit-setup.service';
 import { saveLabelTemplate } from './label-template.service';
-import { receivePurchase, payPurchase, listPurchases, purchaseDetail, purchaseItems } from './purchases.service';
+import { receivePurchase, payPurchase, listPurchases, purchaseDetail, purchaseItems, listSuppliers, upsertSupplier } from './purchases.service';
 import { adjustPurchase, refundPurchase } from './purchase-adjustments.service';
 import {createExpense,actOnExpense,listExpenses,expenseDetail,exportExpenses} from './expenses.service';
 import {
@@ -1613,8 +1613,12 @@ app.whenReady().then(async () => {
         const urlSetting = await prisma.setting.findUnique({ where: { key: 'CLOUD_API_URL' } });
         if (urlSetting && urlSetting.value) {
             cloudSync.setApiUrl(urlSetting.value);
+            const bootGuard = isCloudDataUploadBlocked(urlSetting.value);
+            cloudSync.setUploadBlocked(bootGuard.blocked, bootGuard.reason);
             if (process.env.ZAIN_POS_DEMO_MODE === '1') {
                 console.log('Demo mode: cloud sync is disabled; sample data stays in the demo database.');
+            } else if (bootGuard.blocked) {
+                console.log(`🛡️ ${bootGuard.reason}`);
             } else {
                 console.log('✅ Cloud API URL loaded:', urlSetting.value);
             }
@@ -1690,6 +1694,9 @@ app.on('window-all-closed', async () => {
     }
 
     if (process.platform !== 'darwin') {
+        // Wait briefly for in-flight realtime/cash-drawer sync before disconnecting
+        await cloudSync.flushPendingOnClose(2500).catch(() => {});
+
         // Clean up network status service
         cleanupNetworkStatusService();
 
@@ -1789,7 +1796,7 @@ async function syncSalesDelta(batchSize = 500) {
 
         const sales = await prisma.sale.findMany({
             where,
-            include: { items: true, user: true },
+            include: { items: true, payments: true, user: true },
             orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }],
             take: batchSize
         });
@@ -1872,6 +1879,7 @@ async function runCloudSync() {
         const setting = await prisma.setting.findUnique({ where: { key: 'CLOUD_API_URL' } });
         if (!setting || !setting.value) return;
         const guard = isCloudDataUploadBlocked(setting.value);
+        cloudSync.setUploadBlocked(guard.blocked, guard.reason);
         if (guard.blocked) {
             console.log(`🛡️ ${guard.reason}`);
             return;
@@ -1883,7 +1891,7 @@ async function runCloudSync() {
         const result = await cloudSync.verifyAndSync();
         const auditSynced = await syncAuditDelta().catch(() => 0);
 
-        console.log(`Background Cloud Sync Complete:`, result?.message || result, `(audit: ${auditSynced})`);
+        console.log(`Background Cloud Sync Complete:`, 'message' in result ? result.message : result?.error || result, `(audit: ${auditSynced})`);
     } catch (e) {
         console.error('Background Sync Failed:', e);
     }
@@ -2140,6 +2148,12 @@ createSecureIpcHandler(
             } catch {
                 // Non-fatal
             }
+        } else if (key === 'CLOUD_API_URL') {
+            cloudSync.setApiUrl(String(value || ''));
+            const guard = isCloudDataUploadBlocked(String(value || ''));
+            cloudSync.setUploadBlocked(guard.blocked, guard.reason);
+        } else if (key === 'CLOUD_SYNC_SECRET') {
+            await loadCloudSyncSecret();
         }
 
         return { success: true, data: setting };
@@ -2270,7 +2284,11 @@ ipcMain.handle('sales:checkout', async (_event, saleData) => {
                         }]
                     }
                 },
-                include: { items: true, payments: true }
+                include: {
+                    items: true,
+                    payments: true,
+                    user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
+                }
             });
 
             // Process Credit Note Redemptions if applied
@@ -2492,7 +2510,11 @@ ipcMain.handle('sales:updatePayment', async (_event, { saleId, paymentData, user
                 success: true,
                 data: await tx.sale.findUnique({
                     where: { id: saleId },
-                    include: { items: true, payments: true }
+                    include: {
+                        items: true,
+                        payments: true,
+                        user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
+                    }
                 }),
                 auditLog: createdAuditLog
             };
@@ -3074,7 +3096,11 @@ ipcMain.handle('sales:updateSale', async (_event, { saleId, saleData, userId }) 
                 success: true,
                 data: await tx.sale.findUnique({
                     where: { id: saleId },
-                    include: { items: true, payments: true }
+                    include: {
+                        items: true,
+                        payments: true,
+                        user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
+                    }
                 }),
                 auditLog: createdAuditLog
             };
@@ -3526,7 +3552,11 @@ createSecureIpcHandler(
             });
             const fullReplacementSale = replacementSale ? await tx.sale.findUnique({
                 where: { id: replacementSale.id },
-                include: { items: true, payments: true }
+                include: {
+                    items: true,
+                    payments: true,
+                    user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
+                }
             }) : null;
 
             return {
@@ -5491,6 +5521,7 @@ ipcMain.handle('cloud:syncNow', async () => {
         }
 
         cloudSync.setApiUrl(setting.value);
+        cloudSync.setUploadBlocked(false);
         const syncSecret = await loadCloudSyncSecret();
         if (!syncSecret) {
             return { success: false, error: 'Cloud sync secret not configured. Set CLOUD_SYNC_SECRET in Settings or environment.' };
@@ -5533,6 +5564,7 @@ ipcMain.handle('cloud:bulkSyncAll', async (event) => {
         }
 
         cloudSync.setApiUrl(setting.value);
+        cloudSync.setUploadBlocked(false);
         const syncSecret = await loadCloudSyncSecret();
         if (!syncSecret) {
             return { success: false, error: 'Cloud sync secret not configured.' };
@@ -5923,7 +5955,7 @@ ipcMain.handle('register:get-current', async (_event) => {
                 );
 
                 register = { id: newId, date: todayStr, openingFloat, status: 'OPEN', openedAt: new Date().toISOString() };
-                cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer open sync skipped:', err?.message));
+                cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer open sync skipped:', err?.message));
             }
 
             // 4. Get manual transactions for this register
@@ -6025,7 +6057,7 @@ ipcMain.handle('register:add-tx', async (_event, { type, category, amount, note,
                 `SELECT * FROM "CashDrawerTx" WHERE id = ?`, newId
             );
 
-            cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer tx sync skipped:', err?.message));
+            cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer tx sync skipped:', err?.message));
             return { success: true, data: tx[0] };
         } catch (error: any) {
             console.error('register:add-tx error:', error);
@@ -6067,7 +6099,7 @@ ipcMain.handle('register:delete-tx', async (_event, { txId, userId }) => {
             }
 
             await prisma.$executeRawUnsafe(`DELETE FROM "CashDrawerTx" WHERE id = ?`, txId);
-            cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer tx delete sync skipped:', err?.message));
+            cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer tx delete sync skipped:', err?.message));
             return { success: true };
         } catch (error: any) {
             console.error('register:delete-tx error:', error);
@@ -6100,7 +6132,7 @@ ipcMain.handle('register:adjust-opening-float', async (_event, { openingFloat, u
                 `UPDATE "CashRegister" SET "openingFloat" = ? WHERE id = ?`,
                 float, registers[0].id
             );
-            cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer float sync skipped:', err?.message));
+            cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer float sync skipped:', err?.message));
             return { success: true };
         } catch (error: any) {
             console.error('register:adjust-opening-float error:', error);
@@ -6163,7 +6195,7 @@ ipcMain.handle('register:close', async (_event, { actualCashCounted, notes, regi
             const updated: any[] = await prisma.$queryRawUnsafe(
                 `SELECT * FROM "CashRegister" WHERE id = ?`, register.id
             );
-            cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer close sync skipped:', err?.message));
+            cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer close sync skipped:', err?.message));
             return { success: true, data: { register: updated[0], expected, difference } };
         } catch (error: any) {
             console.error('register:close error:', error);
@@ -6206,7 +6238,7 @@ ipcMain.handle('register:reopen', async (_event, { registerId, userId } = {}) =>
                 `SELECT * FROM "CashRegister" WHERE id = ?`, targetId
             );
 
-            cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer reopen sync skipped:', err?.message));
+            cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer reopen sync skipped:', err?.message));
             return { success: true, data: updated[0] };
         } catch (error: any) {
             console.error('register:reopen error:', error);
@@ -6302,7 +6334,7 @@ for(const [channel,handler] of [
         const data=channel==='expenses:create'||channel==='expenses:act'
             ?await withRegisterLock(()=>handler(prisma,args,user)):await handler(prisma,args,user);
         if (channel==='expenses:create'||channel==='expenses:act') {
-            cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer expense sync skipped:', err?.message));
+            cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer expense sync skipped:', err?.message));
         }
         return {success:true,data};
     }catch(error){return {success:false,error:error instanceof Error?error.message:'Expense request failed.'};}
@@ -6386,6 +6418,7 @@ createSecureIpcHandler('manager:syncMobileDirectives', PermissionMiddleware.auth
             return { success: false, error: 'Cloud API URL not configured in Settings.' };
         }
         const guard = isCloudDataUploadBlocked(setting.value);
+        cloudSync.setUploadBlocked(guard.blocked, guard.reason);
         if (guard.blocked) {
             return { success: false, error: guard.reason };
         }
@@ -6466,6 +6499,7 @@ for (const [channel, handler] of [
     ['purchases:receive', receivePurchase], ['purchases:pay', payPurchase],
     ['purchases:adjust', adjustPurchase], ['purchases:refund', refundPurchase],
     ['purchases:list', listPurchases], ['purchases:detail', purchaseDetail], ['purchases:items', purchaseItems],
+    ['purchases:suppliers:list', listSuppliers], ['purchases:suppliers:upsert', upsertSupplier],
 ] as const) {
     createSecureIpcHandler(channel, PermissionMiddleware.manageInventory, async (_event, args: any, user) => {
         try {
@@ -6473,7 +6507,14 @@ for (const [channel, handler] of [
                 ? await withRegisterLock(() => handler(prisma, args, user))
                 : await handler(prisma, args, user);
             if (['purchases:receive','purchases:pay','purchases:refund'].includes(channel)) {
-                cloudSync.syncCashDrawer(10).catch(err => console.warn('Cash drawer purchase sync skipped:', err?.message));
+                cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer purchase sync skipped:', err?.message));
+                cloudSync.syncOperationsToCloud().catch(err => console.warn('Purchase operations sync skipped:', err?.message));
+            }
+            if (channel === 'purchases:suppliers:upsert') {
+                cloudSync.syncOperationsToCloud().catch(err => console.warn('Supplier operations sync skipped:', err?.message));
+            }
+            if (['purchases:receive','purchases:adjust','purchases:refund'].includes(channel)) {
+                debouncedProductSync();
             }
             return { success: true, data };
         }

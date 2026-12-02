@@ -336,16 +336,32 @@ export async function getStoreManagerReport(
                 activeCreditNotes: [],
             };
             if (tables.has('PurchaseInvoice') && tables.has('PurchaseReceiptLine')) {
+                const supplierMetaMap = new Map<string, { paymentTerms?: string | null; leadTimeDays?: number | null; moq?: number | null }>();
+                if (tables.has('Supplier')) {
+                    const sRows: any[] = await tx.$queryRawUnsafe(
+                        `SELECT supplierKey, paymentTerms, leadTimeDays, moq FROM Supplier WHERE isActive = 1`
+                    );
+                    for (const s of sRows) {
+                        supplierMetaMap.set(String(s.supplierKey || ''), {
+                            paymentTerms: s.paymentTerms ?? null,
+                            leadTimeDays: s.leadTimeDays != null ? numberVal(s.leadTimeDays) : null,
+                            moq: s.moq != null ? numberVal(s.moq) : null,
+                        });
+                    }
+                }
                 const lastLines: any[] = await tx.$queryRawUnsafe(
-                    `SELECT prl.variantId, prl.unitCostPaise, pi.supplier, pi.invoiceDate
+                    `SELECT prl.variantId, prl.unitCostPaise, prl.landedTotalPaise, prl.quantity, pi.supplier, pi.invoiceDate
                      FROM PurchaseReceiptLine prl
                      JOIN PurchaseInvoice pi ON pi.id = prl.purchaseId
                      ORDER BY pi.invoiceDate DESC, pi.createdAt DESC`
                 );
                 for (const line of lastLines) {
                     if (!lastPurchaseMap.has(line.variantId)) {
+                        const qty = Math.max(1, numberVal(line.quantity));
+                        const landedTotal = numberVal(line.landedTotalPaise);
+                        const landedUnit = landedTotal > 0 ? Math.round(landedTotal / qty) : numberVal(line.unitCostPaise);
                         lastPurchaseMap.set(line.variantId, {
-                            unitCostPaise: numberVal(line.unitCostPaise),
+                            unitCostPaise: landedUnit,
                             supplier: String(line.supplier || ''),
                         });
                     }
@@ -408,14 +424,20 @@ export async function getStoreManagerReport(
                     }
                 }
                 operationsSummary.suppliers = [...supplierAgg.entries()]
-                    .map(([supplier, agg]) => ({
-                        supplier,
-                        invoiceCount: agg.invoiceCount,
-                        totalPurchasedPaise: costAccess ? agg.totalPurchasedPaise : null,
-                        paidPaise: costAccess ? agg.paidPaise : null,
-                        duePaise: costAccess ? agg.duePaise : null,
-                        lastInvoiceDate: agg.lastInvoiceDate,
-                    }))
+                    .map(([supplier, agg]) => {
+                        const meta = supplierMetaMap.get(supplier.toLowerCase());
+                        return {
+                            supplier,
+                            invoiceCount: agg.invoiceCount,
+                            totalPurchasedPaise: costAccess ? agg.totalPurchasedPaise : null,
+                            paidPaise: costAccess ? agg.paidPaise : null,
+                            duePaise: costAccess ? agg.duePaise : null,
+                            lastInvoiceDate: agg.lastInvoiceDate,
+                            ...(meta?.paymentTerms ? { paymentTerms: meta.paymentTerms } : {}),
+                            ...(meta?.leadTimeDays != null ? { leadTimeDays: meta.leadTimeDays } : {}),
+                            ...(meta?.moq != null ? { moq: meta.moq } : {}),
+                        };
+                    })
                     .sort((a, b) => (b.duePaise ?? b.invoiceCount) - (a.duePaise ?? a.invoiceCount))
                     .slice(0, 40);
             }

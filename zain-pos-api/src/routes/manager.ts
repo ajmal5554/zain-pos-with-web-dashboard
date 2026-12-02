@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../lib/prisma';
 import { authMiddleware, isValidSyncSecret, type AuthRequest } from '../middleware/auth';
 import { requireAnyPermission } from '../lib/rbac';
 import { getShopId } from '../lib/runtime';
@@ -17,7 +17,6 @@ import {
 } from '../services/managerCloud';
 
 const router = Router();
-const prisma = new PrismaClient();
 
 // Sync-secret-protected proxy endpoints so Desktop POS can share Cloud Gemini key without duplicating it
 router.post('/proxy-ask', async (req, res) => {

@@ -82,10 +82,14 @@ export default function DashboardPage() {
         loadDrawer();
         socket.on('cash-drawer:updated', loadDrawer);
         socket.on('sale:batch', loadDrawer);
+        socket.on('sale:voided', loadDrawer);
+        socket.on('sale:updated', loadDrawer);
         return () => {
             active = false;
             socket.off('cash-drawer:updated', loadDrawer);
             socket.off('sale:batch', loadDrawer);
+            socket.off('sale:voided', loadDrawer);
+            socket.off('sale:updated', loadDrawer);
         };
     }, [canViewCashDrawer]);
 
@@ -390,7 +394,12 @@ export default function DashboardPage() {
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
                             <div className="rounded-lg border bg-slate-50/70 p-2.5">
                                 <p className="text-[11px] text-muted-foreground">
-                                    {drawerSummary.isPreviousDayUnclosed ? 'Opening Float' : "Yesterday's Float"}
+                                    {drawerSummary.isPreviousDayUnclosed ||
+                                    (drawerSummary.register &&
+                                        drawerSummary.yesterdayClosingActual != null &&
+                                        Math.abs(drawerSummary.openingFloat - drawerSummary.yesterdayClosingActual) >= 0.01)
+                                        ? 'Opening Float'
+                                        : "Yesterday's Float"}
                                 </p>
                                 <p className="font-bold text-slate-900">₹{drawerSummary.openingFloat.toLocaleString('en-IN')}</p>
                             </div>

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../lib/prisma';
 import { authMiddleware, type AuthRequest } from '../middleware/auth';
 import { requireAnyPermission } from '../lib/rbac';
 import {
@@ -13,7 +13,6 @@ import {
 } from '../lib/cashDrawerMath';
 
 const router = Router();
-const prisma = new PrismaClient();
 
 router.use(authMiddleware);
 router.use(async (req: AuthRequest, res, next) => {
@@ -77,7 +76,7 @@ router.get('/summary', async (_req, res) => {
         let register = await prisma.cashRegister.findFirst({
             where: { status: 'OPEN' },
             include: { transactions: { orderBy: { createdAt: 'desc' } } },
-            orderBy: { openedAt: 'desc' }
+            orderBy: [{ date: 'desc' }, { openedAt: 'desc' }]
         });
 
         let isPreviousDayUnclosed = false;
@@ -89,41 +88,67 @@ router.get('/summary', async (_req, res) => {
                 unclosedRegisterDate = register.date;
             }
         } else {
-            // 2. Otherwise check if today's register is already CLOSED
+            // 2. Otherwise check if today's register is already CLOSED (PostgreSQL NULLS LAST)
             register = await prisma.cashRegister.findFirst({
-                where: { date: todayStr },
+                where: { date: todayStr, status: 'CLOSED' },
                 include: { transactions: { orderBy: { createdAt: 'desc' } } },
-                orderBy: [{ closedAt: 'desc' }, { openedAt: 'desc' }]
+                orderBy: [
+                    { closedAt: { sort: 'desc', nulls: 'last' } },
+                    { openedAt: 'desc' },
+                    { id: 'desc' }
+                ]
             });
         }
 
         const effectiveDateStr = register?.date || todayStr;
 
-        // Fetch most recent prior closed register to surface Yesterday's Float accurately
-        const [lastClosedBefore, totalClosedCount, recentClosed] = await Promise.all([
+        const thirtyDaysAgoStr = getLocalDateStr(
+            new Date(Date.now() - 30 * 24 * 60 * 60 * 1000),
+            SHOP_TZ_OFFSET_MINUTES
+        );
+
+        // Fetch most recent prior closed register (for Yesterday's Float) + deduplicated 30d variance
+        const [lastClosedBefore, totalClosedCount, recentClosedRaw, openDatesRaw] = await Promise.all([
             prisma.cashRegister.findFirst({
                 where: {
                     status: 'CLOSED',
-                    date: { lt: effectiveDateStr }
+                    date: { lt: effectiveDateStr },
+                    closingActual: { not: null }
                 },
-                orderBy: [{ date: 'desc' }, { closedAt: 'desc' }, { openedAt: 'desc' }],
+                orderBy: [
+                    { date: 'desc' },
+                    { closedAt: { sort: 'desc', nulls: 'last' } },
+                    { openedAt: 'desc' }
+                ],
                 select: { id: true, date: true, closingActual: true, closingExpected: true, difference: true }
             }),
             prisma.cashRegister.count({ where: { status: 'CLOSED' } }),
             prisma.cashRegister.findMany({
                 where: {
                     status: 'CLOSED',
-                    date: { gte: getLocalDateStr(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000), SHOP_TZ_OFFSET_MINUTES) }
+                    date: { gte: thirtyDaysAgoStr }
                 },
-                select: { difference: true }
+                orderBy: [
+                    { date: 'desc' },
+                    { closedAt: { sort: 'desc', nulls: 'last' } },
+                    { openedAt: 'desc' },
+                    { id: 'desc' }
+                ],
+                select: { id: true, date: true, difference: true, closedAt: true, openedAt: true }
+            }),
+            prisma.cashRegister.findMany({
+                where: { status: 'OPEN' },
+                select: { date: true }
             })
         ]);
 
-        const netVariance30d = recentClosed.reduce((s, r) => s + Number(r.difference || 0), 0);
+        const openDates = new Set(openDatesRaw.map((r) => r.date));
+        const recentClosed = dedupeLatestClosedPerDate(recentClosedRaw, openDates);
+        const netVariance30d = round2(recentClosed.reduce((s, r) => s + Number(r.difference || 0), 0));
         const shortageCount30d = recentClosed.filter((r) => Number(r.difference || 0) <= -1).length;
 
         const carriedClosingActual = lastClosedBefore?.closingActual != null
-            ? Number(lastClosedBefore.closingActual)
+            ? round2(Number(lastClosedBefore.closingActual))
             : 0;
 
         if (!register) {
@@ -136,13 +161,13 @@ router.get('/summary', async (_req, res) => {
                 openingFloat: carriedClosingActual,
                 isEstimatedFloat: true,
                 floatSourceDate: lastClosedBefore?.date ?? null,
-                yesterdayClosingActual: lastClosedBefore?.closingActual != null ? Number(lastClosedBefore.closingActual) : null,
+                yesterdayClosingActual: lastClosedBefore?.closingActual != null ? round2(Number(lastClosedBefore.closingActual)) : null,
                 grossCashSales: todaySales.grossCashSales,
                 cashRefunds: todaySales.cashRefunds,
                 netCashSales: todaySales.netCashSales,
                 cashIn: 0,
                 cashOut: 0,
-                expectedCash: carriedClosingActual + todaySales.netCashSales,
+                expectedCash: round2(carriedClosingActual + todaySales.netCashSales),
                 isPreviousDayUnclosed: false,
                 unclosedRegisterDate: null,
                 totalClosedCount,
@@ -181,7 +206,7 @@ router.get('/summary', async (_req, res) => {
             openingFloat,
             isEstimatedFloat: false,
             floatSourceDate: lastClosedBefore?.date ?? null,
-            yesterdayClosingActual: lastClosedBefore?.closingActual != null ? Number(lastClosedBefore.closingActual) : null,
+            yesterdayClosingActual: lastClosedBefore?.closingActual != null ? round2(Number(lastClosedBefore.closingActual)) : null,
             grossCashSales: salesData.grossCashSales,
             cashRefunds: salesData.cashRefunds,
             netCashSales: salesData.netCashSales,

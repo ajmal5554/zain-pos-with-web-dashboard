@@ -1,8 +1,6 @@
-import { PrismaClient } from '@prisma/client';
 import webPush from 'web-push';
+import { prisma } from '../lib/prisma';
 import { getIO } from '../socket';
-
-const prisma = new PrismaClient();
 
 const DEFAULT_PUBLIC_VAPID_KEY =
     'BDJxTZeB4JeyjNGNYEVBzMcOL2GbbeqK_zT86JaoH23gqrxVtOJMeVUuroZ_yiL8Ay2t8y1KM6Fm273kNC34XPY';

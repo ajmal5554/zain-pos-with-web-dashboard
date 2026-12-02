@@ -1,10 +1,9 @@
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../lib/prisma';
 import { authMiddleware, type AuthRequest } from '../middleware/auth';
 import { getShopId } from '../lib/runtime';
 
 const router = Router();
-const prisma = new PrismaClient();
 
 router.use(authMiddleware);
 

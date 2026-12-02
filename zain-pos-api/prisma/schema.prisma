@@ -73,24 +73,52 @@ model Product {
 }
 
 model ProductVariant {
-  id           String   @id @default(uuid())
-  productId    String
-  sku          String   @unique
-  barcode      String   @unique
-  size         String?
-  color        String?
-  mrp          Float
-  sellingPrice Float
-  costPrice    Float
-  stock        Int      @default(0)
-  minStock     Int      @default(5)
-  isActive     Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                   String    @id @default(uuid())
+  productId            String
+  sku                  String    @unique
+  barcode              String    @unique
+  size                 String?
+  color                String?
+  mrp                  Float
+  sellingPrice         Float
+  costPrice            Float
+  stock                Int       @default(0)
+  minStock             Int       @default(5)
+  isActive             Boolean   @default(true)
+  isPrepared           Boolean   @default(false) @map("is_prepared")
+  isTracked            Boolean   @default(false) @map("is_tracked")
+  costConfidence       String    @default("CATALOGUE") @map("cost_confidence") // VERIFIED | RECONSTRUCTED | ESTIMATED | UNKNOWN
+  lastSupplierName     String?   @map("last_supplier_name")
+  lastPurchaseUnitCost Float?    @map("last_purchase_unit_cost")
+  lastPurchasedAt      DateTime? @map("last_purchased_at")
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
 
-  product            Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  product            Product                       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  garmentProfile     ProductVariantGarmentProfile?
   saleItems          SaleItem[]
   inventoryMovements InventoryMovement[]
+}
+
+model ProductVariantGarmentProfile {
+  variantId            String   @id @map("variant_id")
+  isPrepared           Boolean  @default(false) @map("is_prepared")
+  brand                String?
+  fabric               String?
+  quality              String?
+  pattern              String?
+  sleeve               String?
+  fit                  String?
+  collar               String?
+  pocket               String?
+  styleRef             String?  @map("style_ref")
+  formattedDescription String?  @map("formatted_description")
+  metadataJson         String?  @map("metadata_json")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@map("product_variant_garment_profiles")
 }
 
 model Customer {
@@ -504,4 +532,99 @@ model ManagerDirective {
   @@index([shopId, status])
   @@index([createdAt])
   @@map("manager_directives")
+}
+
+model Supplier {
+  id           String                   @id @default(uuid())
+  name         String
+  supplierKey  String                   @unique @map("supplier_key")
+  phone        String?
+  gstin        String?
+  paymentTerms String?                  @map("payment_terms")
+  leadTimeDays Int?                     @map("lead_time_days")
+  moq          Int?
+  notes        String?
+  isActive     Boolean                  @default(true) @map("is_active")
+  createdAt    DateTime                 @default(now()) @map("created_at")
+  updatedAt    DateTime                 @updatedAt @map("updated_at")
+  purchases    PurchaseInvoiceSummary[]
+
+  @@map("suppliers")
+}
+
+model PurchaseInvoiceSummary {
+  id            String                @id
+  supplierId    String?               @map("supplier_id")
+  supplier      Supplier?             @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  supplierName  String                @map("supplier_name")
+  invoiceNumber String                @map("invoice_number")
+  invoiceDate   String                @map("invoice_date")
+  batchName     String?               @map("batch_name")
+  discountPaise Int                   @default(0) @map("discount_paise")
+  chargesPaise  Int                   @default(0) @map("charges_paise")
+  totalPaise    Int                   @map("total_paise")
+  paidPaise     Int                   @default(0) @map("paid_paise")
+  duePaise      Int                   @default(0) @map("due_paise")
+  status        String                @default("ACTIVE")
+  lineCount     Int                   @default(0) @map("line_count")
+  totalUnits    Int                   @default(0) @map("total_units")
+  syncedAt      DateTime              @default(now()) @map("synced_at")
+  lines         PurchaseLineSummary[]
+
+  @@index([supplierName])
+  @@index([invoiceDate])
+  @@map("purchase_invoice_summaries")
+}
+
+model PurchaseLineSummary {
+  id                  String                 @id
+  purchaseId          String                 @map("purchase_id")
+  purchase            PurchaseInvoiceSummary @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  variantId           String                 @map("variant_id")
+  productName         String                 @map("product_name")
+  barcode             String
+  size                String?
+  quantity            Int
+  unitCostPaise       Int                    @map("unit_cost_paise")
+  landedTotalPaise    Int                    @map("landed_total_paise")
+  landedUnitCostPaise Int                    @map("landed_unit_cost_paise")
+  sellingPricePaise   Int                    @map("selling_price_paise")
+  mrpPaise            Int                    @map("mrp_paise")
+  hsn                 String?
+
+  @@index([purchaseId])
+  @@index([variantId])
+  @@map("purchase_line_summaries")
+}
+
+model ShopExpenseSummary {
+  id            String   @id
+  expenseDate   String   @map("expense_date")
+  category      String
+  amountPaise   Int      @map("amount_paise")
+  note          String
+  paymentSource String   @map("payment_source")
+  status        String
+  syncedAt      DateTime @default(now()) @map("synced_at")
+
+  @@index([expenseDate])
+  @@index([status])
+  @@map("shop_expense_summaries")
+}
+
+model CreditNoteSummary {
+  id                  String   @id
+  code                String   @unique
+  customerName        String?  @map("customer_name")
+  customerPhoneMasked String?  @map("customer_phone_masked")
+  originalBillNo      String?  @map("original_bill_no")
+  amountPaise         Int      @map("amount_paise")
+  remainingPaise      Int      @map("remaining_paise")
+  reason              String?
+  status              String
+  createdAt           String   @map("created_at")
+  syncedAt            DateTime @default(now()) @map("synced_at")
+
+  @@index([status])
+  @@map("credit_note_summaries")
 }

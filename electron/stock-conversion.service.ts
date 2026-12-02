@@ -188,11 +188,20 @@ export async function saveStockEntry(prisma: any, input: StockEntryInput, user: 
         }
         const mrp = price(row.mrp, 'MRP');
         if (!mrp) throw new Error('MRP must be greater than zero.');
+        const hasSelling = row.sellingPrice !== undefined && row.sellingPrice !== null;
+        const sellingPrice = hasSelling ? price(row.sellingPrice, 'Selling price') : undefined;
+        if (sellingPrice !== undefined && (sellingPrice <= 0 || sellingPrice > mrp)) {
+            throw new Error('Selling price must be greater than zero and cannot exceed MRP.');
+        }
+        const hasTax = row.taxRate !== undefined && row.taxRate !== null;
+        const taxRate = hasTax ? price(row.taxRate, 'Tax rate', 100) : undefined;
         return { sourceRowId, name: string(row.name, 'Item name'), category: string(row.category, 'Category'),
             brand: optionalText(row.brand), size: optionalText(row.size), mrp,
+            ...(sellingPrice !== undefined ? { sellingPrice } : {}),
+            ...(taxRate !== undefined ? { taxRate } : {}),
             quantity: quantity(row.quantity, 'Stock count', true), attributes, ...(Object.keys(attributeLabels).length ? { attributeLabels } : {}) };
     });
-    const mergeMatching = input.mergeMatching === true && !fileHash;
+    const mergeMatching = input.mergeMatching === true;
     const payloadHash = hash({ batchName, fileHash, rows, ...(mergeMatching ? { mergeMatching: true } : {}) });
     await ensureStockConversionSchema(prisma);
     await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "StockEntryBatch" (
@@ -258,7 +267,7 @@ export async function saveStockEntry(prisma: any, input: StockEntryInput, user: 
             const previous = row.sourceRowId ? prepared.get(row.sourceRowId) : null;
             // Reuse identities from the earlier unfinished setup, rather than
             // leaving hidden duplicates or forcing the old wizard on the user.
-            const productData = { name: row.name, categoryId: category.id, taxRate: 5, isActive: true, isSynced: false, updatedAt: now };
+            const productData = { name: row.name, categoryId: category.id, taxRate: row.taxRate ?? 5, isActive: true, isSynced: false, updatedAt: now };
             const styleKey = identity(category.id, row.brand, null, row.mrp, row.attributes);
             const product = mergeMatching && styleProducts.has(styleKey) ? styleProducts.get(styleKey)
                 : await tx.product.create({ data: { ...productData, createdAt: now } });
@@ -266,7 +275,7 @@ export async function saveStockEntry(prisma: any, input: StockEntryInput, user: 
             const variantId = previous?.id || crypto.randomUUID(), barcode = previous?.barcode || await shortCode(tx, new Set(sourceBarcodes));
             const details: Record<string, string | null> = { ...attrs(row.attributes), brand: row.brand };
             const variantData = { productId: product.id, sku: previous?.sku || `ST-${barcode}`, barcode,
-                size: row.size, color: row.attributes.color ?? null, mrp: row.mrp, sellingPrice: row.mrp,
+                size: row.size, color: row.attributes.color ?? null, mrp: row.mrp, sellingPrice: row.sellingPrice ?? row.mrp,
                 costPrice: previous?.costPrice || 0, stock: row.quantity, minStock: 5, isActive: true, isSynced: false, updatedAt: now };
             if (previous) {
                 await tx.productVariant.update({ where: { id: variantId }, data: variantData });

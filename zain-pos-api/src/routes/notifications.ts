@@ -1,12 +1,11 @@
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../lib/prisma';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
 import { notificationService, getPublicVapidKey, isPushConfigured } from '../services/notificationService';
 import { getShopId } from '../lib/runtime';
 import { getIO } from '../socket';
 
 const router = Router();
-const prisma = new PrismaClient();
 
 // Public non-secret VAPID public key so frontend & service worker always match the backend
 router.get('/vapid-public-key', (_req, res) => {

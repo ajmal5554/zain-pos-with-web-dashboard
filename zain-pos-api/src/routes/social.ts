@@ -1,5 +1,5 @@
 import express from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../lib/prisma';
 import { isValidSyncSecret, requireSyncOrJwtAuth } from '../middleware/auth';
 import {
     DEFAULT_SOCIAL_CONFIG,
@@ -15,7 +15,6 @@ import { analyzePhotosAndWriteCaption, testGeminiConnection } from '../services/
 import { reconcileDeletedSocialPosts, sendCommentReply, syncAllPostInsights } from '../services/socialInsights';
 
 const router = express.Router();
-const prisma = new PrismaClient();
 
 function stripDataUrlPrefix(base64OrDataUrl: string): string {
     const raw = String(base64OrDataUrl || '').trim();

@@ -31,6 +31,7 @@ export async function ensurePurchaseSchema(db: any) {
     const work = (async () => {
         await ensureStockConversionSchema(db);
         for (const sql of [
+            `CREATE TABLE IF NOT EXISTS Supplier (id TEXT PRIMARY KEY, name TEXT NOT NULL, supplierKey TEXT NOT NULL UNIQUE, phone TEXT, gstin TEXT, paymentTerms TEXT, leadTimeDays INTEGER, moq INTEGER, notes TEXT, isActive INTEGER NOT NULL DEFAULT 1, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)`,
             `CREATE TABLE IF NOT EXISTS PurchaseInvoice (id TEXT PRIMARY KEY, supplier TEXT NOT NULL, supplierKey TEXT NOT NULL, invoiceNumber TEXT NOT NULL, invoiceKey TEXT NOT NULL, invoiceDate TEXT NOT NULL, batchName TEXT NOT NULL, discountPaise INTEGER NOT NULL, chargesPaise INTEGER NOT NULL, totalPaise INTEGER NOT NULL, createdBy TEXT NOT NULL, createdAt TEXT NOT NULL, UNIQUE(supplierKey, invoiceKey))`,
             `CREATE TABLE IF NOT EXISTS PurchaseReceiptLine (id TEXT PRIMARY KEY, purchaseId TEXT NOT NULL REFERENCES PurchaseInvoice(id), variantId TEXT NOT NULL REFERENCES ProductVariant(id), sourceVariantId TEXT NOT NULL, name TEXT NOT NULL, barcode TEXT NOT NULL, size TEXT, description TEXT, quantity INTEGER NOT NULL, unitCostPaise INTEGER NOT NULL, landedTotalPaise INTEGER NOT NULL, sellingPricePaise INTEGER NOT NULL, mrpPaise INTEGER NOT NULL)`,
             `CREATE TABLE IF NOT EXISTS PurchasePayment (id TEXT PRIMARY KEY, purchaseId TEXT NOT NULL REFERENCES PurchaseInvoice(id), amountPaise INTEGER NOT NULL, mode TEXT NOT NULL, drawerTxId TEXT UNIQUE, createdBy TEXT NOT NULL, createdAt TEXT NOT NULL)`,
@@ -114,6 +115,20 @@ export async function receivePurchase(db: any, input: PurchaseInput, user: any) 
         const existing = await tx.$queryRawUnsafe('SELECT id FROM PurchaseInvoice WHERE supplierKey=? AND invoiceKey=?', supplier.toLowerCase(), invoiceNumber.toLowerCase());
         if (existing.length) throw new Error('This supplier invoice is already recorded. Open it in Purchase history.');
         const id = crypto.randomUUID(), now = new Date().toISOString();
+        await tx.$executeRawUnsafe(
+            `INSERT INTO Supplier (id, name, supplierKey, gstin, isActive, createdAt, updatedAt)
+             VALUES (?, ?, ?, ?, 1, ?, ?)
+             ON CONFLICT(supplierKey) DO UPDATE SET
+               name = excluded.name,
+               gstin = COALESCE(NULLIF(excluded.gstin, ''), Supplier.gstin),
+               updatedAt = excluded.updatedAt`,
+            crypto.randomUUID(),
+            supplier,
+            supplier.toLowerCase(),
+            tax?.supplierGstin || null,
+            now,
+            now
+        );
         await tx.$executeRawUnsafe('INSERT INTO PurchaseInvoice VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', id, supplier, supplier.toLowerCase(), invoiceNumber, invoiceNumber.toLowerCase(), date, batchName, discount, charges, total, user.id, now);
         if(tax)await tx.$executeRawUnsafe('INSERT INTO PurchaseTaxInvoice VALUES (?, ?)',id,JSON.stringify(tax));
         let accumulated = 0, allocated = 0;
@@ -232,4 +247,62 @@ export async function purchaseItems(db: any, input: any, user: any) {
     const search = typeof input?.search === 'string' ? input.search.trim().slice(0, 200) : '';
     if (!search) return [];
     return db.$queryRawUnsafe(`SELECT v.id, p.name, v.barcode, v.size, v.sellingPrice, v.mrp, v.stock, gd.formattedDescription AS description FROM ProductVariant v JOIN Product p ON p.id=v.productId JOIN StockVariantTracking st ON st.variantId=v.id LEFT JOIN ProductVariantGarmentDetail gd ON gd.variantId=v.id WHERE v.isActive=1 AND p.isActive=1 AND v.isPrepared=0 AND instr(lower(p.name || ' ' || v.barcode || ' ' || COALESCE(v.size,'') || ' ' || COALESCE(gd.formattedDescription,'')),lower(?))>0 ORDER BY p.name, v.barcode LIMIT 30`, search);
+}
+
+export async function listSuppliers(db: any, user: any) {
+    authorize(user); await ensurePurchaseSchema(db);
+    return (await db.$queryRawUnsafe(`SELECT * FROM Supplier WHERE isActive = 1 ORDER BY name ASC`)).map(numeric);
+}
+
+export async function upsertSupplier(
+    db: any,
+    input: {
+        name: string;
+        phone?: string | null;
+        gstin?: string | null;
+        paymentTerms?: string | null;
+        leadTimeDays?: number | null;
+        moq?: number | null;
+        notes?: string | null;
+    },
+    user: any
+) {
+    authorize(user); await ensurePurchaseSchema(db);
+    const name = text(input?.name, 'Supplier name', 120);
+    const key = name.toLowerCase();
+    const now = new Date().toISOString();
+    const cleanOpt = (v: unknown, max = 120) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+    const cleanInt = (v: unknown, min: number, max: number) => {
+        if (v === null || v === undefined || v === '') return null;
+        const n = Math.round(Number(v));
+        return Number.isFinite(n) && n >= min && n <= max ? n : null;
+    };
+    const id = crypto.randomUUID();
+    await db.$executeRawUnsafe(
+        `INSERT INTO Supplier (id, name, supplierKey, phone, gstin, paymentTerms, leadTimeDays, moq, notes, isActive, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+         ON CONFLICT(supplierKey) DO UPDATE SET
+           name = excluded.name,
+           phone = excluded.phone,
+           gstin = excluded.gstin,
+           paymentTerms = excluded.paymentTerms,
+           leadTimeDays = excluded.leadTimeDays,
+           moq = excluded.moq,
+           notes = excluded.notes,
+           isActive = 1,
+           updatedAt = excluded.updatedAt`,
+        id,
+        name,
+        key,
+        cleanOpt(input.phone, 40),
+        cleanOpt(input.gstin, 32),
+        cleanOpt(input.paymentTerms, 120),
+        cleanInt(input.leadTimeDays, 0, 180),
+        cleanInt(input.moq, 1, 100000),
+        cleanOpt(input.notes, 400),
+        now,
+        now
+    );
+    const rows = await db.$queryRawUnsafe(`SELECT * FROM Supplier WHERE supplierKey = ?`, key);
+    return numeric(rows[0]);
 }

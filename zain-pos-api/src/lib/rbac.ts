@@ -1,8 +1,7 @@
 import { Response } from 'express';
-import { PrismaClient, User } from '@prisma/client';
+import { User } from '@prisma/client';
+import { prisma } from './prisma';
 import { type AuthRequest } from '../middleware/auth';
-
-const prisma = new PrismaClient();
 
 export async function getAuthActor(req: AuthRequest): Promise<User | null> {
     if (!req.userId) return null;

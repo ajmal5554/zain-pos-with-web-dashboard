@@ -22,7 +22,7 @@ import managerRoutes from './routes/manager';
 import mcpRoutes from './routes/mcp';
 import { oauthRouter, wellKnownRouter } from './routes/oauth';
 import { ensureLocalDefaults } from './bootstrap';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from './lib/prisma';
 import { processDueSocialPosts } from './services/socialPublisher';
 import { syncAllPostInsights } from './services/socialInsights';
 
@@ -77,7 +77,7 @@ app.use('/.well-known', wellKnownRouter);
 app.use('/oauth', oauthRouter);
 app.use('/mcp', mcpRoutes);
 
-const socialSchedulerPrisma = new PrismaClient();
+const socialSchedulerPrisma = prisma;
 let lastInsightsSyncMs = 0;
 setInterval(() => {
     processDueSocialPosts(socialSchedulerPrisma).catch((err) =>

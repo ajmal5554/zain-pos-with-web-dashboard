@@ -15,6 +15,7 @@ import ActivityPage from './pages/Activity';
 import ProductsPage from './pages/Products';
 import CustomersPage from './pages/Customers';
 import ForecastingPage from './pages/Forecasting';
+import StoreManagerPage from './pages/StoreManager';
 import UsersPage from './pages/Users';
 import PermissionsPage from './pages/Permissions';
 import SettingsPage from './pages/Settings';
@@ -192,6 +193,16 @@ function AppRoutes() {
           <PrivateRoute routePath="/forecasting">
             <DashboardLayout>
               <ForecastingPage />
+            </DashboardLayout>
+          </PrivateRoute>
+        }
+      />
+      <Route
+        path="/manager"
+        element={
+          <PrivateRoute routePath="/manager">
+            <DashboardLayout>
+              <StoreManagerPage />
             </DashboardLayout>
           </PrivateRoute>
         }

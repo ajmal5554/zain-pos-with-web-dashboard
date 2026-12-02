@@ -1,11 +1,12 @@
 import express from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../lib/prisma';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { getShopId } from '../lib/runtime';
+import { computeSaleCashPaid, round2 } from '../lib/cashDrawerMath';
+import { maskPhone } from '../services/mcpHelpers';
 
 const router = express.Router();
-const prisma = new PrismaClient();
 
 function requireSyncAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
     const configuredSecret = process.env.CLOUD_SYNC_SECRET;
@@ -56,6 +57,10 @@ const handleSyncStatus = async (_req: express.Request, res: express.Response) =>
         return res.json({
             success: true,
             timestamp: new Date().toISOString(),
+            capabilities: {
+                catalogueMetadataVersion: 1,
+                operationsSyncVersion: 1,
+            },
             sales: {
                 count: salesCount,
                 latest: latestSale
@@ -83,8 +88,8 @@ const handleSyncStatus = async (_req: express.Request, res: express.Response) =>
 router.get('/status', handleSyncStatus);
 router.post('/status', handleSyncStatus);
 
-// Fast batch verification: POS sends candidate list of { id, billNo, status, updatedAt }
-// Cloud checks which are missing or have a status mismatch (e.g., voided offline)
+// Fast batch verification: POS sends candidate list of { id, billNo, status, updatedAt, grandTotal?, paymentMethod?, cashPaid? }
+// Cloud checks which are missing or have status / total / payment mismatches (e.g., voided or edited offline)
 router.post('/verify-sales', async (req, res) => {
     try {
         const { sales } = req.body;
@@ -95,7 +100,16 @@ router.post('/verify-sales', async (req, res) => {
         const ids = sales.map((s: any) => s.id).filter(Boolean);
         const existingSales = await prisma.sale.findMany({
             where: { id: { in: ids } },
-            select: { id: true, status: true, updatedAt: true }
+            select: {
+                id: true,
+                status: true,
+                grandTotal: true,
+                paymentMethod: true,
+                remarks: true,
+                paidAmount: true,
+                updatedAt: true,
+                payments: { select: { paymentMode: true, amount: true } }
+            }
         });
 
         const existingMap = new Map(existingSales.map(s => [s.id, s]));
@@ -106,7 +120,20 @@ router.post('/verify-sales', async (req, res) => {
             const cloudSale = existingMap.get(localSale.id);
             if (!cloudSale) {
                 missingIds.push(localSale.id);
-            } else if (cloudSale.status !== localSale.status) {
+                continue;
+            }
+            const statusMismatch = cloudSale.status !== localSale.status;
+            const totalMismatch =
+                localSale.grandTotal !== undefined &&
+                Math.abs(round2(cloudSale.grandTotal) - round2(Number(localSale.grandTotal))) > 0.01;
+            const methodMismatch =
+                localSale.paymentMethod !== undefined &&
+                String(cloudSale.paymentMethod || '') !== String(localSale.paymentMethod || '');
+            const cashMismatch =
+                localSale.cashPaid !== undefined &&
+                Math.abs(computeSaleCashPaid(cloudSale) - round2(Number(localSale.cashPaid))) > 0.01;
+
+            if (statusMismatch || totalMismatch || methodMismatch || cashMismatch) {
                 statusMismatchIds.push(localSale.id);
             }
         }
@@ -259,20 +286,36 @@ router.post('/sales', async (req, res) => {
         // ---------------------------------------------------------
 
         // First, load existing statuses from DB to detect what actually changed BEFORE the upsert loop
-        const saleIds = sales.map((s: any) => s.id);
+        const saleIds = sales.map((s: any) => s.id).filter(Boolean);
         const existingSales = await prisma.sale.findMany({
             where: { id: { in: saleIds } },
-            select: { id: true, status: true, grandTotal: true, paymentMethod: true }
+            select: {
+                id: true,
+                status: true,
+                grandTotal: true,
+                paymentMethod: true,
+                remarks: true,
+                paidAmount: true,
+                payments: { select: { paymentMode: true, amount: true } }
+            }
         });
         const existingSalesMap = new Map(existingSales.map(s => [s.id, s]));
 
+        const syncedSales: any[] = [];
+        const syncedIds: string[] = [];
+        const failedSales: Array<{ id: string; billNo?: string; error: string }> = [];
+
         for (const sale of sales) {
+          try {
+            if (!sale?.id) {
+                throw new Error('Sale missing id');
+            }
+
             // 1. Sync User first (to satisfy FK)
             let finalUserId = sale.userId;
 
             if (sale.user) {
                 try {
-                    // Start by trying to ensure the user exists with the SAME ID as desktop
                     const existingSyncedUser = await prisma.user.findUnique({
                         where: { username: sale.user.username }
                     });
@@ -289,9 +332,9 @@ router.post('/sales', async (req, res) => {
                     } else {
                         syncedUser = await prisma.user.create({
                             data: {
-                                id: sale.user.id, // Try to force ID
+                                id: sale.user.id,
                                 username: sale.user.username,
-                                password: sale.user.password,
+                                password: sale.user.password || '$2a$10$syncplaceholderhash000000000000000000000000000',
                                 name: sale.user.name,
                                 role: sale.user.role,
                                 isActive: sale.user.isActive
@@ -307,12 +350,11 @@ router.post('/sales', async (req, res) => {
             }
 
             // Verify if finalUserId exists, if not, fallback to any Admin
-            const userExists = await prisma.user.findUnique({ where: { id: finalUserId } });
+            const userExists = finalUserId ? await prisma.user.findUnique({ where: { id: finalUserId } }) : null;
             if (!userExists) {
                 console.warn(`User ID ${finalUserId} not found for sale ${sale.billNo}. Assigning to fallback Admin.`);
                 let admin = await prisma.user.findFirst({ where: { role: 'ADMIN' } });
                 if (!admin) {
-                    // Create a default admin if absolutely no users exist
                     admin = await prisma.user.create({
                         data: {
                             username: 'admin',
@@ -326,7 +368,24 @@ router.post('/sales', async (req, res) => {
                 finalUserId = admin.id;
             }
 
-            // 2. Sync Sale
+            // Free unique billNo if an earlier orphan/replaced record holds the same billNo under a different id
+            if (sale.billNo !== undefined && sale.billNo !== null) {
+                const conflictByBillNo = await prisma.sale.findUnique({
+                    where: { billNo: String(sale.billNo) },
+                    select: { id: true }
+                });
+                if (conflictByBillNo && conflictByBillNo.id !== sale.id) {
+                    await prisma.sale.update({
+                        where: { id: conflictByBillNo.id },
+                        data: { billNo: `${String(sale.billNo)}__replaced_${conflictByBillNo.id.slice(0, 8)}` }
+                    });
+                }
+            }
+
+            const hasItems = Array.isArray(sale.items);
+            const hasPayments = Array.isArray(sale.payments);
+
+            // 2. Sync Sale (preserve existing items/payments if payload omitted them)
             await prisma.sale.upsert({
                 where: { id: sale.id },
                 update: {
@@ -346,17 +405,13 @@ router.post('/sales', async (req, res) => {
                     changeAmount: sale.changeAmount ?? 0,
                     status: sale.status ?? 'COMPLETED',
                     remarks: sale.remarks ?? null,
-                    isHistorical: sale.isHistorical ?? true,
+                    isHistorical: Boolean(sale.isHistorical),
                     importedFrom: sale.importedFrom ?? null,
                     actualSaleDate: asDate(sale.actualSaleDate) ?? null,
                     createdAt: asDate(sale.createdAt) ?? new Date(),
                     updatedAt: asDate(sale.updatedAt) ?? new Date(),
-                    items: {
-                        deleteMany: {}
-                    },
-                    payments: {
-                        deleteMany: {}
-                    }
+                    ...(hasItems ? { items: { deleteMany: {} } } : {}),
+                    ...(hasPayments ? { payments: { deleteMany: {} } } : {})
                 },
                 create: {
                     id: sale.id,
@@ -376,7 +431,7 @@ router.post('/sales', async (req, res) => {
                     paymentMethod: sale.paymentMethod ?? 'CASH',
                     status: sale.status ?? 'COMPLETED',
                     remarks: sale.remarks ?? null,
-                    isHistorical: sale.isHistorical ?? true,
+                    isHistorical: Boolean(sale.isHistorical),
                     importedFrom: sale.importedFrom ?? null,
                     actualSaleDate: asDate(sale.actualSaleDate) ?? null,
                     createdAt: asDate(sale.createdAt) ?? new Date(),
@@ -390,7 +445,7 @@ router.post('/sales', async (req, res) => {
                 }
             });
 
-            if (Array.isArray(sale.items) && sale.items.length > 0) {
+            if (hasItems && sale.items.length > 0) {
                 await prisma.saleItem.createMany({
                     data: sale.items.map((item: any) => ({
                         id: item.id,
@@ -406,11 +461,12 @@ router.post('/sales', async (req, res) => {
                         taxAmount: item.taxAmount ?? 0,
                         total: item.total ?? 0,
                         createdAt: asDate(item.createdAt) ?? asDate(sale.createdAt) ?? new Date()
-                    }))
+                    })),
+                    skipDuplicates: true
                 });
             }
 
-            if (Array.isArray(sale.payments) && sale.payments.length > 0) {
+            if (hasPayments && sale.payments.length > 0) {
                 await prisma.invoicePayment.createMany({
                     data: sale.payments.map((payment: any) => ({
                         id: payment.id,
@@ -418,9 +474,30 @@ router.post('/sales', async (req, res) => {
                         paymentMode: payment.paymentMode,
                         amount: payment.amount ?? 0,
                         createdAt: asDate(payment.createdAt) ?? asDate(sale.createdAt) ?? new Date()
-                    }))
+                    })),
+                    skipDuplicates: true
                 });
             }
+
+            syncedSales.push(sale);
+            syncedIds.push(sale.id);
+          } catch (saleErr: any) {
+            console.error(`Failed syncing individual sale ${sale?.billNo || sale?.id}:`, saleErr?.message || saleErr);
+            failedSales.push({
+                id: String(sale?.id || 'unknown'),
+                billNo: sale?.billNo ? String(sale.billNo) : undefined,
+                error: saleErr?.message || 'Sale upsert failed'
+            });
+          }
+        }
+
+        if (sales.length > 0 && syncedIds.length === 0) {
+            return res.status(500).json({
+                success: false,
+                error: failedSales[0]?.error || 'All sales in batch failed to sync',
+                syncedIds: [],
+                failed: failedSales
+            });
         }
 
         // Separate into new sales, status-changed voids, and updated completed sales
@@ -430,7 +507,7 @@ router.post('/sales', async (req, res) => {
         // 24 hour window to prevent timezone/clock-drift issues from blocking real-time notifications
         const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-        for (const sale of sales) {
+        for (const sale of syncedSales) {
             const prevSale = existingSalesMap.get(sale.id);
             const isNew = !prevSale;
             
@@ -440,12 +517,16 @@ router.post('/sales', async (req, res) => {
                                 (!prevSale || prevSale.status !== 'VOIDED') &&
                                 new Date(sale.updatedAt || sale.createdAt) > twentyFourHoursAgo;
 
-            // Updated check: was COMPLETED, is still COMPLETED, and grandTotal or paymentMethod changed within 24h
+            const cashChanged = Array.isArray(sale.payments) && prevSale
+                ? Math.abs(computeSaleCashPaid(prevSale) - computeSaleCashPaid(sale)) > 0.01
+                : false;
+
+            // Updated check: was COMPLETED, is still COMPLETED, and grandTotal/paymentMethod/cashPaid changed within 24h
             const isUpdated = prevSale &&
                               !sale.isHistorical &&
                               prevSale.status === 'COMPLETED' &&
                               sale.status === 'COMPLETED' &&
-                              (prevSale.grandTotal !== sale.grandTotal || prevSale.paymentMethod !== sale.paymentMethod) &&
+                              (prevSale.grandTotal !== sale.grandTotal || prevSale.paymentMethod !== sale.paymentMethod || cashChanged) &&
                               new Date(sale.updatedAt || sale.createdAt) > twentyFourHoursAgo;
 
             if (isNew && sale.status === 'COMPLETED' && !sale.isHistorical && new Date(sale.createdAt) > twentyFourHoursAgo) {
@@ -464,7 +545,7 @@ router.post('/sales', async (req, res) => {
             const shopId = getShopId();
 
             // Emit batch update for realtime charts/stats
-            io.to(`shop_${shopId}`).emit('sale:batch', { count: sales.length, sales, timestamp: new Date() });
+            io.to(`shop_${shopId}`).emit('sale:batch', { count: syncedSales.length, sales: syncedSales, timestamp: new Date() });
 
             // Notify for genuinely NEW completed sales only
             for (const sale of newSales) {
@@ -539,12 +620,14 @@ router.post('/sales', async (req, res) => {
         await prisma.auditLog.create({
             data: {
                 action: 'SYNC_SALES',
-                details: `Synced ${sales.length} sales from desktop`,
+                details: failedSales.length > 0
+                    ? `Synced ${syncedIds.length}/${sales.length} sales from desktop (${failedSales.length} failed)`
+                    : `Synced ${syncedIds.length} sales from desktop`,
                 userId: null // System action
             }
         });
 
-        res.json({ success: true, count: sales.length });
+        res.json({ success: true, count: syncedIds.length, syncedIds, failed: failedSales });
     } catch (error: any) {
         console.error('Sync error:', error);
         res.status(500).json({ error: error.message });
@@ -864,6 +947,14 @@ router.post('/inventory', async (req, res) => {
                     });
                 }
 
+                const validConfidence = ['VERIFIED', 'RECONSTRUCTED', 'ESTIMATED', 'CATALOGUE', 'FIFO_LOT', 'LAST_PURCHASE', 'UNKNOWN'];
+                const costConfidence =
+                    typeof v.costConfidence === 'string' && validConfidence.includes(v.costConfidence.toUpperCase())
+                        ? v.costConfidence.toUpperCase()
+                        : Number(v.costPrice || 0) > 0
+                        ? 'CATALOGUE'
+                        : 'UNKNOWN';
+
                 await prisma.productVariant.upsert({
                     where: { id: v.id },
                     update: {
@@ -877,7 +968,15 @@ router.post('/inventory', async (req, res) => {
                         color: v.color,
                         costPrice: v.costPrice,
                         minStock: v.minStock ?? 5,
-                        isActive: v.isActive // Respect Desktop status
+                        isActive: v.isActive, // Respect Desktop status
+                        ...(typeof v.isPrepared === 'boolean' ? { isPrepared: v.isPrepared } : {}),
+                        ...(typeof v.isTracked === 'boolean' ? { isTracked: v.isTracked } : {}),
+                        ...(typeof v.costConfidence === 'string' ? { costConfidence } : {}),
+                        ...(v.lastSupplierName !== undefined ? { lastSupplierName: v.lastSupplierName || null } : {}),
+                        ...(v.lastPurchaseUnitCost !== undefined
+                            ? { lastPurchaseUnitCost: Number(v.lastPurchaseUnitCost) || null }
+                            : {}),
+                        ...(v.lastPurchasedAt ? { lastPurchasedAt: asDate(v.lastPurchasedAt) ?? null } : {}),
                     },
                     create: {
                         id: v.id,
@@ -891,9 +990,61 @@ router.post('/inventory', async (req, res) => {
                         costPrice: v.costPrice || 0,
                         stock: v.stock,
                         minStock: v.minStock ?? 5,
-                        isActive: v.isActive ?? true
+                        isActive: v.isActive ?? true,
+                        isPrepared: Boolean(v.isPrepared),
+                        isTracked: Boolean(v.isTracked),
+                        costConfidence,
+                        lastSupplierName: v.lastSupplierName || null,
+                        lastPurchaseUnitCost: v.lastPurchaseUnitCost != null ? Number(v.lastPurchaseUnitCost) || null : null,
+                        lastPurchasedAt: asDate(v.lastPurchasedAt) ?? null,
                     }
                 });
+
+                const hasGarmentMeta =
+                    typeof v.isPrepared === 'boolean' ||
+                    ['brand', 'fabric', 'quality', 'pattern', 'sleeve', 'fit', 'collar', 'pocket', 'styleRef', 'formattedDescription', 'metadata'].some(
+                        (k) => v[k] !== undefined && v[k] !== null && v[k] !== ''
+                    );
+                if (hasGarmentMeta && prisma.productVariantGarmentProfile) {
+                    const metaJson =
+                        v.metadata == null
+                            ? null
+                            : typeof v.metadata === 'string'
+                            ? v.metadata
+                            : JSON.stringify(v.metadata);
+                    await prisma.productVariantGarmentProfile.upsert({
+                        where: { variantId: v.id },
+                        update: {
+                            isPrepared: Boolean(v.isPrepared),
+                            brand: v.brand ?? null,
+                            fabric: v.fabric ?? null,
+                            quality: v.quality ?? null,
+                            pattern: v.pattern ?? null,
+                            sleeve: v.sleeve ?? null,
+                            fit: v.fit ?? null,
+                            collar: v.collar ?? null,
+                            pocket: v.pocket ?? null,
+                            styleRef: v.styleRef ?? null,
+                            formattedDescription: v.formattedDescription ?? null,
+                            metadataJson: metaJson,
+                        },
+                        create: {
+                            variantId: v.id,
+                            isPrepared: Boolean(v.isPrepared),
+                            brand: v.brand ?? null,
+                            fabric: v.fabric ?? null,
+                            quality: v.quality ?? null,
+                            pattern: v.pattern ?? null,
+                            sleeve: v.sleeve ?? null,
+                            fit: v.fit ?? null,
+                            collar: v.collar ?? null,
+                            pocket: v.pocket ?? null,
+                            styleRef: v.styleRef ?? null,
+                            formattedDescription: v.formattedDescription ?? null,
+                            metadataJson: metaJson,
+                        },
+                    });
+                }
             }
         }
 
@@ -982,7 +1133,12 @@ router.post('/inventory', async (req, res) => {
             }
         });
 
-        res.json({ success: true, count: products.length });
+        const requestedMetaVersion = Number(req.body?.catalogueMetadataVersion || 0);
+        res.json({
+            success: true,
+            count: products.length,
+            ...(requestedMetaVersion >= 1 ? { catalogueMetadataVersion: 1 } : { catalogueMetadataVersion: 1 }),
+        });
     } catch (error: any) {
         console.error('Inventory sync error:', error);
         res.status(500).json({ error: error.message });
@@ -1075,8 +1231,12 @@ router.post('/exchanges', async (req, res) => {
 
             const isNewExchange = !existingExchangeIds.has(exchange.id);
 
-            await prisma.exchangeItem.deleteMany({ where: { exchangeId: exchange.id } });
-            await prisma.exchangePayment.deleteMany({ where: { exchangeId: exchange.id } });
+            if (Array.isArray(exchange.items)) {
+                await prisma.exchangeItem.deleteMany({ where: { exchangeId: exchange.id } });
+            }
+            if (Array.isArray(exchange.payments)) {
+                await prisma.exchangePayment.deleteMany({ where: { exchangeId: exchange.id } });
+            }
             await prisma.exchange.upsert({
                 where: { id: exchange.id },
                 update: {
@@ -1197,8 +1357,12 @@ router.post('/refunds', async (req, res) => {
 
             const isNewRefund = !existingRefundIds.has(refund.id);
 
-            await prisma.refundItem.deleteMany({ where: { refundId: refund.id } });
-            await prisma.refundPayment.deleteMany({ where: { refundId: refund.id } });
+            if (Array.isArray(refund.items)) {
+                await prisma.refundItem.deleteMany({ where: { refundId: refund.id } });
+            }
+            if (Array.isArray(refund.payments)) {
+                await prisma.refundPayment.deleteMany({ where: { refundId: refund.id } });
+            }
             await prisma.refund.upsert({
                 where: { id: refund.id },
                 update: {
@@ -1525,9 +1689,20 @@ router.post('/audit', async (req, res) => {
 // Sync cash registers and manual cash drawer transactions from Desktop POS
 router.post('/cash-drawer', async (req, res) => {
     try {
-        const { registers } = req.body;
+        const { registers, openRegisterIds, purgeStaleOpenIds } = req.body;
         if (!Array.isArray(registers)) {
             return res.status(400).json({ error: 'Invalid registers payload' });
+        }
+
+        let purgedCount = 0;
+        if (Array.isArray(purgeStaleOpenIds) && purgeStaleOpenIds.length > 0) {
+            const delResult = await prisma.cashRegister.deleteMany({
+                where: {
+                    id: { in: purgeStaleOpenIds.map(String).filter(Boolean) },
+                    status: 'OPEN'
+                }
+            });
+            purgedCount = delResult.count;
         }
 
         const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -1640,7 +1815,21 @@ router.post('/cash-drawer', async (req, res) => {
             }
         }
 
-        if (registers.length > 0) {
+        // Report any Cloud OPEN registers that are not present in Desktop's authoritative OPEN list
+        let staleOpenIds: string[] = [];
+        if (Array.isArray(openRegisterIds)) {
+            const normalizedOpenIds = openRegisterIds.map(String).filter(Boolean);
+            const extraOpen = await prisma.cashRegister.findMany({
+                where: {
+                    status: 'OPEN',
+                    ...(normalizedOpenIds.length > 0 ? { id: { notIn: normalizedOpenIds } } : {})
+                },
+                select: { id: true }
+            });
+            staleOpenIds = extraOpen.map((r) => r.id);
+        }
+
+        if (registers.length > 0 || purgedCount > 0) {
             try {
                 const { getIO } = require('../socket');
                 const { notificationService } = require('../services/notificationService');
@@ -1649,6 +1838,7 @@ router.post('/cash-drawer', async (req, res) => {
 
                 io.to(`shop_${shopId}`).emit('cash-drawer:updated', {
                     count: registers.length,
+                    purgedCount,
                     latestDate: latestReg?.date,
                     latestStatus: latestReg?.status,
                     timestamp: new Date()
@@ -1679,7 +1869,7 @@ router.post('/cash-drawer', async (req, res) => {
             }
         }
 
-        res.json({ success: true, count: registers.length });
+        res.json({ success: true, count: registers.length, purgedCount, staleOpenIds });
     } catch (error: any) {
         console.error('Cash drawer sync error:', error);
         res.status(500).json({ error: error.message });
@@ -1776,6 +1966,188 @@ router.post('/manager-directives/ack', async (req, res) => {
         res.json({ success: true, updated: results.length });
     } catch (error: any) {
         console.error('Ack manager directives error:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+// Sync structured retail operations: Suppliers, Purchase Invoices + Lines, Categorized Expenses, Masked Credit Notes
+router.post('/operations', async (req, res) => {
+    try {
+        const { suppliers = [], purchases = [], expenses = [], creditNotes = [] } = req.body || {};
+        let supplierCount = 0;
+        let purchaseCount = 0;
+        let expenseCount = 0;
+        let creditCount = 0;
+
+        for (const s of Array.isArray(suppliers) ? suppliers : []) {
+            const name = String(s?.name || '').trim();
+            const key = String(s?.supplierKey || name.toLowerCase()).trim();
+            if (!name || !key) continue;
+            await prisma.supplier.upsert({
+                where: { supplierKey: key },
+                update: {
+                    name,
+                    phone: s.phone ? String(s.phone).slice(0, 40) : null,
+                    gstin: s.gstin ? String(s.gstin).slice(0, 32) : null,
+                    paymentTerms: s.paymentTerms ? String(s.paymentTerms).slice(0, 120) : null,
+                    leadTimeDays: s.leadTimeDays != null ? Math.max(0, Math.round(Number(s.leadTimeDays))) : null,
+                    moq: s.moq != null ? Math.max(1, Math.round(Number(s.moq))) : null,
+                    notes: s.notes ? String(s.notes).slice(0, 400) : null,
+                    isActive: s.isActive !== false,
+                },
+                create: {
+                    ...(s.id ? { id: String(s.id) } : {}),
+                    name,
+                    supplierKey: key,
+                    phone: s.phone ? String(s.phone).slice(0, 40) : null,
+                    gstin: s.gstin ? String(s.gstin).slice(0, 32) : null,
+                    paymentTerms: s.paymentTerms ? String(s.paymentTerms).slice(0, 120) : null,
+                    leadTimeDays: s.leadTimeDays != null ? Math.max(0, Math.round(Number(s.leadTimeDays))) : null,
+                    moq: s.moq != null ? Math.max(1, Math.round(Number(s.moq))) : null,
+                    notes: s.notes ? String(s.notes).slice(0, 400) : null,
+                    isActive: s.isActive !== false,
+                },
+            });
+            supplierCount++;
+        }
+
+        for (const p of Array.isArray(purchases) ? purchases : []) {
+            if (!p?.id || !p?.supplierName) continue;
+            const sKey = String(p.supplierKey || p.supplierName).trim().toLowerCase();
+            const sup = sKey
+                ? await prisma.supplier.upsert({
+                      where: { supplierKey: sKey },
+                      update: { name: String(p.supplierName).trim() },
+                      create: { name: String(p.supplierName).trim(), supplierKey: sKey },
+                  })
+                : null;
+            const lines = Array.isArray(p.lines) ? p.lines : [];
+            await prisma.purchaseInvoiceSummary.upsert({
+                where: { id: String(p.id) },
+                update: {
+                    supplierId: sup?.id || null,
+                    supplierName: String(p.supplierName).trim(),
+                    invoiceNumber: String(p.invoiceNumber || ''),
+                    invoiceDate: String(p.invoiceDate || ''),
+                    batchName: p.batchName ? String(p.batchName) : null,
+                    discountPaise: Math.round(Number(p.discountPaise || 0)),
+                    chargesPaise: Math.round(Number(p.chargesPaise || 0)),
+                    totalPaise: Math.round(Number(p.totalPaise || 0)),
+                    paidPaise: Math.round(Number(p.paidPaise || 0)),
+                    duePaise: Math.max(0, Math.round(Number(p.duePaise || 0))),
+                    status: String(p.status || 'ACTIVE'),
+                    lineCount: Number(p.lineCount ?? lines.length),
+                    totalUnits: Number(p.totalUnits ?? lines.reduce((sum: number, l: any) => sum + Number(l.quantity || 0), 0)),
+                    syncedAt: new Date(),
+                    lines: { deleteMany: {} },
+                },
+                create: {
+                    id: String(p.id),
+                    supplierId: sup?.id || null,
+                    supplierName: String(p.supplierName).trim(),
+                    invoiceNumber: String(p.invoiceNumber || ''),
+                    invoiceDate: String(p.invoiceDate || ''),
+                    batchName: p.batchName ? String(p.batchName) : null,
+                    discountPaise: Math.round(Number(p.discountPaise || 0)),
+                    chargesPaise: Math.round(Number(p.chargesPaise || 0)),
+                    totalPaise: Math.round(Number(p.totalPaise || 0)),
+                    paidPaise: Math.round(Number(p.paidPaise || 0)),
+                    duePaise: Math.max(0, Math.round(Number(p.duePaise || 0))),
+                    status: String(p.status || 'ACTIVE'),
+                    lineCount: Number(p.lineCount ?? lines.length),
+                    totalUnits: Number(p.totalUnits ?? lines.reduce((sum: number, l: any) => sum + Number(l.quantity || 0), 0)),
+                    syncedAt: new Date(),
+                },
+            });
+            if (lines.length > 0) {
+                await prisma.purchaseLineSummary.createMany({
+                    data: lines.map((l: any) => {
+                        const qty = Math.max(1, Math.round(Number(l.quantity || 1)));
+                        const landedTotal = Math.round(Number(l.landedTotalPaise || Number(l.unitCostPaise || 0) * qty));
+                        return {
+                            id: String(l.id),
+                            purchaseId: String(p.id),
+                            variantId: String(l.variantId),
+                            productName: String(l.productName || l.name || 'Item'),
+                            barcode: String(l.barcode || ''),
+                            size: l.size ? String(l.size) : null,
+                            quantity: qty,
+                            unitCostPaise: Math.round(Number(l.unitCostPaise || 0)),
+                            landedTotalPaise: landedTotal,
+                            landedUnitCostPaise: Math.round(landedTotal / qty),
+                            sellingPricePaise: Math.round(Number(l.sellingPricePaise || 0)),
+                            mrpPaise: Math.round(Number(l.mrpPaise || 0)),
+                            hsn: l.hsn ? String(l.hsn) : null,
+                        };
+                    }),
+                });
+            }
+            purchaseCount++;
+        }
+
+        for (const e of Array.isArray(expenses) ? expenses : []) {
+            if (!e?.id) continue;
+            await prisma.shopExpenseSummary.upsert({
+                where: { id: String(e.id) },
+                update: {
+                    expenseDate: String(e.expenseDate || ''),
+                    category: String(e.category || 'OTHER'),
+                    amountPaise: Math.round(Number(e.amountPaise || 0)),
+                    note: String(e.note || '').slice(0, 300),
+                    paymentSource: String(e.paymentSource || 'CASH_DRAWER'),
+                    status: String(e.status || 'ACTIVE'),
+                    syncedAt: new Date(),
+                },
+                create: {
+                    id: String(e.id),
+                    expenseDate: String(e.expenseDate || ''),
+                    category: String(e.category || 'OTHER'),
+                    amountPaise: Math.round(Number(e.amountPaise || 0)),
+                    note: String(e.note || '').slice(0, 300),
+                    paymentSource: String(e.paymentSource || 'CASH_DRAWER'),
+                    status: String(e.status || 'ACTIVE'),
+                    syncedAt: new Date(),
+                },
+            });
+            expenseCount++;
+        }
+
+        for (const cn of Array.isArray(creditNotes) ? creditNotes : []) {
+            if (!cn?.id || !cn?.code) continue;
+            const phoneMasked = cn.customerPhoneMasked ? maskPhone(cn.customerPhoneMasked) : maskPhone(cn.customerPhone);
+            await prisma.creditNoteSummary.upsert({
+                where: { code: String(cn.code) },
+                update: {
+                    customerName: cn.customerName ? String(cn.customerName) : null,
+                    customerPhoneMasked: phoneMasked,
+                    originalBillNo: cn.originalBillNo ? String(cn.originalBillNo) : null,
+                    amountPaise: Math.round(Number(cn.amountPaise || 0)),
+                    remainingPaise: Math.round(Number(cn.remainingPaise || 0)),
+                    reason: cn.reason ? String(cn.reason).slice(0, 200) : null,
+                    status: String(cn.status || 'ACTIVE'),
+                    createdAt: String(cn.createdAt || ''),
+                    syncedAt: new Date(),
+                },
+                create: {
+                    id: String(cn.id),
+                    code: String(cn.code),
+                    customerName: cn.customerName ? String(cn.customerName) : null,
+                    customerPhoneMasked: phoneMasked,
+                    originalBillNo: cn.originalBillNo ? String(cn.originalBillNo) : null,
+                    amountPaise: Math.round(Number(cn.amountPaise || 0)),
+                    remainingPaise: Math.round(Number(cn.remainingPaise || 0)),
+                    reason: cn.reason ? String(cn.reason).slice(0, 200) : null,
+                    status: String(cn.status || 'ACTIVE'),
+                    createdAt: String(cn.createdAt || ''),
+                    syncedAt: new Date(),
+                },
+            });
+            creditCount++;
+        }
+
+        res.json({ success: true, supplierCount, purchaseCount, expenseCount, creditCount });
+    } catch (error: any) {
+        console.error('Operations sync error:', error);
         res.status(500).json({ success: false, error: error.message });
     }
 });

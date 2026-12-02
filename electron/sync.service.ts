@@ -19,15 +19,40 @@ export const setPrismaInstance = (p: any) => {
 
 class CloudSyncService {
     private apiUrl: string = '';
+    private uploadBlocked: boolean = false;
+    private uploadBlockReason: string = '';
     private isSyncing: boolean = false;
-    private isRealtimeSyncing: boolean = false;
+    private realtimeLock: Promise<void> = Promise.resolve();
+    private activeCashDrawerSync: Promise<any> | null = null;
     private pendingCashDrawerSync: number = 0;
     private syncSecret: string = process.env.CLOUD_SYNC_SECRET || '';
     private bulkSyncProgress: { total: number; synced: number; percentage: number } | null = null;
 
+    private withRealtimeLock<T>(fn: () => Promise<T>): Promise<T> {
+        const next = this.realtimeLock.then(fn, fn);
+        this.realtimeLock = next.then(() => undefined, () => undefined);
+        return next;
+    }
+
+    async flushPendingOnClose(timeoutMs = 2500) {
+        const waitAll = Promise.allSettled([
+            this.realtimeLock,
+            this.activeCashDrawerSync || Promise.resolve()
+        ]);
+        await Promise.race([
+            waitAll,
+            new Promise((resolve) => setTimeout(resolve, timeoutMs))
+        ]);
+    }
+
     setApiUrl(url: string) {
         // Demo-mode databases are cloned from a shop/dev database and must stay local.
         this.apiUrl = process.env.ZAIN_POS_DEMO_MODE === '1' ? '' : url;
+    }
+
+    setUploadBlocked(blocked: boolean, reason = '') {
+        this.uploadBlocked = Boolean(blocked);
+        this.uploadBlockReason = blocked ? String(reason || 'Cloud uploads disabled in dev/demo mode.') : '';
     }
 
     setSyncSecret(secret: string) {
@@ -55,9 +80,9 @@ class CloudSyncService {
 
     // Queue a sale for sync (with instant real-time sync)
     async queueSale(sale: any) {
-        if (!prisma) return;
+        if (!prisma || this.uploadBlocked) return;
         try {
-            // Immediately sync in real-time (don't wait for batch)
+            // Immediately sync in real-time (serialized so rapid bills never drop)
             await this.syncSaleRealtime(sale);
         } catch (error) {
             console.error('Failed to sync sale in real-time, queuing offline:', error);
@@ -76,38 +101,36 @@ class CloudSyncService {
         }
     }
 
-    // Real-time sync for immediate upload
+    // Real-time sync for immediate upload (serialized via realtimeLock so concurrent sales never skip)
     async syncSaleRealtime(sale: any) {
-        if (!this.apiUrl || !prisma || this.isRealtimeSyncing) return;
-        this.isRealtimeSyncing = true;
-        
-        try {
-            console.log(`⚡ Real-time syncing sale ${sale.billNo}...`);
-            await axios.post(`${this.apiUrl}/api/sync/sales`, { sales: [sale] }, {
-                headers: this.getSyncHeaders(),
-                timeout: 10000
-            });
+        if (!this.apiUrl || !prisma || this.uploadBlocked) return;
+        return this.withRealtimeLock(async () => {
+            try {
+                console.log(`⚡ Real-time syncing sale ${sale.billNo}...`);
+                await axios.post(`${this.apiUrl}/api/sync/sales`, { sales: [sale] }, {
+                    headers: this.getSyncHeaders(),
+                    timeout: 10000
+                });
 
-            await prisma.sale.update({
-                where: { id: sale.id },
-                data: { 
-                    isSynced: true,
-                    lastSyncedAt: new Date()
-                }
-            });
+                await prisma.sale.update({
+                    where: { id: sale.id },
+                    data: {
+                        isSynced: true,
+                        lastSyncedAt: new Date()
+                    }
+                });
 
-            console.log(`✅ Real-time sync completed for ${sale.billNo}`);
-        } catch (error: any) {
-            console.error('Real-time sale sync failed:', error.message);
-            throw error;
-        } finally {
-            this.isRealtimeSyncing = false;
-        }
+                console.log(`✅ Real-time sync completed for ${sale.billNo}`);
+            } catch (error: any) {
+                console.error('Real-time sale sync failed:', error.message);
+                throw error;
+            }
+        });
     }
 
     // Queue an exchange for sync
     async queueExchange(exchange: any) {
-        if (!prisma) return;
+        if (!prisma || this.uploadBlocked) return;
         try {
             await this.syncExchangeRealtime(exchange);
         } catch (error) {
@@ -128,7 +151,7 @@ class CloudSyncService {
     }
 
     async syncExchangeRealtime(exchange: any) {
-        if (!this.apiUrl || !prisma) return;
+        if (!this.apiUrl || !prisma || this.uploadBlocked) return;
         try {
             console.log(`⚡ Real-time syncing exchange ${exchange.id}...`);
             await axios.post(`${this.apiUrl}/api/sync/exchanges`, { exchanges: [exchange] }, {
@@ -152,7 +175,7 @@ class CloudSyncService {
 
     // Queue a refund for sync
     async queueRefund(refund: any) {
-        if (!prisma) return;
+        if (!prisma || this.uploadBlocked) return;
         try {
             await this.syncRefundRealtime(refund);
         } catch (error) {
@@ -173,7 +196,7 @@ class CloudSyncService {
     }
 
     async syncRefundRealtime(refund: any) {
-        if (!this.apiUrl || !prisma) return;
+        if (!this.apiUrl || !prisma || this.uploadBlocked) return;
         try {
             console.log(`⚡ Real-time syncing refund ${refund.id}...`);
             await axios.post(`${this.apiUrl}/api/sync/refunds`, { refunds: [refund] }, {
@@ -211,7 +234,7 @@ class CloudSyncService {
     }
 
     // Verify candidate sales with cloud
-    async verifySales(sales: { id: string; billNo: string; status: string; updatedAt: any }[]) {
+    async verifySales(sales: { id: string; billNo: string; status: string; updatedAt: any; grandTotal?: number; paymentMethod?: string; cashPaid?: number }[]) {
         if (!this.apiUrl) return null;
         try {
             const res = await axios.post(`${this.apiUrl}/api/sync/verify-sales`, { sales }, {
@@ -238,17 +261,34 @@ class CloudSyncService {
 
             console.log(`Processing ${pending.length} queued offline records...`);
 
-            const sales = pending.filter((i: any) => i.model === 'Sale').map((i: any) => JSON.parse(i.data));
+            const saleQueueRows = pending.filter((i: any) => i.model === 'Sale');
+            const sales = saleQueueRows.map((i: any) => JSON.parse(i.data));
             const exchanges = pending.filter((i: any) => i.model === 'Exchange').map((i: any) => JSON.parse(i.data));
             const refunds = pending.filter((i: any) => i.model === 'Refund').map((i: any) => JSON.parse(i.data));
 
+            const failedQueueIds = new Set<string>();
+
             if (sales.length > 0) {
-                await axios.post(`${this.apiUrl}/api/sync/sales`, { sales }, { headers: this.getSyncHeaders() });
-                const saleIds = sales.map((s: any) => s.id);
-                await prisma.sale.updateMany({
-                    where: { id: { in: saleIds } },
-                    data: { isSynced: true, lastSyncedAt: new Date() }
-                });
+                const saleRes = await axios.post(`${this.apiUrl}/api/sync/sales`, { sales }, { headers: this.getSyncHeaders() });
+                const confirmedIds: string[] = Array.isArray(saleRes.data?.syncedIds)
+                    ? saleRes.data.syncedIds
+                    : sales.map((s: any) => s.id);
+                const confirmedSet = new Set(confirmedIds);
+
+                if (confirmedIds.length > 0) {
+                    await prisma.sale.updateMany({
+                        where: { id: { in: confirmedIds } },
+                        data: { isSynced: true, lastSyncedAt: new Date() }
+                    });
+                }
+                for (const row of saleQueueRows) {
+                    try {
+                        const parsed = JSON.parse(row.data);
+                        if (!confirmedSet.has(parsed?.id)) failedQueueIds.add(row.id);
+                    } catch {
+                        // Keep malformed entry out of infinite loop
+                    }
+                }
             }
 
             if (exchanges.length > 0) {
@@ -269,10 +309,12 @@ class CloudSyncService {
                 });
             }
 
-            const idsToDelete = pending.map((p: any) => p.id);
-            await prisma.syncQueue.deleteMany({
-                where: { id: { in: idsToDelete } }
-            });
+            const idsToDelete = pending.map((p: any) => p.id).filter((id: string) => !failedQueueIds.has(id));
+            if (idsToDelete.length > 0) {
+                await prisma.syncQueue.deleteMany({
+                    where: { id: { in: idsToDelete } }
+                });
+            }
             console.log(`✅ Successfully drained ${idsToDelete.length} offline records.`);
 
             if (this.pendingCashDrawerSync > 0) {
@@ -326,130 +368,191 @@ class CloudSyncService {
             let exchangesCount = 0;
             let refundsCount = 0;
             let cataloguePending = 0;
+            const stepErrors: string[] = [];
 
-            // 3. Delta Sync: Products (only unsynced products or products with updated variant stock)
-            let productCursor: string | undefined;
-            while (true) {
-                const unsyncedProducts = await prisma.product.findMany({
-                    where: {
-                        OR: [{ isSynced: false }, { variants: { some: { isSynced: false } } }],
-                        ...(productCursor ? { id: { gt: productCursor } } : {}),
-                    },
-                    include: { category: true, variants: true },
-                    orderBy: { id: 'asc' },
-                    take: 100,
-                });
-                if (unsyncedProducts.length === 0) break;
-                productCursor = unsyncedProducts[unsyncedProducts.length - 1].id;
-                console.log(`⚡ [Smart Sync] Syncing ${unsyncedProducts.length} unsynced products...`);
-                const inventoryResult = await this.syncInventory(unsyncedProducts, cloudStatus);
-                if (!inventoryResult.success) throw new Error(inventoryResult.error);
-                await acknowledgeCatalogueSync(prisma, inventoryResult.syncedProducts);
-                cataloguePending += inventoryResult.pendingProducts.length;
-                productsCount += inventoryResult.syncedProducts.length;
+            // 3. Delta Sync: Products (isolated so a product failure never blocks sales/cash-drawer sync)
+            try {
+                let productCursor: string | undefined;
+                while (true) {
+                    const unsyncedProducts = await prisma.product.findMany({
+                        where: {
+                            OR: [{ isSynced: false }, { variants: { some: { isSynced: false } } }],
+                            ...(productCursor ? { id: { gt: productCursor } } : {}),
+                        },
+                        include: { category: true, variants: true },
+                        orderBy: { id: 'asc' },
+                        take: 100,
+                    });
+                    if (unsyncedProducts.length === 0) break;
+                    productCursor = unsyncedProducts[unsyncedProducts.length - 1].id;
+                    console.log(`⚡ [Smart Sync] Syncing ${unsyncedProducts.length} unsynced products...`);
+                    const inventoryResult = await this.syncInventory(unsyncedProducts, cloudStatus);
+                    if (!inventoryResult.success) throw new Error(inventoryResult.error);
+                    await acknowledgeCatalogueSync(prisma, inventoryResult.syncedProducts);
+                    cataloguePending += inventoryResult.pendingProducts.length;
+                    productsCount += inventoryResult.syncedProducts.length;
+                }
+            } catch (prodErr: any) {
+                console.warn('⚡ [Smart Sync] Product sync step warning:', prodErr?.message || prodErr);
+                stepErrors.push(prodErr?.message || 'Product sync failed');
             }
 
-            // 4. Delta Sync: Sales & Voids
-            const unsyncedSales = await prisma.sale.findMany({
-                where: { isSynced: false },
-                include: {
-                    items: true,
-                    payments: true,
-                    user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
-                },
-                take: 100,
-                orderBy: { createdAt: 'asc' }
-            });
+            // 4. Delta Sync: Sales & Voids (verifying status, totals, and cash split against cloud)
+            try {
+                const unsyncedSales = await prisma.sale.findMany({
+                    where: { isSynced: false },
+                    include: {
+                        items: true,
+                        payments: true,
+                        user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
+                    },
+                    take: 100,
+                    orderBy: { createdAt: 'asc' }
+                });
 
-            const salesToSyncMap = new Map<string, any>(unsyncedSales.map((s: any) => [s.id, s]));
+                const salesToSyncMap = new Map<string, any>(unsyncedSales.map((s: any) => [s.id, s]));
 
-            // Verify with cloud: inspect recent 50 sales for missing bills or status mismatches (e.g. offline voids)
-            const candidateSales = await prisma.sale.findMany({
-                select: { id: true, billNo: true, status: true, updatedAt: true },
-                orderBy: { createdAt: 'desc' },
-                take: 50
-            });
+                const candidateSalesRaw = await prisma.sale.findMany({
+                    select: {
+                        id: true,
+                        billNo: true,
+                        status: true,
+                        updatedAt: true,
+                        grandTotal: true,
+                        paymentMethod: true,
+                        paidAmount: true,
+                        remarks: true,
+                        payments: { select: { paymentMode: true, amount: true } }
+                    },
+                    orderBy: { createdAt: 'desc' },
+                    take: 50
+                });
 
-            if (candidateSales.length > 0) {
-                const verification = await this.verifySales(candidateSales);
-                if (verification?.success) {
-                    const idsToFetch = [
-                        ...(verification.missingIds || []),
-                        ...(verification.statusMismatchIds || [])
-                    ].filter((id: string) => !salesToSyncMap.has(id));
+                const computeLocalCashPaid = (s: any): number => {
+                    const payments = Array.isArray(s.payments) ? s.payments : [];
+                    if (payments.length > 0) {
+                        return Math.round((payments
+                            .filter((p: any) => String(p.paymentMode || '').toUpperCase() === 'CASH')
+                            .reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0) + Number.EPSILON) * 100) / 100;
+                    }
+                    if (String(s.paymentMethod || '').toUpperCase() !== 'CASH') return 0;
+                    const isReplacement = String(s.remarks || '').includes('Replacement sale for Invoice');
+                    const raw = isReplacement ? Math.max(0, Number(s.paidAmount || 0)) : Number(s.grandTotal || 0);
+                    return Math.round((raw + Number.EPSILON) * 100) / 100;
+                };
 
-                    if (idsToFetch.length > 0) {
-                        console.log(`⚡ [Smart Sync] Cloud verification identified ${idsToFetch.length} missing/mismatched sales.`);
-                        const fullSales = await prisma.sale.findMany({
-                            where: { id: { in: idsToFetch } },
-                            include: {
-                                items: true,
-                                payments: true,
-                                user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
+                const candidateSales = candidateSalesRaw.map((s: any) => ({
+                    id: s.id,
+                    billNo: s.billNo,
+                    status: s.status,
+                    updatedAt: s.updatedAt,
+                    grandTotal: s.grandTotal,
+                    paymentMethod: s.paymentMethod,
+                    cashPaid: computeLocalCashPaid(s)
+                }));
+
+                if (candidateSales.length > 0) {
+                    const verification = await this.verifySales(candidateSales);
+                    if (verification?.success) {
+                        const idsToFetch = [
+                            ...(verification.missingIds || []),
+                            ...(verification.statusMismatchIds || [])
+                        ].filter((id: string) => !salesToSyncMap.has(id));
+
+                        if (idsToFetch.length > 0) {
+                            console.log(`⚡ [Smart Sync] Cloud verification identified ${idsToFetch.length} missing/mismatched sales.`);
+                            const fullSales = await prisma.sale.findMany({
+                                where: { id: { in: idsToFetch } },
+                                include: {
+                                    items: true,
+                                    payments: true,
+                                    user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
+                                }
+                            });
+                            for (const s of fullSales) {
+                                salesToSyncMap.set(s.id, s);
                             }
-                        });
-                        for (const s of fullSales) {
-                            salesToSyncMap.set(s.id, s);
                         }
                     }
                 }
-            }
 
-            const finalSalesToSync = Array.from(salesToSyncMap.values());
-            if (finalSalesToSync.length > 0) {
-                console.log(`⚡ [Smart Sync] Syncing ${finalSalesToSync.length} sales/voids...`);
-                await axios.post(`${this.apiUrl}/api/sync/sales`, { sales: finalSalesToSync }, {
-                    headers: this.getSyncHeaders()
-                });
+                const finalSalesToSync = Array.from(salesToSyncMap.values());
+                if (finalSalesToSync.length > 0) {
+                    console.log(`⚡ [Smart Sync] Syncing ${finalSalesToSync.length} sales/voids...`);
+                    const saleRes = await axios.post(`${this.apiUrl}/api/sync/sales`, { sales: finalSalesToSync }, {
+                        headers: this.getSyncHeaders()
+                    });
 
-                const syncedIds = finalSalesToSync.map((s: any) => s.id);
-                await prisma.sale.updateMany({
-                    where: { id: { in: syncedIds } },
-                    data: { isSynced: true, lastSyncedAt: new Date() }
-                });
-                salesCount += finalSalesToSync.length;
+                    const syncedIds: string[] = Array.isArray(saleRes.data?.syncedIds)
+                        ? saleRes.data.syncedIds
+                        : finalSalesToSync.map((s: any) => s.id);
+
+                    if (syncedIds.length > 0) {
+                        await prisma.sale.updateMany({
+                            where: { id: { in: syncedIds } },
+                            data: { isSynced: true, lastSyncedAt: new Date() }
+                        });
+                        salesCount += syncedIds.length;
+                    }
+                    if (Array.isArray(saleRes.data?.failed) && saleRes.data.failed.length > 0) {
+                        stepErrors.push(`${saleRes.data.failed.length} sale(s) could not be synced`);
+                    }
+                }
+            } catch (saleStepErr: any) {
+                console.warn('⚡ [Smart Sync] Sales sync step warning:', saleStepErr?.message || saleStepErr);
+                stepErrors.push(saleStepErr?.message || 'Sales sync failed');
             }
 
             // 5. Delta Sync: Exchanges
-            const unsyncedExchanges = await prisma.exchange.findMany({
-                where: { isSynced: false },
-                include: { items: true, payments: true },
-                take: 50
-            });
-
-            if (unsyncedExchanges.length > 0) {
-                console.log(`⚡ [Smart Sync] Syncing ${unsyncedExchanges.length} exchanges...`);
-                await axios.post(`${this.apiUrl}/api/sync/exchanges`, { exchanges: unsyncedExchanges }, {
-                    headers: this.getSyncHeaders()
+            try {
+                const unsyncedExchanges = await prisma.exchange.findMany({
+                    where: { isSynced: false },
+                    include: { items: true, payments: true },
+                    take: 50
                 });
 
-                const exIds = unsyncedExchanges.map((e: any) => e.id);
-                await prisma.exchange.updateMany({
-                    where: { id: { in: exIds } },
-                    data: { isSynced: true, lastSyncedAt: new Date() }
-                });
-                exchangesCount += unsyncedExchanges.length;
+                if (unsyncedExchanges.length > 0) {
+                    console.log(`⚡ [Smart Sync] Syncing ${unsyncedExchanges.length} exchanges...`);
+                    await axios.post(`${this.apiUrl}/api/sync/exchanges`, { exchanges: unsyncedExchanges }, {
+                        headers: this.getSyncHeaders()
+                    });
+
+                    const exIds = unsyncedExchanges.map((e: any) => e.id);
+                    await prisma.exchange.updateMany({
+                        where: { id: { in: exIds } },
+                        data: { isSynced: true, lastSyncedAt: new Date() }
+                    });
+                    exchangesCount += unsyncedExchanges.length;
+                }
+            } catch (exErr: any) {
+                console.warn('⚡ [Smart Sync] Exchange sync step warning:', exErr?.message || exErr);
+                stepErrors.push(exErr?.message || 'Exchange sync failed');
             }
 
             // 6. Delta Sync: Refunds
-            const unsyncedRefunds = await prisma.refund.findMany({
-                where: { isSynced: false },
-                include: { items: true, payments: true },
-                take: 50
-            });
-
-            if (unsyncedRefunds.length > 0) {
-                console.log(`⚡ [Smart Sync] Syncing ${unsyncedRefunds.length} refunds...`);
-                await axios.post(`${this.apiUrl}/api/sync/refunds`, { refunds: unsyncedRefunds }, {
-                    headers: this.getSyncHeaders()
+            try {
+                const unsyncedRefunds = await prisma.refund.findMany({
+                    where: { isSynced: false },
+                    include: { items: true, payments: true },
+                    take: 50
                 });
 
-                const refIds = unsyncedRefunds.map((r: any) => r.id);
-                await prisma.refund.updateMany({
-                    where: { id: { in: refIds } },
-                    data: { isSynced: true, lastSyncedAt: new Date() }
-                });
-                refundsCount += unsyncedRefunds.length;
+                if (unsyncedRefunds.length > 0) {
+                    console.log(`⚡ [Smart Sync] Syncing ${unsyncedRefunds.length} refunds...`);
+                    await axios.post(`${this.apiUrl}/api/sync/refunds`, { refunds: unsyncedRefunds }, {
+                        headers: this.getSyncHeaders()
+                    });
+
+                    const refIds = unsyncedRefunds.map((r: any) => r.id);
+                    await prisma.refund.updateMany({
+                        where: { id: { in: refIds } },
+                        data: { isSynced: true, lastSyncedAt: new Date() }
+                    });
+                    refundsCount += unsyncedRefunds.length;
+                }
+            } catch (refErr: any) {
+                console.warn('⚡ [Smart Sync] Refund sync step warning:', refErr?.message || refErr);
+                stepErrors.push(refErr?.message || 'Refund sync failed');
             }
 
             // 7. Delta Sync: Cash Registers & Drawer Transactions
@@ -468,11 +571,25 @@ class CloudSyncService {
                 : `Synced: ${salesCount} sales/voids, ${productsCount} products, ${exchangesCount} exchanges, ${refundsCount} refunds.`;
             const message = cataloguePending > 0
                 ? `Sales sync completed. ${cataloguePending} catalogue products remain safely on this PC pending a compatible cloud catalogue update.`
-                : baseMessage;
+                : stepErrors.length > 0
+                    ? `${baseMessage} Warning: ${stepErrors[0]}`
+                    : baseMessage;
 
             console.log(`✅ [Smart Sync] Finished. ${message}`);
+            if (stepErrors.length > 0) {
+                return {
+                    success: false as const,
+                    error: stepErrors[0],
+                    message,
+                    salesSynced: salesCount,
+                    productsSynced: productsCount,
+                    exchangesSynced: exchangesCount,
+                    refundsSynced: refundsCount,
+                    cataloguePending
+                };
+            }
             return {
-                success: true,
+                success: true as const,
                 message,
                 salesSynced: salesCount,
                 productsSynced: productsCount,
@@ -482,7 +599,7 @@ class CloudSyncService {
             };
         } catch (error: any) {
             console.error('[Smart Sync] Error during sync:', error.message);
-            return { success: false, error: error.message };
+            return { success: false as const, error: error.message };
         } finally {
             this.isSyncing = false;
         }
@@ -502,11 +619,104 @@ class CloudSyncService {
         }
     }
 
+    private async enrichVariantsForCloud(products: any[]): Promise<any[]> {
+        if (!prisma || !products.length) return products;
+        try {
+            const tables: any[] = await prisma.$queryRawUnsafe(
+                `SELECT name FROM sqlite_master WHERE type='table' AND name IN ('StockVariantTracking','StockCostLot','PurchaseReceiptLine','PurchaseInvoice')`
+            );
+            const tableSet = new Set(tables.map((t: any) => String(t.name)));
+            const hasTracking = tableSet.has('StockVariantTracking');
+            const hasLots = tableSet.has('StockCostLot');
+            const hasPurchases = tableSet.has('PurchaseReceiptLine') && tableSet.has('PurchaseInvoice');
+            if (!hasTracking && !hasLots && !hasPurchases) return products;
+
+            const variantIds = products.flatMap((p: any) => (p.variants || []).map((v: any) => v.id)).filter(Boolean);
+            if (!variantIds.length) return products;
+
+            const placeholders = variantIds.map(() => '?').join(',');
+            const trackedSet = new Set<string>();
+            if (hasTracking) {
+                const trackedRows: any[] = await prisma.$queryRawUnsafe(
+                    `SELECT variantId FROM StockVariantTracking WHERE variantId IN (${placeholders})`,
+                    ...variantIds
+                );
+                for (const r of trackedRows) trackedSet.add(String(r.variantId));
+            }
+
+            const knownFifoSet = new Set<string>();
+            if (hasLots) {
+                const lotRows: any[] = await prisma.$queryRawUnsafe(
+                    `SELECT variantId, SUM(remainingQuantity) AS remQty, COUNT(CASE WHEN remainingCostPaise IS NULL THEN 1 END) AS unknownLots
+                     FROM StockCostLot WHERE variantId IN (${placeholders}) AND remainingQuantity > 0 GROUP BY variantId`,
+                    ...variantIds
+                );
+                for (const r of lotRows) {
+                    if (Number(r.remQty || 0) > 0 && Number(r.unknownLots || 0) === 0) {
+                        knownFifoSet.add(String(r.variantId));
+                    }
+                }
+            }
+
+            const lastPurchaseMap = new Map<string, { supplier: string; unitCostRupees: number; date: string }>();
+            if (hasPurchases) {
+                const purRows: any[] = await prisma.$queryRawUnsafe(
+                    `SELECT prl.variantId, prl.unitCostPaise, prl.landedTotalPaise, prl.quantity, pi.supplier, pi.invoiceDate
+                     FROM PurchaseReceiptLine prl JOIN PurchaseInvoice pi ON pi.id = prl.purchaseId
+                     WHERE prl.variantId IN (${placeholders})
+                     ORDER BY pi.invoiceDate DESC, pi.createdAt DESC`,
+                    ...variantIds
+                );
+                for (const r of purRows) {
+                    const vid = String(r.variantId);
+                    if (!lastPurchaseMap.has(vid)) {
+                        const qty = Math.max(1, Number(r.quantity || 1));
+                        const landedTotal = Number(r.landedTotalPaise || 0);
+                        const unitPaise = landedTotal > 0 ? Math.round(landedTotal / qty) : Number(r.unitCostPaise || 0);
+                        lastPurchaseMap.set(vid, {
+                            supplier: String(r.supplier || ''),
+                            unitCostRupees: Math.round(unitPaise) / 100,
+                            date: String(r.invoiceDate || ''),
+                        });
+                    }
+                }
+            }
+
+            return products.map((p: any) => ({
+                ...p,
+                variants: (p.variants || []).map((v: any) => {
+                    const lp = lastPurchaseMap.get(v.id);
+                    const hasVerifiedCost = knownFifoSet.has(v.id) || Boolean(lp && lp.unitCostRupees > 0);
+                    const costConfidence = hasVerifiedCost
+                        ? 'VERIFIED'
+                        : Number(v.costPrice || 0) > 0
+                        ? 'ESTIMATED'
+                        : 'UNKNOWN';
+                    return {
+                        ...v,
+                        ...(hasTracking ? { isTracked: trackedSet.has(v.id) } : {}),
+                        costConfidence,
+                        ...(lp
+                            ? {
+                                  lastSupplierName: lp.supplier || null,
+                                  lastPurchaseUnitCost: lp.unitCostRupees,
+                                  lastPurchasedAt: lp.date ? `${lp.date}T00:00:00.000Z` : null,
+                              }
+                            : {}),
+                    };
+                }),
+            }));
+        } catch {
+            return products;
+        }
+    }
+
     async syncInventory(products: any[], knownCloudStatus?: any): Promise<any> {
-        if (!this.apiUrl || !prisma) return { success: false, error: 'Cloud sync is not configured.', syncedProducts: [], pendingProducts: products };
+        if (!this.apiUrl || !prisma || this.uploadBlocked) return { success: false, error: this.uploadBlockReason || 'Cloud sync is not configured.', syncedProducts: [], pendingProducts: products };
         try {
             const cloudStatus = knownCloudStatus === undefined ? await this.getCloudStatus() : knownCloudStatus;
-            const batch = await prepareCatalogueSync(prisma, products, cloudStatus);
+            const enrichedInput = await this.enrichVariantsForCloud(products);
+            const batch = await prepareCatalogueSync(prisma, enrichedInput, cloudStatus);
             if (batch.ready.length > 0) {
                 const response = await axios.post(`${this.apiUrl}/api/sync/inventory`, {
                     products: batch.ready,
@@ -564,8 +774,8 @@ class CloudSyncService {
     }
 
     async syncManagerSnapshotAndDirectives() {
-        if (!this.apiUrl || !prisma || !this.syncSecret) {
-            return { success: false, appliedDirectives: 0, error: 'Sync not configured' };
+        if (!this.apiUrl || !prisma || !this.syncSecret || this.uploadBlocked) {
+            return { success: false, appliedDirectives: 0, error: this.uploadBlockReason || 'Sync not configured' };
         }
 
         let appliedDirectives = 0;
@@ -635,45 +845,229 @@ class CloudSyncService {
             });
         }
 
+        // 3. Push structured retail operations (Suppliers, Purchases, Categorized Expenses, Masked Credit Notes)
+        await this.syncOperationsToCloud().catch((err: any) =>
+            console.warn('Operations sync skipped:', err?.message || err)
+        );
+
         return { success: true, appliedDirectives };
     }
 
-    async syncCashDrawer(limit = 60) {
-        if (!this.apiUrl || !prisma) {
-            this.pendingCashDrawerSync = Math.max(this.pendingCashDrawerSync, limit);
-            return { success: false, error: 'Sync not configured' };
+    async syncOperationsToCloud() {
+        if (!this.apiUrl || !prisma || !this.syncSecret || this.uploadBlocked) {
+            return { success: false, error: this.uploadBlockReason || 'Sync not configured' };
         }
-        try {
-            const registers: any[] = await prisma.$queryRawUnsafe(
-                `SELECT * FROM "CashRegister" ORDER BY date DESC, "openedAt" DESC LIMIT ?`,
-                limit
+        const headers = this.getSyncHeaders();
+        const tables: any[] = await prisma.$queryRawUnsafe(
+            `SELECT name FROM sqlite_master WHERE type='table' AND name IN ('Supplier','PurchaseInvoice','PurchaseReceiptLine','PurchaseAdjustment','PurchasePayment','PurchaseTaxLine','ShopExpense','CreditNote')`
+        );
+        const tableSet = new Set(tables.map((t: any) => String(t.name)));
+        const suppliers = tableSet.has('Supplier')
+            ? await prisma.$queryRawUnsafe(`SELECT * FROM Supplier ORDER BY name ASC LIMIT 200`)
+            : [];
+        let purchases: any[] = [];
+        if (tableSet.has('PurchaseInvoice')) {
+            const adjJoin = tableSet.has('PurchaseAdjustment')
+                ? `COALESCE((SELECT SUM(creditPaise) FROM PurchaseAdjustment WHERE purchaseId=i.id), 0)`
+                : '0';
+            const cancelCheck = tableSet.has('PurchaseAdjustment')
+                ? `CASE WHEN EXISTS(SELECT 1 FROM PurchaseAdjustment WHERE purchaseId=i.id AND kind='CANCEL') THEN 'CANCELLED' ELSE 'ACTIVE' END`
+                : `'ACTIVE'`;
+            const payJoin = tableSet.has('PurchasePayment')
+                ? `COALESCE((SELECT SUM(amountPaise) FROM PurchasePayment WHERE purchaseId=i.id), 0)`
+                : '0';
+            const invRows: any[] = await prisma.$queryRawUnsafe(
+                `SELECT i.*, (${adjJoin}) AS creditPaise, (${payJoin}) AS paidPaise, (${cancelCheck}) AS status
+                 FROM PurchaseInvoice i ORDER BY i.invoiceDate DESC, i.createdAt DESC LIMIT 80`
             );
-            if (!registers.length) return { success: true, count: 0 };
-
-            const payload = await Promise.all(
-                registers.map(async (reg: any) => {
-                    const transactions: any[] = await prisma.$queryRawUnsafe(
-                        `SELECT * FROM "CashDrawerTx" WHERE "registerId" = ? ORDER BY "createdAt" ASC`,
-                        reg.id
-                    );
-                    return { ...reg, transactions };
-                })
-            );
-
-            const chunkSize = 50;
-            for (let i = 0; i < payload.length; i += chunkSize) {
-                const chunk = payload.slice(i, i + chunkSize);
-                await axios.post(`${this.apiUrl}/api/sync/cash-drawer`, { registers: chunk }, {
-                    headers: this.getSyncHeaders(),
-                    timeout: 15000
-                });
+            const invIds = invRows.map((r: any) => r.id);
+            const linesByPurchase = new Map<string, any[]>();
+            if (invIds.length && tableSet.has('PurchaseReceiptLine')) {
+                const placeholders = invIds.map(() => '?').join(',');
+                const hsnCol = tableSet.has('PurchaseTaxLine') ? `, ptl.hsn` : `, NULL AS hsn`;
+                const hsnJoin = tableSet.has('PurchaseTaxLine') ? `LEFT JOIN PurchaseTaxLine ptl ON ptl.lineId = prl.id` : ``;
+                const allLines: any[] = await prisma.$queryRawUnsafe(
+                    `SELECT prl.* ${hsnCol} FROM PurchaseReceiptLine prl ${hsnJoin} WHERE prl.purchaseId IN (${placeholders})`,
+                    ...invIds
+                );
+                for (const l of allLines) {
+                    const pid = String(l.purchaseId);
+                    const arr = linesByPurchase.get(pid) || [];
+                    arr.push({
+                        id: String(l.id),
+                        variantId: String(l.variantId),
+                        productName: String(l.name || 'Item'),
+                        barcode: String(l.barcode || ''),
+                        size: l.size ? String(l.size) : null,
+                        quantity: Number(l.quantity || 0),
+                        unitCostPaise: Number(l.unitCostPaise || 0),
+                        landedTotalPaise: Number(l.landedTotalPaise || 0),
+                        sellingPricePaise: Number(l.sellingPricePaise || 0),
+                        mrpPaise: Number(l.mrpPaise || 0),
+                        hsn: l.hsn ? String(l.hsn) : null,
+                    });
+                    linesByPurchase.set(pid, arr);
+                }
             }
-            this.pendingCashDrawerSync = 0;
-            return { success: true, count: payload.length };
-        } catch (error: any) {
-            this.pendingCashDrawerSync = Math.max(this.pendingCashDrawerSync, limit);
-            console.warn('Cash drawer sync failed (will retry):', error.message);
-            return { success: false, error: error.message };
+            purchases = invRows.map((i: any) => {
+                const netTotal = Math.max(0, Number(i.totalPaise || 0) - Number(i.creditPaise || 0));
+                const paid = Math.max(0, Number(i.paidPaise || 0));
+                const lines = linesByPurchase.get(String(i.id)) || [];
+                return {
+                    id: String(i.id),
+                    supplierName: String(i.supplier || ''),
+                    supplierKey: String(i.supplierKey || ''),
+                    invoiceNumber: String(i.invoiceNumber || ''),
+                    invoiceDate: String(i.invoiceDate || ''),
+                    batchName: i.batchName ? String(i.batchName) : null,
+                    discountPaise: Number(i.discountPaise || 0),
+                    chargesPaise: Number(i.chargesPaise || 0),
+                    totalPaise: netTotal,
+                    paidPaise: paid,
+                    duePaise: Math.max(0, netTotal - paid),
+                    status: String(i.status || 'ACTIVE'),
+                    lineCount: lines.length,
+                    totalUnits: lines.reduce((sum, l) => sum + Number(l.quantity || 0), 0),
+                    lines,
+                };
+            });
+        }
+        const expenses = tableSet.has('ShopExpense')
+            ? (await prisma.$queryRawUnsafe(`SELECT id, expenseDate, category, amountPaise, note, paymentSource, status FROM ShopExpense ORDER BY expenseDate DESC, createdAt DESC LIMIT 120`)).map((e: any) => ({
+                  id: String(e.id),
+                  expenseDate: String(e.expenseDate || ''),
+                  category: String(e.category || 'OTHER'),
+                  amountPaise: Number(e.amountPaise || 0),
+                  note: String(e.note || ''),
+                  paymentSource: String(e.paymentSource || 'CASH_DRAWER'),
+                  status: String(e.status || 'ACTIVE'),
+              }))
+            : [];
+        const creditNotes = tableSet.has('CreditNote')
+            ? (await prisma.$queryRawUnsafe(`SELECT id, code, customerName, customerPhone, originalBillNo, amountPaise, remainingPaise, reason, status, createdAt FROM CreditNote ORDER BY createdAt DESC LIMIT 120`)).map((c: any) => {
+                  const digits = String(c.customerPhone || '').replace(/\D+/g, '');
+                  const customerPhoneMasked = !digits ? null : digits.length < 4 ? '****' : `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
+                  return {
+                      id: String(c.id),
+                      code: String(c.code),
+                      customerName: c.customerName ? String(c.customerName) : null,
+                      customerPhoneMasked,
+                      originalBillNo: c.originalBillNo ? String(c.originalBillNo) : null,
+                      amountPaise: Number(c.amountPaise || 0),
+                      remainingPaise: Number(c.remainingPaise || 0),
+                      reason: c.reason ? String(c.reason) : null,
+                      status: String(c.status || 'ACTIVE'),
+                      createdAt: String(c.createdAt || ''),
+                  };
+              })
+            : [];
+
+        const res = await axios.post(
+            `${this.apiUrl}/api/sync/operations`,
+            { suppliers, purchases, expenses, creditNotes },
+            { headers, timeout: 20000 }
+        );
+        return { success: true, ...(res.data || {}) };
+    }
+
+    async syncCashDrawer(limit = 60) {
+        if (!this.apiUrl || !prisma || this.uploadBlocked) {
+            if (!this.uploadBlocked) {
+                this.pendingCashDrawerSync = Math.max(this.pendingCashDrawerSync, limit);
+            }
+            return { success: false, error: this.uploadBlockReason || 'Sync not configured' };
+        }
+
+        const runSync = async () => {
+            try {
+                // Always include ALL open registers plus latest `limit` registers so stale OPEN shifts never get clipped by LIMIT
+                const openRegisters: any[] = await prisma.$queryRawUnsafe(
+                    `SELECT * FROM "CashRegister" WHERE status = 'OPEN' ORDER BY date DESC, "openedAt" DESC`
+                );
+                const recentRegisters: any[] = await prisma.$queryRawUnsafe(
+                    `SELECT * FROM "CashRegister" ORDER BY date DESC, "openedAt" DESC LIMIT ?`,
+                    limit
+                );
+                const regById = new Map<string, any>();
+                for (const reg of [...openRegisters, ...recentRegisters]) {
+                    if (reg?.id && !regById.has(String(reg.id))) {
+                        regById.set(String(reg.id), reg);
+                    }
+                }
+                const registers = Array.from(regById.values());
+                if (!registers.length) return { success: true, count: 0 };
+
+                const openRegisterIds = openRegisters.map((r: any) => String(r.id)).filter(Boolean);
+
+                const attachTxs = async (list: any[]) =>
+                    Promise.all(
+                        list.map(async (reg: any) => {
+                            const transactions: any[] = await prisma.$queryRawUnsafe(
+                                `SELECT * FROM "CashDrawerTx" WHERE "registerId" = ? ORDER BY "createdAt" ASC`,
+                                reg.id
+                            );
+                            return { ...reg, transactions };
+                        })
+                    );
+
+                const payload = await attachTxs(registers);
+                const chunkSize = 50;
+                let lastStaleOpenIds: string[] = [];
+
+                for (let i = 0; i < payload.length; i += chunkSize) {
+                    const chunk = payload.slice(i, i + chunkSize);
+                    const res = await axios.post(`${this.apiUrl}/api/sync/cash-drawer`, {
+                        registers: chunk,
+                        openRegisterIds
+                    }, {
+                        headers: this.getSyncHeaders(),
+                        timeout: 15000
+                    });
+                    if (Array.isArray(res.data?.staleOpenIds)) {
+                        lastStaleOpenIds = res.data.staleOpenIds.map(String).filter(Boolean);
+                    }
+                }
+
+                // Reconcile any stale Cloud OPEN registers that weren't in openRegisterIds
+                if (lastStaleOpenIds.length > 0) {
+                    const placeholders = lastStaleOpenIds.map(() => '?').join(',');
+                    const localMatches: any[] = await prisma.$queryRawUnsafe(
+                        `SELECT * FROM "CashRegister" WHERE id IN (${placeholders})`,
+                        ...lastStaleOpenIds
+                    );
+                    const localMatchIds = new Set(localMatches.map((r: any) => String(r.id)));
+                    const toUpload = localMatches.length > 0 ? await attachTxs(localMatches) : [];
+                    const purgeStaleOpenIds = lastStaleOpenIds.filter((id) => !localMatchIds.has(id));
+
+                    if (toUpload.length > 0 || purgeStaleOpenIds.length > 0) {
+                        await axios.post(`${this.apiUrl}/api/sync/cash-drawer`, {
+                            registers: toUpload,
+                            openRegisterIds,
+                            purgeStaleOpenIds
+                        }, {
+                            headers: this.getSyncHeaders(),
+                            timeout: 15000
+                        });
+                    }
+                }
+
+                this.pendingCashDrawerSync = 0;
+                return { success: true, count: payload.length };
+            } catch (error: any) {
+                this.pendingCashDrawerSync = Math.max(this.pendingCashDrawerSync, limit);
+                console.warn('Cash drawer sync failed (will retry):', error.message);
+                return { success: false, error: error.message };
+            }
+        };
+
+        const chained = (this.activeCashDrawerSync || Promise.resolve()).then(runSync, runSync);
+        this.activeCashDrawerSync = chained;
+        try {
+            return await chained;
+        } finally {
+            if (this.activeCashDrawerSync === chained) {
+                this.activeCashDrawerSync = null;
+            }
         }
     }
 
