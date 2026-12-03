@@ -1,11 +1,29 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma';
 import { authMiddleware, type AuthRequest } from '../middleware/auth';
+import { requireAnyPermission } from '../lib/rbac';
 import { getShopId } from '../lib/runtime';
 
 const router = Router();
 
 router.use(authMiddleware);
+router.use(async (req: AuthRequest, res, next) => {
+    const actor = await requireAnyPermission(
+        req,
+        res,
+        (u) =>
+            Boolean(
+                u.permManageInventory ||
+                u.permManageProducts ||
+                u.permViewSales ||
+                u.permViewReports ||
+                u.permViewInsights
+            ),
+        'Missing permission to access inventory'
+    );
+    if (!actor) return;
+    return next();
+});
 
 async function getActor(req: AuthRequest) {
     if (!req.userId) return null;
@@ -158,7 +176,16 @@ router.post('/categories', async (req: AuthRequest, res) => {
     }
 });
 
-router.get('/products/manage', async (req, res) => {
+router.get('/products/manage', async (req: AuthRequest, res) => {
+    const actor = await requireAnyPermission(
+        req,
+        res,
+        (u) => Boolean(u.permManageProducts || u.permManageInventory),
+        'Missing permission: manage products or inventory'
+    );
+    if (!actor) return;
+    const canViewCost = actor.role === 'ADMIN' || Boolean(actor.permViewCostPrice);
+
     try {
         const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
 
@@ -183,7 +210,14 @@ router.get('/products/manage', async (req, res) => {
             orderBy: { updatedAt: 'desc' }
         });
 
-        res.json(products);
+        const sanitized = canViewCost
+            ? products
+            : products.map((p) => ({
+                ...p,
+                variants: p.variants.map(({ costPrice: _costPrice, lastPurchaseUnitCost: _lastCost, ...rest }) => rest),
+            }));
+
+        res.json(sanitized);
     } catch (error) {
         console.error('Managed products error:', error);
         res.status(500).json({ error: 'Failed to fetch products' });

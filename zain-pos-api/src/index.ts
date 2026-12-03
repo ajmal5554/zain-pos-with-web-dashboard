@@ -23,10 +23,12 @@ import mcpRoutes from './routes/mcp';
 import { oauthRouter, wellKnownRouter } from './routes/oauth';
 import { ensureLocalDefaults } from './bootstrap';
 import { prisma } from './lib/prisma';
+import { buildCorsOptions, validateStartupSecurityConfig } from './lib/security';
 import { processDueSocialPosts } from './services/socialPublisher';
 import { syncAllPostInsights } from './services/socialInsights';
 
 dotenv.config();
+validateStartupSecurityConfig();
 
 const app = express();
 app.set('trust proxy', 1);
@@ -40,13 +42,15 @@ app.use(helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
     contentSecurityPolicy: false,
 }));
-app.use(cors({
-    origin: process.env.CORS_ORIGIN || '*',
-    credentials: true,
-    allowedHeaders: ['Content-Type', 'Authorization', 'Mcp-Session-Id', 'MCP-Protocol-Version', 'x-sync-secret', 'x-mcp-token'],
-    exposedHeaders: ['Mcp-Session-Id', 'WWW-Authenticate'],
-}));
-app.use(express.json({ limit: '50mb' }));
+app.use(cors(buildCorsOptions()));
+app.use(
+    express.json({
+        limit: '50mb',
+        verify: (req, _res, buf) => {
+            (req as any).rawBody = buf;
+        },
+    })
+);
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 // Routes

@@ -63,4 +63,9 @@ export const mobileManagerService = {
         const res = await api.post('/manager/mcp-token', { allowActions });
         return res.data.data as { mcpUrl: string; sseUrl: string; token: string; scope: string; expiresInDays: number };
     },
+
+    async revokeAiSessions() {
+        const res = await api.post('/manager/revoke-ai-sessions');
+        return res.data as { success: boolean; token?: string; tokenVersion?: number; message?: string };
+    },
 };

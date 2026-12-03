@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { prisma } from '../lib/prisma';
 import bcrypt from 'bcryptjs';
 import { authMiddleware, type AuthRequest } from '../middleware/auth';
+import { redactSettingRow } from '../lib/security';
 
 const router = Router();
 
@@ -89,6 +90,13 @@ router.post('/users', async (req: AuthRequest, res) => {
     if (!username || !password || !name) {
         return res.status(400).json({ error: 'username, password, and name are required' });
     }
+    const targetRole = role === 'ADMIN' ? 'ADMIN' : 'CASHIER';
+    if (targetRole === 'ADMIN' && actor.role !== 'ADMIN') {
+        return res.status(403).json({ error: 'Only an Administrator can create ADMIN accounts' });
+    }
+    if (String(password).length < 6) {
+        return res.status(400).json({ error: 'Password must be at least 6 characters' });
+    }
 
     const existing = await prisma.user.findFirst({ where: { username } });
     if (existing) {
@@ -102,7 +110,7 @@ router.post('/users', async (req: AuthRequest, res) => {
             username,
             password: passwordHash,
             name,
-            role: role === 'ADMIN' ? 'ADMIN' : 'CASHIER'
+            role: targetRole
         },
         select: {
             id: true,
@@ -138,7 +146,7 @@ router.patch('/users/:id', async (req: AuthRequest, res) => {
         'permViewInsights', 'permManageCashDrawer', 'maxDiscount'
     ] as const;
 
-    const data = Object.fromEntries(
+    const data: Record<string, any> = Object.fromEntries(
         Object.entries(req.body || {}).filter(([key]) => (allowedFields as readonly string[]).includes(key))
     );
 
@@ -147,10 +155,36 @@ router.patch('/users/:id', async (req: AuthRequest, res) => {
     }
 
     const existing = await prisma.user.findUnique({ where: { id } });
+    if (!existing) {
+        return res.status(404).json({ error: 'User not found' });
+    }
+
+    // Prevent horizontal/vertical privilege escalation by non-ADMIN user managers
+    if (actor.role !== 'ADMIN') {
+        if (existing.role === 'ADMIN') {
+            return res.status(403).json({ error: 'Only an Administrator can modify an ADMIN account' });
+        }
+        if (data.role !== undefined && data.role !== existing.role) {
+            return res.status(403).json({ error: 'Only an Administrator can change user roles' });
+        }
+        for (const key of Object.keys(data)) {
+            if (key.startsWith('perm') && data[key] === true && !(actor as any)[key]) {
+                return res.status(403).json({ error: `Cannot grant permission "${key}" that you do not hold` });
+            }
+        }
+        if (data.maxDiscount !== undefined && Number(data.maxDiscount) > Number(actor.maxDiscount || 0)) {
+            return res.status(403).json({ error: 'Cannot set a max discount cap higher than your own' });
+        }
+    }
+
+    const updatePayload: Record<string, any> = { ...data };
+    if (data.isActive === false || (data.role !== undefined && data.role !== existing.role)) {
+        updatePayload.tokenVersion = { increment: 1 };
+    }
 
     const updated = await prisma.user.update({
         where: { id },
-        data,
+        data: updatePayload,
         select: {
             id: true,
             username: true,
@@ -216,14 +250,25 @@ router.patch('/users/:id/password', async (req: AuthRequest, res) => {
 
     const id = String(req.params.id);
     const { password } = req.body || {};
-    if (!password) {
-        return res.status(400).json({ error: 'password is required' });
+    if (!password || String(password).length < 6) {
+        return res.status(400).json({ error: 'Password is required (minimum 6 characters)' });
     }
 
-    const passwordHash = await bcrypt.hash(password, 10);
+    const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true } });
+    if (!target) {
+        return res.status(404).json({ error: 'User not found' });
+    }
+    if (target.role === 'ADMIN' && actor.role !== 'ADMIN' && actor.id !== target.id) {
+        return res.status(403).json({ error: 'Only an Administrator can reset an ADMIN password' });
+    }
+
+    const passwordHash = await bcrypt.hash(String(password), 10);
     await prisma.user.update({
         where: { id },
-        data: { password: passwordHash }
+        data: {
+            password: passwordHash,
+            tokenVersion: { increment: 1 },
+        }
     });
 
     await prisma.auditLog.create({
@@ -250,7 +295,7 @@ router.get('/settings', async (req: AuthRequest, res) => {
         orderBy: { key: 'asc' }
     });
 
-    res.json(settings);
+    res.json(settings.map((s) => redactSettingRow(s)));
 });
 
 router.put('/settings/:key', async (req: AuthRequest, res) => {

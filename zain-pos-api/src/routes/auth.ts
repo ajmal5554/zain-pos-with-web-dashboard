@@ -3,8 +3,31 @@ import { prisma } from '../lib/prisma';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { authMiddleware, type AuthRequest } from '../middleware/auth';
+import { createRateLimiter } from '../middleware/rateLimit';
+import { DASHBOARD_JWT_AUD, DASHBOARD_JWT_TYP, requireJwtSecret } from '../lib/security';
 
 const router = Router();
+
+const loginRateLimiter = createRateLimiter({
+    name: 'auth_login',
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    keyGenerator: (req) => `${req.ip || 'unknown'}:${String(req.body?.username || '').trim().toLowerCase()}`,
+    message: 'Too many login attempts. Please wait 15 minutes before trying again.',
+});
+
+export function mintDashboardToken(userId: string, tokenVersion = 1): string {
+    return jwt.sign(
+        {
+            userId,
+            typ: DASHBOARD_JWT_TYP,
+            aud: DASHBOARD_JWT_AUD,
+            tokenVersion,
+        },
+        requireJwtSecret(),
+        { expiresIn: '30d' }
+    );
+}
 
 const USER_PROFILE_SELECT = {
     id: true,
@@ -34,7 +57,7 @@ const USER_PROFILE_SELECT = {
     maxDiscount: true,
 } as const;
 
-router.post('/login', async (req, res) => {
+router.post('/login', loginRateLimiter, async (req, res) => {
     try {
         const { username, password } = req.body;
 
@@ -71,11 +94,7 @@ router.post('/login', async (req, res) => {
             return res.status(401).json({ error: 'Invalid credentials' });
         }
 
-        const token = jwt.sign(
-            { userId: user.id },
-            process.env.JWT_SECRET!,
-            { expiresIn: '365d' }
-        );
+        const token = mintDashboardToken(user.id, Number((user as any).tokenVersion ?? 1));
 
         // Create audit log
         await prisma.auditLog.create({
@@ -120,6 +139,33 @@ router.get('/me', authMiddleware, async (req: AuthRequest, res) => {
     } catch (error) {
         console.error('Auth me error:', error);
         res.status(500).json({ error: 'Failed to load user profile' });
+    }
+});
+
+router.post('/revoke-sessions', authMiddleware, async (req: AuthRequest, res) => {
+    try {
+        if (!req.userId) return res.status(401).json({ error: 'Unauthorized' });
+        const updated = await prisma.user.update({
+            where: { id: req.userId },
+            data: { tokenVersion: { increment: 1 } },
+            select: { id: true, username: true, tokenVersion: true },
+        });
+        await prisma.auditLog.create({
+            data: {
+                action: 'USER_SESSIONS_REVOKED',
+                details: `All active dashboard and AI MCP sessions revoked for ${updated.username}`,
+                userId: updated.id,
+            },
+        });
+        const nextToken = mintDashboardToken(updated.id, Number((updated as any).tokenVersion ?? 1));
+        return res.json({
+            success: true,
+            token: nextToken,
+            tokenVersion: Number((updated as any).tokenVersion ?? 1),
+        });
+    } catch (error) {
+        console.error('Revoke sessions error:', error);
+        return res.status(500).json({ error: 'Failed to revoke active sessions' });
     }
 });
 

@@ -388,18 +388,34 @@ export async function handleSearchProductsAndStock(
     const minPrice = args.min_price != null ? Number(args.min_price) : null;
     const maxPrice = args.max_price != null ? Number(args.max_price) : null;
     const limit = Math.max(1, Math.min(150, Number(args.limit || 40)));
+    const offset = Math.max(0, Math.min(2000, Math.round(Number(args.offset || 0))));
+
+    const dbWhere: any = {
+        ...(stockStatus === 'INACTIVE' ? {} : { isActive: true, product: { isActive: true } }),
+        ...(stockStatus === 'OUT_OF_STOCK' ? { stock: { lte: 0 } } : {}),
+        ...(stockStatus === 'IN_STOCK' ? { stock: { gt: 0 } } : {}),
+        ...(minPrice !== null && Number.isFinite(minPrice) && maxPrice !== null && Number.isFinite(maxPrice)
+            ? { sellingPrice: { gte: minPrice, lte: maxPrice } }
+            : minPrice !== null && Number.isFinite(minPrice)
+            ? { sellingPrice: { gte: minPrice } }
+            : maxPrice !== null && Number.isFinite(maxPrice)
+            ? { sellingPrice: { lte: maxPrice } }
+            : {}),
+        ...(categoryFilter ? { product: { ...(stockStatus === 'INACTIVE' ? {} : { isActive: true }), category: { name: { contains: categoryFilter, mode: 'insensitive' } } } } : {}),
+    };
 
     const since30 = new Date(Date.now() - 30 * 86_400_000);
-    const [variants, recentSales, overview, garmentProfiles] = await Promise.all([
+    const [variants, recentSales, garmentProfiles] = await Promise.all([
         prisma.productVariant.findMany({
+            where: dbWhere,
             include: { product: { include: { category: true } } },
             orderBy: [{ stock: 'asc' }, { updatedAt: 'desc' }],
+            take: search || sizeFilter ? 500 : Math.min(500, offset + limit * 3),
         }),
         prisma.sale.findMany({
             where: { status: 'COMPLETED', isHistorical: false, ...buildEffectiveSaleDateWhere(since30, new Date(Date.now() + 86_400_000)) },
             include: { items: true },
         }),
-        getCloudManagerOverview(prisma, actor).catch(() => null),
         ((prisma as any).productVariantGarmentProfile?.findMany().catch(() => []) ?? Promise.resolve([])) as Promise<any[]>,
     ]);
 
@@ -417,9 +433,6 @@ export async function handleSearchProductsAndStock(
     }
 
     const supplierMap = new Map<string, string>();
-    for (const r of overview?.report?.restockPlan || []) {
-        if (r.variantId && r.lastSupplier) supplierMap.set(r.variantId, r.lastSupplier);
-    }
 
     const filtered = (variants as any[])
         .filter((v) => {
@@ -457,7 +470,7 @@ export async function handleSearchProductsAndStock(
     const totalStockValueCost = canCost ? filtered.reduce((s, v) => s + Math.max(0, v.stock) * Number(v.costPrice || 0), 0) : null;
     const totalUnits = filtered.reduce((s, v) => s + Math.max(0, v.stock), 0);
 
-    const rows = filtered.slice(0, limit).map((v) => {
+    const rows = filtered.slice(offset, offset + limit).map((v) => {
         const netExGst = v.sellingPrice / (1 + Number(v.product?.taxRate || 5) / 100);
         const marginPct =
             canCost && v.costPrice > 0 && netExGst > 0
@@ -631,7 +644,7 @@ export async function handleBillsAndReturns(
             dateIst: fmtIstDateTime(s.actualSaleDate || s.createdAt),
             status: s.status,
             staff: s.user?.name || s.user?.username || 'Staff',
-            customerName: s.customerName || 'Walk-in',
+            customerName: maskPhonesInText(s.customerName) || 'Walk-in',
             customerPhoneMasked: maskPhone(s.customerPhone),
             paymentModes: (s.payments || []).length
                 ? s.payments.map((p: any) => `${p.paymentMode}: ${fmtRs(p.amount)}`).join(', ')
@@ -665,7 +678,7 @@ export async function handleBillsAndReturns(
         .map((r) => ({
             dateIst: fmtIstDateTime(r.refundDate),
             billNo: r.invoice?.billNo || 'Unknown',
-            customerName: r.invoice?.customerName || 'Walk-in',
+            customerName: maskPhonesInText(r.invoice?.customerName) || 'Walk-in',
             customerPhoneMasked: maskPhone(r.invoice?.customerPhone),
             amount: r.totalRefundAmount,
             reason: maskPhonesInText(r.reason),
@@ -685,7 +698,7 @@ export async function handleBillsAndReturns(
         .map((e) => ({
             dateIst: fmtIstDateTime(e.exchangeDate),
             billNo: e.invoice?.billNo || 'Unknown',
-            customerName: e.invoice?.customerName || 'Walk-in',
+            customerName: maskPhonesInText(e.invoice?.customerName) || 'Walk-in',
             customerPhoneMasked: maskPhone(e.invoice?.customerPhone),
             differenceAmount: e.differenceAmount,
             notes: maskPhonesInText(e.notes),
@@ -757,14 +770,32 @@ export async function handleCustomersAndHistory(
     const minVisits = Math.max(0, Number(args.min_visits || 0));
     const limit = Math.max(1, Math.min(100, Number(args.limit || 30)));
 
-    const [customers, sales, overview] = await Promise.all([
-        prisma.customer.findMany({ orderBy: { createdAt: 'desc' } }).catch(() => [] as any[]),
+    const [customers, sales, dbCreditNotes] = await Promise.all([
+        prisma.customer
+            .findMany({
+                ...(search && !/^\d{3,4}$/.test(search)
+                    ? {
+                          where: {
+                              OR: [
+                                  { name: { contains: search, mode: 'insensitive' } },
+                                  { gstin: { contains: search, mode: 'insensitive' } },
+                              ],
+                          },
+                      }
+                    : {}),
+                orderBy: { createdAt: 'desc' },
+                take: 500,
+            })
+            .catch(() => [] as any[]),
         prisma.sale.findMany({
             where: { status: 'COMPLETED', isHistorical: false },
             include: { items: { include: { variant: { include: { product: { include: { category: true } } } } } } },
             orderBy: { createdAt: 'desc' },
+            take: 1500,
         }),
-        getCloudManagerOverview(prisma, actor).catch(() => null),
+        ((prisma as any).creditNoteSummary
+            ?.findMany({ where: { status: 'ACTIVE' }, orderBy: { createdAt: 'desc' }, take: 50 })
+            .catch(() => []) ?? Promise.resolve([])) as Promise<any[]>,
     ]);
 
     type CustAgg = {
@@ -836,7 +867,12 @@ export async function handleCustomersAndHistory(
         aggMap.set(k, cur);
     }
 
-    const creditNotes = overview?.report?.operationsSummary?.activeCreditNotes || [];
+    const creditNotes = dbCreditNotes.map((c: any) => ({
+        code: c.code,
+        customerName: c.customerName ? maskPhonesInText(c.customerName) : null,
+        customerPhoneMasked: maskPhone(c.customerPhoneMasked),
+        remainingPaise: c.remainingPaise,
+    }));
 
     const all = [...aggMap.values()];
     const repeatCount = all.filter((c) => c.visits >= 2).length;
@@ -857,7 +893,7 @@ export async function handleCustomersAndHistory(
         })
         .slice(0, limit)
         .map((c) => ({
-            name: c.name,
+            name: maskPhonesInText(c.name) || 'Customer',
             phoneMasked: maskPhone(c.rawPhone),
             gstin: c.gstin,
             visits: c.visits,
@@ -1103,15 +1139,15 @@ export async function handleInventoryMovementsAndActivity(
         }));
 
     const mappedAlerts = (notifications as any[])
-        .filter((n) => (!search ? true : `${n.title} ${n.message}`.toLowerCase().includes(search)))
-        .slice(0, limit)
         .map((n) => ({
             timeIst: fmtIstDateTime(n.createdAt),
             type: n.type,
-            title: n.title,
+            title: maskPhonesInText(n.title),
             message: maskPhonesInText(n.message),
             read: Boolean(n.read),
-        }));
+        }))
+        .filter((n) => (!search ? true : `${n.title} ${n.message}`.toLowerCase().includes(search)))
+        .slice(0, limit);
 
     const sections: string[] = [];
     if (view === 'ALL' || view === 'MOVEMENTS') {
@@ -1159,11 +1195,7 @@ export async function handleSuppliersPurchasesAndCredits(
 ): Promise<McpToolResult> {
     const canCost = actor.role === 'ADMIN' || Boolean(actor.permViewCostPrice);
     const search = String(args.search || '').trim().toLowerCase();
-    const maskPhoneValue = (raw?: string | null) => {
-        const digits = String(raw || '').replace(/\D/g, '');
-        if (digits.length < 4) return null;
-        return '*'.repeat(Math.max(4, digits.length - 4)) + digits.slice(-4);
-    };
+    const maskPhoneValue = (raw?: string | null) => maskPhone(raw);
 
     const [overview, dbSuppliers, dbPurchases, dbCreditNotes] = await Promise.all([
         getCloudManagerOverview(prisma, actor).catch(() => null),
@@ -1434,7 +1466,7 @@ export async function handleWhatsAppAndSocialActivity(
         .map((m) => ({
             timeIst: fmtIstDateTime(m.createdAt),
             direction: m.direction,
-            customerName: m.customerName || 'Contact',
+            customerName: m.customerName ? maskPhonesInText(m.customerName) : 'Contact',
             phoneMasked: maskPhone(m.customerPhone),
             type: m.type,
             status: m.status,
@@ -1503,7 +1535,9 @@ export async function handleWhatsAppAndSocialActivity(
         ...(mappedIg.length
             ? mappedIg.map((c) => `- [${c.category}/${c.status}] "${c.commentText}" (${c.timeIst})`)
             : ['- None synced yet.']),
-        strategies[0]?.summaryText ? `\nLatest AI Social Strategy (${fmtIstDateTime(strategies[0].createdAt)}): ${strategies[0].summaryText}` : '',
+        strategies[0]?.summaryText
+            ? `\nLatest AI Social Strategy (${fmtIstDateTime(strategies[0].createdAt)}): ${maskPhonesInText(strategies[0].summaryText)}`
+            : '',
     ].filter(Boolean);
 
     return {
@@ -1547,11 +1581,11 @@ export async function handleSyncAndPendingChanges(
         directiveId: d.id,
         actionType: d.actionType,
         status: d.status,
-        summary: d.summary,
+        summary: maskPhonesInText(d.summary),
         requestedBy: d.requestedByName,
         createdIst: fmtIstDateTime(d.createdAt),
         appliedIst: d.appliedAt ? fmtIstDateTime(d.appliedAt) : null,
-        error: d.error || null,
+        error: d.error ? maskPhonesInText(d.error) : null,
     }));
 
     const lines = [
@@ -1612,6 +1646,7 @@ export async function handleCancelPendingChange(
         };
     }
 
+    const safeSummary = maskPhonesInText(existing.summary);
     await prisma.managerDirective.update({
         where: { id: directiveId },
         data: { status: 'CANCELLED', error: `Cancelled via Phone AI MCP by ${actor.name || actor.username}` },
@@ -1619,13 +1654,13 @@ export async function handleCancelPendingChange(
     await prisma.auditLog.create({
         data: {
             action: 'MCP_MANAGER_CANCEL_DIRECTIVE',
-            details: `Cancelled pending directive "${existing.summary}" (${directiveId})`,
+            details: `Cancelled pending directive "${safeSummary}" (${directiveId})`,
             userId: actor.id,
         },
     });
 
     return {
-        text: `Cancelled pending Shop PC change: "${existing.summary}". It will NOT apply on the counter PC.`,
-        structured: { directiveId, status: 'CANCELLED', summary: existing.summary },
+        text: `Cancelled pending Shop PC change: "${safeSummary}". It will NOT apply on the counter PC.`,
+        structured: { directiveId, status: 'CANCELLED', summary: safeSummary },
     };
 }

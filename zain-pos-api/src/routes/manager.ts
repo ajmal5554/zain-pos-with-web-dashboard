@@ -1,8 +1,10 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import { prisma } from '../lib/prisma';
 import { authMiddleware, isValidSyncSecret, type AuthRequest } from '../middleware/auth';
 import { requireAnyPermission } from '../lib/rbac';
 import { getShopId } from '../lib/runtime';
+import { mintDashboardToken } from './auth';
 import { getPublicOrigin, mintMcpAccessToken } from './oauth';
 import {
     AI_MANAGER_CONFIG_KEY,
@@ -220,6 +222,35 @@ router.post('/actions', async (req: AuthRequest, res) => {
         });
         if (!variant) return res.status(404).json({ success: false, error: 'Variant not found in Cloud database.' });
 
+        const requestedOpId =
+            typeof input.operationId === 'string' && input.operationId.trim()
+                ? input.operationId.trim().slice(0, 80)
+                : '';
+        if (requestedOpId) {
+            const existingOp = await (prisma as any).managerDirective
+                .findUnique?.({ where: { operationId: requestedOpId } })
+                .catch(() => null);
+            if (existingOp) {
+                return res.json({
+                    success: true,
+                    mode: 'QUEUED_FOR_PC',
+                    directiveId: existingOp.id,
+                    operationId: requestedOpId,
+                    idempotentReplay: true,
+                    message: `Already queued for Shop PC (${existingOp.summary}).`,
+                });
+            }
+        }
+
+        const operationId = requestedOpId || crypto.randomUUID();
+        const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+        const preconditionJson = JSON.stringify({
+            expectedIsActive: Boolean(variant.isActive),
+            expectedSellingPriceRupees: Number(variant.sellingPrice),
+            expectedMrpRupees: Number(variant.mrp),
+            expectedCostPriceRupees: Number(variant.costPrice || 0),
+        });
+
         let summary = '';
         if (type === 'APPLY_SAFE_PRICE') {
             const price = Number(input.newSellingPriceRupees);
@@ -234,13 +265,18 @@ router.post('/actions', async (req: AuthRequest, res) => {
         const directive = await prisma.managerDirective.create({
             data: {
                 shopId,
+                operationId,
                 actionType: type,
                 summary,
-                payloadJson: JSON.stringify(input),
+                payloadJson: JSON.stringify({ ...input, operationId }),
+                preconditionJson,
                 status: 'PENDING_DESKTOP',
                 requestedById: actor.id,
                 requestedByName: actor.name || actor.username,
-            },
+                approvedById: actor.id,
+                approvedAt: new Date(),
+                expiresAt,
+            } as any,
         });
 
         await prisma.auditLog.create({
@@ -338,7 +374,7 @@ router.post('/mcp-token', async (req: AuthRequest, res) => {
     const origin = getPublicOrigin(req);
     const allowActions = Boolean(req.body?.allowActions) && (actor.role === 'ADMIN' || Boolean(actor.permManageProducts));
     const scope = allowActions ? 'mcp:read mcp:actions' : 'mcp:read';
-    const token = mintMcpAccessToken(actor.id, scope, origin);
+    const token = mintMcpAccessToken(actor.id, scope, origin, Number((actor as any).tokenVersion ?? 1));
 
     await prisma.auditLog.create({
         data: {
@@ -357,6 +393,38 @@ router.post('/mcp-token', async (req: AuthRequest, res) => {
             scope,
             expiresInDays: 30,
         },
+    });
+});
+
+router.post('/revoke-ai-sessions', async (req: AuthRequest, res) => {
+    const actor = await requireAnyPermission(
+        req,
+        res,
+        (u) => Boolean(u.permViewInsights),
+        'Missing permission: AI Store Manager'
+    );
+    if (!actor) return;
+
+    const updated = await prisma.user.update({
+        where: { id: actor.id },
+        data: { tokenVersion: { increment: 1 } },
+        select: { id: true, tokenVersion: true, username: true },
+    });
+
+    await prisma.auditLog.create({
+        data: {
+            action: 'AI_MCP_SESSIONS_REVOKED',
+            details: `Revoked all AI & web sessions for ${updated.username} (tokenVersion -> ${(updated as any).tokenVersion})`,
+            userId: updated.id,
+        },
+    });
+
+    const nextToken = mintDashboardToken(updated.id, Number((updated as any).tokenVersion ?? 1));
+    return res.json({
+        success: true,
+        token: nextToken,
+        tokenVersion: Number((updated as any).tokenVersion ?? 1),
+        message: 'All previous AI MCP and remote sessions have been revoked.',
     });
 });
 

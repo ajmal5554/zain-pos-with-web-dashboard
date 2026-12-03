@@ -2,13 +2,24 @@
 import express from 'express';
 import { prisma } from '../lib/prisma';
 import bcrypt from 'bcryptjs';
+import { createRateLimiter } from '../middleware/rateLimit';
+import { timingSafeEqualString } from '../lib/security';
 
 const router = express.Router();
 
-// Secret key for maintenance operations (simple protection)
-const MAINTENANCE_SECRET = process.env.MAINTENANCE_SECRET;
+const maintenanceRateLimiter = createRateLimiter({
+    name: 'maintenance',
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    message: 'Too many maintenance attempts. Try again later.',
+});
+
+// Secret key for maintenance operations
+router.use(maintenanceRateLimiter);
 router.use((_req, res, next) => {
-    if (!MAINTENANCE_SECRET) return res.status(503).json({ error: 'Maintenance access is not configured' });
+    if (!process.env.MAINTENANCE_SECRET) {
+        return res.status(503).json({ error: 'Maintenance access is not configured' });
+    }
     next();
 });
 
@@ -17,7 +28,7 @@ router.post('/reset', async (req, res) => {
     try {
         const { secret, confirm } = req.body;
 
-        if (secret !== MAINTENANCE_SECRET) {
+        if (!timingSafeEqualString(secret, process.env.MAINTENANCE_SECRET)) {
             return res.status(403).json({ error: 'Unauthorized: Invalid maintenance secret' });
         }
 
@@ -63,7 +74,7 @@ router.post('/reset-dashboard-login', async (req, res) => {
     try {
         const { secret, username, password, name, role } = req.body;
 
-        if (secret !== MAINTENANCE_SECRET) {
+        if (!timingSafeEqualString(secret, process.env.MAINTENANCE_SECRET)) {
             return res.status(403).json({ error: 'Unauthorized: Invalid maintenance secret' });
         }
 
@@ -88,7 +99,8 @@ router.post('/reset-dashboard-login', async (req, res) => {
                     password: passwordHash,
                     name: finalName,
                     role: finalRole,
-                    isActive: true
+                    isActive: true,
+                    tokenVersion: { increment: 1 }
                 }
             })
             : await prisma.user.create({

@@ -6,6 +6,7 @@ import { prisma } from '../lib/prisma';
 import { getPublicOrigin } from './oauth';
 import { callMcpTool, MCP_TOOLS } from '../services/mcpTools';
 import { getCloudManagerOverview } from '../services/managerCloud';
+import { isTokenJtiConsumed, MCP_ACCESS_TYP, requireJwtSecret } from '../lib/security';
 
 const router = Router();
 
@@ -16,14 +17,9 @@ interface AuthenticatedMcpContext {
     scope: string;
 }
 
-// Legacy SSE active client streams (for older 2024-11-05 MCP SSE clients)
+// Active Streamable HTTP sessions + Legacy SSE active client streams (for 2024-11-05 MCP SSE clients)
+const activeMcpSessions = new Map<string, { userId: string; createdAt: number; lastSeenAt: number }>();
 const sseSessions = new Map<string, { res: Response; auth: AuthenticatedMcpContext; timer: NodeJS.Timeout }>();
-
-function getJwtSecret(): string {
-    const secret = process.env.JWT_SECRET;
-    if (!secret) throw new Error('JWT_SECRET is not configured');
-    return secret;
-}
 
 function sendUnauthorizedChallenge(req: Request, res: Response, message = 'Authentication required') {
     const origin = getPublicOrigin(req);
@@ -41,22 +37,49 @@ async function authenticateMcpRequest(req: Request): Promise<AuthenticatedMcpCon
     const authHeader = String(req.headers.authorization || '');
     const token = authHeader.startsWith('Bearer ')
         ? authHeader.slice(7).trim()
-        : String(req.headers['x-mcp-token'] || req.query.token || '').trim();
+        : String(req.headers['x-mcp-token'] || '').trim();
 
     if (!token) return null;
 
     try {
-        const decoded: any = jwt.verify(token, getJwtSecret());
+        const decoded: any = jwt.verify(token, requireJwtSecret());
         const userId = String(decoded?.userId || '');
         if (!userId) return null;
+
+        // Strictly reject non-MCP tokens (e.g. dashboard_session, mcp_refresh, mcp_auth_code)
+        if (decoded?.typ !== MCP_ACCESS_TYP) return null;
+
+        const expectedAud = `${getPublicOrigin(req)}/mcp`;
+        const audList = Array.isArray(decoded?.aud) ? decoded.aud : [decoded?.aud];
+        const audMatches = audList.some((a: unknown) => {
+            const val = String(a || '').replace(/\/+$/, '');
+            if (val === expectedAud) return true;
+            try {
+                return new URL(val).pathname.replace(/\/+$/, '') === '/mcp' && val.startsWith('https://') && val === String(process.env.PUBLIC_API_BASE_URL || '').replace(/\/+$/, '') + '/mcp';
+            } catch {
+                return false;
+            }
+        });
+        if (!audMatches) return null;
+
+        if (decoded?.jti && (await isTokenJtiConsumed(prisma, 'access_revoked', String(decoded.jti)))) {
+            return null;
+        }
+
         const user = await prisma.user.findUnique({ where: { id: userId } });
         if (!user || !user.isActive) return null;
         if (user.role !== 'ADMIN' && !user.permViewInsights) return null;
 
+        const currentTokenVersion = Number((user as any).tokenVersion ?? 1);
+        const tokenVer = Number(decoded?.tokenVersion);
+        if (!Number.isInteger(tokenVer) || tokenVer !== currentTokenVersion) {
+            return null;
+        }
+
         const scope =
             typeof decoded?.scope === 'string' && decoded.scope.trim()
                 ? decoded.scope.trim()
-                : 'mcp:read mcp:actions';
+                : 'mcp:read';
         return { actor: user, scope };
     } catch {
         return null;
@@ -100,10 +123,10 @@ async function handleJsonRpcMessage(
                 },
                 serverInfo: {
                     name: 'zain-pos-store-manager',
-                    version: '1.1.0',
+                    version: '2.0.0',
                 },
                 instructions:
-                    'You are connected to Zain Gents Palace POS (Nileshwar, Kerala) with full read access across sales (calendar date ranges & MoM comparisons), products/stock, bills/returns/exchanges, staff, customers (phone numbers masked to last 4 digits), cash drawer/expenses, inventory movements/audit logs, suppliers/purchases/credit notes, WhatsApp/social queues, and Shop PC sync/pending directives. Never guess numbers — call the relevant tools before advising. Ask the owner before calling queue_price_change_for_shop_pc or queue_stop_item_for_shop_pc, and use get_sync_and_pending_changes / cancel_pending_change to check or undo queued changes.',
+                    'You are the Zain AI Retail Manager advisor for Zain Gents Palace (men\'s & boys clothing store in Nileshwar, Kasaragod, Kerala, India). Help the store owner make practical, profit-preserving decisions with plain-language explanations, clear risks, and rupee figures. Always call relevant tools before advising — never invent purchase costs, product-level history for new SKUs, competitor prices, or exact lunar/religious festival dates (mark unverified estimates clearly). Preserve the store\'s intentional "Color" multi-shade audit convention (it is valid data, not an error). Prefer specialized advisory tools (evaluate_purchase_decision, analyze_supplier_quotation, allocate_buying_budget, get_inventory_ageing_and_health, get_management_review, audit_data_confidence_and_mapping) alongside POS lookup tools. Always confirm with the owner before calling queue_price_change_for_shop_pc or queue_stop_item_for_shop_pc, and use get_sync_and_pending_changes / cancel_pending_change to track or undo queued Shop PC directives.',
             },
         };
     }
@@ -121,13 +144,14 @@ async function handleJsonRpcMessage(
         const toolArgs = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
         try {
             const out = await callMcpTool(prisma, auth.actor, auth.scope, toolName, toolArgs);
+            const isError = Boolean(out.isError);
             return {
                 jsonrpc: '2.0',
                 id,
                 result: {
                     content: [{ type: 'text', text: out.text }],
-                    structuredContent: out.structured,
-                    isError: Boolean(out.isError),
+                    ...(!isError && out.structured !== undefined ? { structuredContent: out.structured } : {}),
+                    isError,
                 },
             };
         } catch (err: any) {
@@ -198,6 +222,28 @@ async function handleJsonRpcMessage(
                         name: 'clearance_discount_plan',
                         description: 'Find slow/dead stock and recommend exact safe discount percentages without losing profit.',
                     },
+                    {
+                        name: 'evaluate_purchase_quote',
+                        description: 'Evaluate a supplier quotation or product buy idea using store history, Kerala seasonality, cost confidence, 3 financial scenarios, and an actionable BUY/NEGOTIATE/REJECT verdict.',
+                        arguments: [
+                            {
+                                name: 'productOrQuote',
+                                description: 'Optional supplier quote text or product/category name to evaluate',
+                                required: false,
+                            },
+                        ],
+                    },
+                    {
+                        name: 'monthly_business_review',
+                        description: 'Generate an owner-friendly weekly or monthly retail review covering sales trajectory, inventory ageing/health, data confidence gaps, and safe buying budget.',
+                        arguments: [
+                            {
+                                name: 'period',
+                                description: 'WEEKLY or MONTHLY (defaults to MONTHLY)',
+                                required: false,
+                            },
+                        ],
+                    },
                 ],
             },
         };
@@ -205,13 +251,20 @@ async function handleJsonRpcMessage(
 
     if (method === 'prompts/get') {
         const name = String(params.name || '');
+        const promptArgs = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+        const productOrQuote = String(promptArgs.productOrQuote || '').trim();
+        const reviewPeriod = String(promptArgs.period || 'MONTHLY').toUpperCase() === 'WEEKLY' ? 'WEEKLY' : 'MONTHLY';
         const promptMap: Record<string, string> = {
             daily_store_manager:
-                'Call get_daily_manager_brief, get_restock_recommendations, get_slow_and_stop_items, and get_store_leaks_and_timing. Give me a clear, simple action plan in plain English with rupee figures for what I should do today.',
+                'Call get_daily_manager_brief, get_inventory_ageing_and_health, and get_management_review (period: DAILY). Give me a clear daily action plan in plain English with rupee figures, highlighting urgent risks, restocks, slow stock, and data gaps.',
             invent_new_store_ideas:
-                'Call get_catalogue_and_gaps and get_sales_and_social_summary. Pitch 5 practical new products or store upgrades Zain Gents Palace has NEVER stocked before (for example seasonal rider gear like balaclavas, counter impulse packs, or missing sizes), with trial quantity, budget, and expected selling price.',
+                'Call get_catalogue_and_gaps, get_sales_and_social_summary, and evaluate_purchase_decision. Pitch 5 practical new products or store upgrades suitable for Nileshwar & Kasaragod shoppers with trial quantity, budget, Kerala season fit, and expected selling price.',
             clearance_discount_plan:
-                'Call get_slow_and_stop_items and calculate_safe_discount. Tell me exactly which items to discount, how much % off is safe without losing margin, and which items I should stop reordering completely.',
+                'Call get_inventory_ageing_and_health, get_slow_and_stop_items, and calculate_safe_discount. Tell me exactly which items to discount, how much % off is safe without losing margin, and which items I should stop reordering completely.',
+            evaluate_purchase_quote: productOrQuote
+                ? `Analyze this supplier quote / product proposal using analyze_supplier_quotation and evaluate_purchase_decision for: ${productOrQuote}. Check category history in Nileshwar POS, Kerala weather/season suitability, 3 financial scenarios, negotiation levers, and give a clear BUY / BUY SMALL QUANTITY / NEGOTIATE / REJECT / INVESTIGATE FURTHER verdict.`
+                : 'Ask me for the supplier quotation details or product description, then call analyze_supplier_quotation and evaluate_purchase_decision to give a structured BUY / BUY SMALL QUANTITY / NEGOTIATE / REJECT / INVESTIGATE FURTHER verdict with rupee scenarios.',
+            monthly_business_review: `Call get_management_review (period: ${reviewPeriod}), get_inventory_ageing_and_health, audit_data_confidence_and_mapping, and allocate_buying_budget. Summarize how Zain Gents Palace performed, which categories carry dead or imbalanced stock, how trustworthy our cost/audit numbers are, and how much money to safely allocate next.`,
         };
         const text = promptMap[name];
         if (!text) {
@@ -239,6 +292,19 @@ router.post('/', async (req: Request, res: Response) => {
 
     const incomingSessionId = String(req.headers['mcp-session-id'] || '').trim();
     const sessionId = incomingSessionId || crypto.randomUUID();
+    const now = Date.now();
+    const existingSession = activeMcpSessions.get(sessionId);
+    activeMcpSessions.set(sessionId, {
+        userId: auth.actor.id,
+        createdAt: existingSession?.createdAt ?? now,
+        lastSeenAt: now,
+    });
+    if (activeMcpSessions.size > 500) {
+        const cutoff = now - 2 * 60 * 60 * 1000;
+        for (const [sid, meta] of activeMcpSessions.entries()) {
+            if (meta.lastSeenAt < cutoff) activeMcpSessions.delete(sid);
+        }
+    }
     res.setHeader('Mcp-Session-Id', sessionId);
 
     const payload = req.body;
@@ -283,9 +349,11 @@ router.get('/', async (req: Request, res: Response) => {
 
     return res.json({
         name: 'zain-pos-store-manager',
+        version: '2.0.0',
         protocol: 'MCP Streamable HTTP',
         status: 'ready',
         user: auth.actor.username,
+        activeSessions: activeMcpSessions.size,
         tools: MCP_TOOLS.map((t) => t.name),
     });
 });
@@ -296,7 +364,16 @@ router.delete('/', async (req: Request, res: Response) => {
     if (!auth) {
         return sendUnauthorizedChallenge(req, res);
     }
-    res.status(200).json({ closed: true });
+    const sessionId = String(req.headers['mcp-session-id'] || '').trim();
+    if (sessionId) {
+        activeMcpSessions.delete(sessionId);
+        const sse = sseSessions.get(sessionId);
+        if (sse) {
+            clearInterval(sse.timer);
+            sseSessions.delete(sessionId);
+        }
+    }
+    res.status(200).json({ closed: true, ...(sessionId ? { sessionId } : {}) });
 });
 
 // Legacy SSE Transport (2024-11-05 fallback): GET /mcp/sse + POST /mcp/messages
@@ -334,6 +411,17 @@ router.post('/messages', async (req: Request, res: Response) => {
         const reply = await handleJsonRpcMessage(req.body, req, auth);
         return reply ? res.status(200).json(reply) : res.status(202).end();
     }
+
+    const freshUser = await prisma.user.findUnique({ where: { id: session.auth.actor.id } });
+    if (!freshUser || !freshUser.isActive || (freshUser.role !== 'ADMIN' && !freshUser.permViewInsights)) {
+        clearInterval(session.timer);
+        sseSessions.delete(sessionId);
+        if (!session.res.writableEnded) {
+            session.res.end();
+        }
+        return sendUnauthorizedChallenge(req, res, 'Session user is no longer active or authorized');
+    }
+    session.auth = { actor: freshUser, scope: session.auth.scope };
 
     const reply = await handleJsonRpcMessage(req.body, req, session.auth);
     if (reply && !session.res.writableEnded) {

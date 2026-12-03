@@ -2,10 +2,14 @@ import axios from 'axios';
 import { PrismaClient } from '@prisma/client';
 import { prepareCatalogueSync, acknowledgeCatalogueSync, CATALOGUE_METADATA_VERSION } from './catalogue-sync.service';
 import {
+    AI_MANAGER_CONFIG_KEY,
     executeManagerAction,
     getStoreManagerReport,
     WHATSAPP_INQUIRY_SIGNALS_KEY,
 } from './manager.service';
+import { DEFAULT_MANAGER_CONFIG } from '../src/types/manager';
+
+export const AI_MANAGER_PENDING_DIRECTIVES_KEY = 'AI_MANAGER_PENDING_DIRECTIVES';
 
 // We need a local prisma client instance here since we're in the electron process
 // Using 'any' to avoid strict type checks against the generated client if paths differ
@@ -161,7 +165,7 @@ class CloudSyncService {
 
             await prisma.exchange.update({
                 where: { id: exchange.id },
-                data: { 
+                data: {
                     isSynced: true,
                     lastSyncedAt: new Date()
                 }
@@ -206,7 +210,7 @@ class CloudSyncService {
 
             await prisma.refund.update({
                 where: { id: refund.id },
-                data: { 
+                data: {
                     isSynced: true,
                     lastSyncedAt: new Date()
                 }
@@ -248,74 +252,131 @@ class CloudSyncService {
         }
     }
 
-    // Drain pending offline items across all models
+    // Drain pending offline items across all models (FIFO + retry limit + poison-pill quarantine)
     async drainQueueInternal() {
-        if (!prisma || !this.apiUrl) return;
+        if (!prisma || !this.apiUrl || this.uploadBlocked) return;
         try {
             const pending = await prisma.syncQueue.findMany({
                 where: { status: 'PENDING' },
-                take: 100
+                orderBy: { createdAt: 'asc' },
+                take: 100,
             });
 
             if (pending.length === 0) return;
 
             console.log(`Processing ${pending.length} queued offline records...`);
 
-            const saleQueueRows = pending.filter((i: any) => i.model === 'Sale');
-            const sales = saleQueueRows.map((i: any) => JSON.parse(i.data));
-            const exchanges = pending.filter((i: any) => i.model === 'Exchange').map((i: any) => JSON.parse(i.data));
-            const refunds = pending.filter((i: any) => i.model === 'Refund').map((i: any) => JSON.parse(i.data));
-
-            const failedQueueIds = new Set<string>();
-
-            if (sales.length > 0) {
-                const saleRes = await axios.post(`${this.apiUrl}/api/sync/sales`, { sales }, { headers: this.getSyncHeaders() });
-                const confirmedIds: string[] = Array.isArray(saleRes.data?.syncedIds)
-                    ? saleRes.data.syncedIds
-                    : sales.map((s: any) => s.id);
-                const confirmedSet = new Set(confirmedIds);
-
-                if (confirmedIds.length > 0) {
-                    await prisma.sale.updateMany({
-                        where: { id: { in: confirmedIds } },
-                        data: { isSynced: true, lastSyncedAt: new Date() }
-                    });
-                }
-                for (const row of saleQueueRows) {
+            const parseQueuedRows = async (rows: any[]) => {
+                const parsed: Array<{ row: any; record: any }> = [];
+                for (const row of rows) {
                     try {
-                        const parsed = JSON.parse(row.data);
-                        if (!confirmedSet.has(parsed?.id)) failedQueueIds.add(row.id);
+                        parsed.push({ row, record: JSON.parse(row.data) });
                     } catch {
-                        // Keep malformed entry out of infinite loop
+                        await prisma.syncQueue.update({
+                            where: { id: row.id },
+                            data: {
+                                status: 'QUARANTINED',
+                                retryCount: Number(row.retryCount || 0) + 1,
+                                error: 'Malformed JSON payload quarantined',
+                            },
+                        });
                     }
                 }
+                return parsed;
+            };
+
+            const recordFailures = async (rows: any[], err: any, reasonOverride?: string) => {
+                const httpStatus = Number(err?.response?.status || 0);
+                const permanentRejection = httpStatus >= 400 && httpStatus < 500 && httpStatus !== 429;
+                const message = String(reasonOverride || err?.response?.data?.error || err?.message || 'Sync error').slice(0, 350);
+                for (const row of rows) {
+                    const nextRetry = Number(row.retryCount || 0) + 1;
+                    const quarantine = permanentRejection || nextRetry >= 5;
+                    await prisma.syncQueue.update({
+                        where: { id: row.id },
+                        data: {
+                            retryCount: nextRetry,
+                            status: quarantine ? 'QUARANTINED' : 'PENDING',
+                            error: message,
+                        },
+                    });
+                }
+            };
+
+            const idsToDelete: string[] = [];
+
+            // 1. Sales batch
+            const saleEntries = await parseQueuedRows(pending.filter((i: any) => i.model === 'Sale'));
+            if (saleEntries.length > 0) {
+                try {
+                    const sales = saleEntries.map((e) => e.record);
+                    const saleRes = await axios.post(`${this.apiUrl}/api/sync/sales`, { sales }, { headers: this.getSyncHeaders() });
+                    const confirmedIds: string[] = Array.isArray(saleRes.data?.syncedIds)
+                        ? saleRes.data.syncedIds
+                        : sales.map((s: any) => s.id);
+                    const confirmedSet = new Set(confirmedIds);
+
+                    if (confirmedIds.length > 0) {
+                        await prisma.sale.updateMany({
+                            where: { id: { in: confirmedIds } },
+                            data: { isSynced: true, lastSyncedAt: new Date() },
+                        });
+                    }
+                    const failedSaleRows: any[] = [];
+                    for (const entry of saleEntries) {
+                        if (confirmedSet.has(entry.record?.id)) {
+                            idsToDelete.push(entry.row.id);
+                        } else {
+                            failedSaleRows.push(entry.row);
+                        }
+                    }
+                    if (failedSaleRows.length > 0) {
+                        await recordFailures(failedSaleRows, null, 'Sale rejected by cloud sync');
+                    }
+                } catch (saleErr: any) {
+                    await recordFailures(saleEntries.map((e) => e.row), saleErr);
+                }
             }
 
-            if (exchanges.length > 0) {
-                await axios.post(`${this.apiUrl}/api/sync/exchanges`, { exchanges }, { headers: this.getSyncHeaders() });
-                const exIds = exchanges.map((e: any) => e.id);
-                await prisma.exchange.updateMany({
-                    where: { id: { in: exIds } },
-                    data: { isSynced: true, lastSyncedAt: new Date() }
-                });
+            // 2. Exchanges batch
+            const exchangeEntries = await parseQueuedRows(pending.filter((i: any) => i.model === 'Exchange'));
+            if (exchangeEntries.length > 0) {
+                try {
+                    const exchanges = exchangeEntries.map((e) => e.record);
+                    await axios.post(`${this.apiUrl}/api/sync/exchanges`, { exchanges }, { headers: this.getSyncHeaders() });
+                    await prisma.exchange.updateMany({
+                        where: { id: { in: exchanges.map((e: any) => e.id) } },
+                        data: { isSynced: true, lastSyncedAt: new Date() },
+                    });
+                    idsToDelete.push(...exchangeEntries.map((e) => e.row.id));
+                } catch (exErr: any) {
+                    await recordFailures(exchangeEntries.map((e) => e.row), exErr);
+                }
             }
 
-            if (refunds.length > 0) {
-                await axios.post(`${this.apiUrl}/api/sync/refunds`, { refunds }, { headers: this.getSyncHeaders() });
-                const refIds = refunds.map((r: any) => r.id);
-                await prisma.refund.updateMany({
-                    where: { id: { in: refIds } },
-                    data: { isSynced: true, lastSyncedAt: new Date() }
-                });
+            // 3. Refunds batch
+            const refundEntries = await parseQueuedRows(pending.filter((i: any) => i.model === 'Refund'));
+            if (refundEntries.length > 0) {
+                try {
+                    const refunds = refundEntries.map((e) => e.record);
+                    await axios.post(`${this.apiUrl}/api/sync/refunds`, { refunds }, { headers: this.getSyncHeaders() });
+                    await prisma.refund.updateMany({
+                        where: { id: { in: refunds.map((r: any) => r.id) } },
+                        data: { isSynced: true, lastSyncedAt: new Date() },
+                    });
+                    idsToDelete.push(...refundEntries.map((e) => e.row.id));
+                } catch (refErr: any) {
+                    await recordFailures(refundEntries.map((e) => e.row), refErr);
+                }
             }
 
-            const idsToDelete = pending.map((p: any) => p.id).filter((id: string) => !failedQueueIds.has(id));
+            // Delete any other unknown/legacy completed queue models only if verified empty; keep unhandled models from spinning silently
             if (idsToDelete.length > 0) {
                 await prisma.syncQueue.deleteMany({
-                    where: { id: { in: idsToDelete } }
+                    where: { id: { in: idsToDelete } },
                 });
             }
-            console.log(`✅ Successfully drained ${idsToDelete.length} offline records.`);
+            console.log(`✅ Drained ${idsToDelete.length} offline queued record(s).`);
 
             if (this.pendingCashDrawerSync > 0) {
                 const retryLimit = this.pendingCashDrawerSync;
@@ -363,6 +424,11 @@ class CloudSyncService {
             const cloudStatus = await this.getCloudStatus();
             console.log('⚡ [Smart Sync] Cloud Status:', cloudStatus ? 'Online' : 'Offline / Unavailable');
 
+            // 2b. Pull & apply pending mobile directives BEFORE product sync so updated prices/status push immediately
+            await this.pullAndApplyManagerDirectives({ allowManualApply: false }).catch((dirErr: any) =>
+                console.warn('⚡ [Smart Sync] Directive pull skipped:', dirErr?.message || dirErr)
+            );
+
             let salesCount = 0;
             let productsCount = 0;
             let exchangesCount = 0;
@@ -370,28 +436,11 @@ class CloudSyncService {
             let cataloguePending = 0;
             const stepErrors: string[] = [];
 
-            // 3. Delta Sync: Products (isolated so a product failure never blocks sales/cash-drawer sync)
+            // 3. Delta Sync: Products (includes variants updated by applied directives in step 2b)
             try {
-                let productCursor: string | undefined;
-                while (true) {
-                    const unsyncedProducts = await prisma.product.findMany({
-                        where: {
-                            OR: [{ isSynced: false }, { variants: { some: { isSynced: false } } }],
-                            ...(productCursor ? { id: { gt: productCursor } } : {}),
-                        },
-                        include: { category: true, variants: true },
-                        orderBy: { id: 'asc' },
-                        take: 100,
-                    });
-                    if (unsyncedProducts.length === 0) break;
-                    productCursor = unsyncedProducts[unsyncedProducts.length - 1].id;
-                    console.log(`⚡ [Smart Sync] Syncing ${unsyncedProducts.length} unsynced products...`);
-                    const inventoryResult = await this.syncInventory(unsyncedProducts, cloudStatus);
-                    if (!inventoryResult.success) throw new Error(inventoryResult.error);
-                    await acknowledgeCatalogueSync(prisma, inventoryResult.syncedProducts);
-                    cataloguePending += inventoryResult.pendingProducts.length;
-                    productsCount += inventoryResult.syncedProducts.length;
-                }
+                const pushed = await this.pushUnsyncedProducts(cloudStatus);
+                cataloguePending += pushed.cataloguePending;
+                productsCount += pushed.productsCount;
             } catch (prodErr: any) {
                 console.warn('⚡ [Smart Sync] Product sync step warning:', prodErr?.message || prodErr);
                 stepErrors.push(prodErr?.message || 'Product sync failed');
@@ -560,9 +609,9 @@ class CloudSyncService {
                 console.warn('Cash drawer sync skipped:', err?.message || err)
             );
 
-            // 8. AI Store Manager Snapshot & Mobile Directives
-            await this.syncManagerSnapshotAndDirectives().catch((err: any) =>
-                console.warn('AI Manager sync skipped:', err?.message || err)
+            // 8. Push fresh Store Manager Snapshot & Retail Operations (after directives + product/sales deltas)
+            await this.pushManagerSnapshotAndOperations().catch((err: any) =>
+                console.warn('AI Manager snapshot sync skipped:', err?.message || err)
             );
 
             const totalSynced = salesCount + productsCount + exchangesCount + refundsCount;
@@ -690,18 +739,18 @@ class CloudSyncService {
                     const costConfidence = hasVerifiedCost
                         ? 'VERIFIED'
                         : Number(v.costPrice || 0) > 0
-                        ? 'ESTIMATED'
-                        : 'UNKNOWN';
+                            ? 'ESTIMATED'
+                            : 'UNKNOWN';
                     return {
                         ...v,
                         ...(hasTracking ? { isTracked: trackedSet.has(v.id) } : {}),
                         costConfidence,
                         ...(lp
                             ? {
-                                  lastSupplierName: lp.supplier || null,
-                                  lastPurchaseUnitCost: lp.unitCostRupees,
-                                  lastPurchasedAt: lp.date ? `${lp.date}T00:00:00.000Z` : null,
-                              }
+                                lastSupplierName: lp.supplier || null,
+                                lastPurchaseUnitCost: lp.unitCostRupees,
+                                lastPurchasedAt: lp.date ? `${lp.date}T00:00:00.000Z` : null,
+                            }
                             : {}),
                     };
                 }),
@@ -773,15 +822,42 @@ class CloudSyncService {
         }
     }
 
-    async syncManagerSnapshotAndDirectives() {
+    private async pushUnsyncedProducts(knownCloudStatus?: any) {
+        let productsCount = 0;
+        let cataloguePending = 0;
+        const cloudStatus = knownCloudStatus === undefined ? await this.getCloudStatus() : knownCloudStatus;
+        let productCursor: string | undefined;
+        while (true) {
+            const unsyncedProducts = await prisma.product.findMany({
+                where: {
+                    OR: [{ isSynced: false }, { variants: { some: { isSynced: false } } }],
+                    ...(productCursor ? { id: { gt: productCursor } } : {}),
+                },
+                include: { category: true, variants: true },
+                orderBy: { id: 'asc' },
+                take: 100,
+            });
+            if (unsyncedProducts.length === 0) break;
+            productCursor = unsyncedProducts[unsyncedProducts.length - 1].id;
+            console.log(`⚡ [Smart Sync] Syncing ${unsyncedProducts.length} unsynced products...`);
+            const inventoryResult = await this.syncInventory(unsyncedProducts, cloudStatus);
+            if (!inventoryResult.success) throw new Error(inventoryResult.error);
+            await acknowledgeCatalogueSync(prisma, inventoryResult.syncedProducts);
+            cataloguePending += inventoryResult.pendingProducts.length;
+            productsCount += inventoryResult.syncedProducts.length;
+        }
+        return { productsCount, cataloguePending };
+    }
+
+    async pullAndApplyManagerDirectives(options: { allowManualApply?: boolean } = {}) {
         if (!this.apiUrl || !prisma || !this.syncSecret || this.uploadBlocked) {
-            return { success: false, appliedDirectives: 0, error: this.uploadBlockReason || 'Sync not configured' };
+            return { success: false, appliedDirectives: 0, deferredDirectives: 0, error: this.uploadBlockReason || 'Sync not configured' };
         }
 
         let appliedDirectives = 0;
+        let deferredDirectives = 0;
         const headers = this.getSyncHeaders();
 
-        // 1. Pull pending mobile directives + recent anonymized WhatsApp/IG inquiry texts
         try {
             const pullRes = await axios.get(`${this.apiUrl}/api/sync/manager-directives`, {
                 headers,
@@ -798,59 +874,144 @@ class CloudSyncService {
                 });
             }
 
-            const acks: Array<{ id: string; status: 'APPLIED' | 'FAILED'; error?: string }> = [];
+            let localAutoApply = Boolean(DEFAULT_MANAGER_CONFIG.autoApplyMobileDirectives);
+            try {
+                const cfgRow = await prisma.setting.findUnique({ where: { key: AI_MANAGER_CONFIG_KEY } });
+                if (cfgRow?.value) {
+                    const parsedCfg = JSON.parse(cfgRow.value);
+                    if (typeof parsedCfg.autoApplyMobileDirectives === 'boolean') {
+                        localAutoApply = parsedCfg.autoApplyMobileDirectives;
+                    }
+                }
+            } catch { }
+
+            const shouldAutoApply = Boolean(options.allowManualApply || localAutoApply);
+            if (!shouldAutoApply) {
+                await prisma.setting.upsert({
+                    where: { key: AI_MANAGER_PENDING_DIRECTIVES_KEY },
+                    update: { value: JSON.stringify(directives) },
+                    create: { key: AI_MANAGER_PENDING_DIRECTIVES_KEY, value: JSON.stringify(directives) },
+                });
+                deferredDirectives = directives.length;
+                return { success: true, appliedDirectives: 0, deferredDirectives };
+            }
+
+            await prisma.setting
+                .upsert({
+                    where: { key: AI_MANAGER_PENDING_DIRECTIVES_KEY },
+                    update: { value: JSON.stringify([]) },
+                    create: { key: AI_MANAGER_PENDING_DIRECTIVES_KEY, value: JSON.stringify([]) },
+                })
+                .catch(() => undefined);
+
+            const acks: Array<{ id: string; status: 'APPLIED' | 'FAILED'; retryable?: boolean; error?: string }> = [];
             for (const d of directives) {
                 try {
                     const actor = d.requestedById
                         ? await prisma.user.findUnique({ where: { id: d.requestedById } })
                         : null;
                     if (!actor || !actor.isActive) {
-                        acks.push({ id: d.id, status: 'FAILED', error: 'Requesting user is unavailable on shop PC.' });
+                        acks.push({ id: d.id, status: 'FAILED', retryable: false, error: 'Requesting user is unavailable on shop PC.' });
                         continue;
                     }
                     const payload = typeof d.payloadJson === 'string' ? JSON.parse(d.payloadJson) : d.payload;
-                    await executeManagerAction(prisma, payload, actor);
+                    let precondition: any = undefined;
+                    if (typeof d.preconditionJson === 'string' && d.preconditionJson.trim()) {
+                        try {
+                            precondition = JSON.parse(d.preconditionJson);
+                        } catch { }
+                    }
+                    await executeManagerAction(
+                        prisma,
+                        {
+                            ...payload,
+                            directiveId: d.id,
+                            operationId: d.operationId || payload?.operationId || d.id,
+                            precondition,
+                        },
+                        actor
+                    );
                     acks.push({ id: d.id, status: 'APPLIED' });
                     appliedDirectives++;
                 } catch (err: any) {
-                    acks.push({ id: d.id, status: 'FAILED', error: err?.message || 'Failed to apply on PC' });
+                    const msg = String(err?.message || 'Failed to apply on PC');
+                    const isTerminal =
+                        Boolean(err?.isTerminal) ||
+                        /permission|unavailable|missing|inactive|exceed MRP|safe floor|Precondition|already/i.test(msg);
+                    acks.push({
+                        id: d.id,
+                        status: 'FAILED',
+                        retryable: !isTerminal,
+                        error: msg,
+                    });
                 }
             }
 
             if (acks.length > 0) {
-                await axios.post(`${this.apiUrl}/api/sync/manager-directives/ack`, { results: acks }, {
-                    headers,
-                    timeout: 15000,
-                });
+                await axios.post(
+                    `${this.apiUrl}/api/sync/manager-directives/ack`,
+                    { results: acks },
+                    { headers, timeout: 15000 }
+                );
             }
+            return { success: true, appliedDirectives, deferredDirectives };
         } catch (err: any) {
             console.warn('Pull manager directives skipped:', err?.message || err);
+            return { success: false, appliedDirectives, deferredDirectives, error: err?.message || 'Directive pull failed' };
         }
+    }
 
-        // 2. Push fresh full desktop StoreManagerReport snapshot to cloud
+    async pushManagerSnapshotAndOperations() {
+        if (!this.apiUrl || !prisma || !this.syncSecret || this.uploadBlocked) {
+            return { success: false, error: this.uploadBlockReason || 'Sync not configured' };
+        }
+        const headers = this.getSyncHeaders();
+
         const adminActor = await prisma.user.findFirst({
             where: { role: 'ADMIN', isActive: true },
             orderBy: { createdAt: 'asc' },
         });
         if (adminActor) {
             const report = await getStoreManagerReport(prisma, adminActor);
-            await axios.post(`${this.apiUrl}/api/sync/manager-snapshot`, {
-                sourceBasis: report.sourceBasis,
-                throughDate: report.throughDate,
-                generatedAt: report.generatedAt,
-                report,
-            }, {
-                headers,
-                timeout: 20000,
-            });
+            await axios.post(
+                `${this.apiUrl}/api/sync/manager-snapshot`,
+                {
+                    sourceBasis: report.sourceBasis,
+                    throughDate: report.throughDate,
+                    generatedAt: report.generatedAt,
+                    report,
+                },
+                {
+                    headers,
+                    timeout: 20000,
+                }
+            );
         }
 
-        // 3. Push structured retail operations (Suppliers, Purchases, Categorized Expenses, Masked Credit Notes)
         await this.syncOperationsToCloud().catch((err: any) =>
             console.warn('Operations sync skipped:', err?.message || err)
         );
+        return { success: true };
+    }
 
-        return { success: true, appliedDirectives };
+    async syncManagerSnapshotAndDirectives(options: { allowManualApply?: boolean } = {}) {
+        if (!this.apiUrl || !prisma || !this.syncSecret || this.uploadBlocked) {
+            return { success: false, appliedDirectives: 0, deferredDirectives: 0, error: this.uploadBlockReason || 'Sync not configured' };
+        }
+
+        const pulled = await this.pullAndApplyManagerDirectives(options);
+        if (pulled.appliedDirectives > 0) {
+            await this.pushUnsyncedProducts().catch((err: any) =>
+                console.warn('Post-directive variant push warning:', err?.message || err)
+            );
+        }
+        await this.pushManagerSnapshotAndOperations();
+
+        return {
+            success: true,
+            appliedDirectives: pulled.appliedDirectives,
+            deferredDirectives: pulled.deferredDirectives,
+        };
     }
 
     async syncOperationsToCloud() {
@@ -934,32 +1095,32 @@ class CloudSyncService {
         }
         const expenses = tableSet.has('ShopExpense')
             ? (await prisma.$queryRawUnsafe(`SELECT id, expenseDate, category, amountPaise, note, paymentSource, status FROM ShopExpense ORDER BY expenseDate DESC, createdAt DESC LIMIT 120`)).map((e: any) => ({
-                  id: String(e.id),
-                  expenseDate: String(e.expenseDate || ''),
-                  category: String(e.category || 'OTHER'),
-                  amountPaise: Number(e.amountPaise || 0),
-                  note: String(e.note || ''),
-                  paymentSource: String(e.paymentSource || 'CASH_DRAWER'),
-                  status: String(e.status || 'ACTIVE'),
-              }))
+                id: String(e.id),
+                expenseDate: String(e.expenseDate || ''),
+                category: String(e.category || 'OTHER'),
+                amountPaise: Number(e.amountPaise || 0),
+                note: String(e.note || ''),
+                paymentSource: String(e.paymentSource || 'CASH_DRAWER'),
+                status: String(e.status || 'ACTIVE'),
+            }))
             : [];
         const creditNotes = tableSet.has('CreditNote')
             ? (await prisma.$queryRawUnsafe(`SELECT id, code, customerName, customerPhone, originalBillNo, amountPaise, remainingPaise, reason, status, createdAt FROM CreditNote ORDER BY createdAt DESC LIMIT 120`)).map((c: any) => {
-                  const digits = String(c.customerPhone || '').replace(/\D+/g, '');
-                  const customerPhoneMasked = !digits ? null : digits.length < 4 ? '****' : `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
-                  return {
-                      id: String(c.id),
-                      code: String(c.code),
-                      customerName: c.customerName ? String(c.customerName) : null,
-                      customerPhoneMasked,
-                      originalBillNo: c.originalBillNo ? String(c.originalBillNo) : null,
-                      amountPaise: Number(c.amountPaise || 0),
-                      remainingPaise: Number(c.remainingPaise || 0),
-                      reason: c.reason ? String(c.reason) : null,
-                      status: String(c.status || 'ACTIVE'),
-                      createdAt: String(c.createdAt || ''),
-                  };
-              })
+                const digits = String(c.customerPhone || '').replace(/\D+/g, '');
+                const customerPhoneMasked = !digits ? null : digits.length < 4 ? '****' : `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
+                return {
+                    id: String(c.id),
+                    code: String(c.code),
+                    customerName: c.customerName ? String(c.customerName) : null,
+                    customerPhoneMasked,
+                    originalBillNo: c.originalBillNo ? String(c.originalBillNo) : null,
+                    amountPaise: Number(c.amountPaise || 0),
+                    remainingPaise: Number(c.remainingPaise || 0),
+                    reason: c.reason ? String(c.reason) : null,
+                    status: String(c.status || 'ACTIVE'),
+                    createdAt: String(c.createdAt || ''),
+                };
+            })
             : [];
 
         const res = await axios.post(
@@ -1172,7 +1333,7 @@ class CloudSyncService {
                 while (skip < unsyncedSales) {
                     const sales = await prisma.sale.findMany({
                         where: { isSynced: false },
-                        include: { 
+                        include: {
                             items: true,
                             payments: true,
                             user: { select: { username: true, name: true } }
@@ -1253,7 +1414,7 @@ class CloudSyncService {
                 const batchSize = 100;
                 for (let i = 0; i < movements.length; i += batchSize) {
                     const batch = movements.slice(i, i + batchSize);
-                    
+
                     await axios.post(`${this.apiUrl}/api/sync/inventory-movements`, { movements: batch }, {
                         headers: this.getSyncHeaders()
                     });

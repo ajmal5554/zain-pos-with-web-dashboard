@@ -1,11 +1,22 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma';
 import { Parser } from 'json2csv';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, type AuthRequest } from '../middleware/auth';
+import { requireAnyPermission } from '../lib/rbac';
 
 const router = Router();
 
 router.use(authMiddleware);
+router.use(async (req: AuthRequest, res, next) => {
+    const actor = await requireAnyPermission(
+        req,
+        res,
+        (u) => Boolean(u.permViewSales || u.permViewReports || u.permViewGstReports || u.permEditSales),
+        'Missing permission to view invoices'
+    );
+    if (!actor) return;
+    return next();
+});
 
 const parseDate = (value?: string) => {
     if (!value) return null;

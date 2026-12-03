@@ -1,8 +1,20 @@
 import type {
+    BudgetRestockCandidate,
     ManagerChatMessage,
     ProactiveIdea,
     StoreManagerReport,
 } from '../src/types/manager';
+import {
+    allocateBuyingBudget,
+    evaluatePurchaseDecision,
+    parseSupplierQuoteText,
+    toCostConfidenceTier,
+} from '../src/lib/retailIntelligence';
+import {
+    buildClimatePriorFallback,
+    evaluateGarmentSeasonalSuitability,
+    getKeralaRetailSeasonContext,
+} from '../src/lib/keralaSeasonality';
 
 export const DEFAULT_MANAGER_GEMINI_MODEL = 'gemini-2.5-flash';
 
@@ -192,6 +204,27 @@ export function buildCompactStoreContext(report: StoreManagerReport) {
             whyNow: i.whyNow,
             trialBudget: inr(i.estimatedBudgetPaise),
         })),
+        inventoryIntelligence: report.inventoryIntelligence
+            ? {
+                  ageingCohorts: report.inventoryIntelligence.ageingCohorts.map((c) => ({
+                      label: c.label,
+                      units: c.totalUnits,
+                      retailValue: inr(c.retailValuePaise),
+                      ...(report.costAccessGranted ? { costValue: inr(c.costValuePaise) } : {}),
+                  })),
+                  topCategories: report.inventoryIntelligence.categories.slice(0, 8).map((c) => ({
+                      category: c.categoryName,
+                      units: c.totalUnits,
+                      sold28d: c.sold28Units,
+                      trendPercent: c.trendPercent,
+                      deadSharePercent: c.deadSharePercent,
+                      missingCoreSizes: c.missingCoreSizes,
+                      health: c.healthTag,
+                  })),
+                  decliningCount: report.inventoryIntelligence.decliningItems.length,
+                  sizeGapCount: report.inventoryIntelligence.sizeCurveGaps.length,
+              }
+            : null,
     };
 }
 
@@ -256,6 +289,147 @@ export function answerOfflineManagerQuestion(
         return {
             text: lines.join('\n'),
             highlights: [`${candidates.length} items safe to discount`, `Potential cash unlock ${inr(report.kpis.cashUnlockPotentialPaise)}`],
+        };
+    }
+
+    // Specific Budget Allocation query (when an explicit rupee budget is mentioned alongside budget/split/spend)
+    const budgetRupeesMatch = q.match(/(?:rs\.?|inr|₹)?\s*([\d,]{4,7})\s*(?:budget|rupees|rs|to spend|split|allocate)?/i);
+    if (/(budget|split|allocate|allocation)/i.test(q) && budgetRupeesMatch) {
+        const budgetRupees = Number(budgetRupeesMatch[1].replace(/,/g, ''));
+        if (Number.isFinite(budgetRupees) && budgetRupees >= 1000) {
+            if (!report.costAccessGranted) {
+                return {
+                    text: 'Budget allocation requires cost-price permission (Owner/Admin login) so we can calculate unit costs and reserve safety buffers.',
+                    highlights: ['Log in as Owner/Admin to run budget allocation'],
+                };
+            }
+            const restockCandidates: BudgetRestockCandidate[] = report.restockPlan.map((r) => ({
+                variantId: r.variantId,
+                productId: r.productId,
+                name: r.name,
+                category: r.category,
+                size: r.size,
+                color: r.color,
+                currentStock: r.currentStock,
+                suggestedQty: r.suggestedQty,
+                netUnits28: r.netUnits28,
+                daysCover: r.daysCover,
+                urgency: r.urgency,
+                unitCostPaise: r.unitCostPaise,
+                costConfidence: toCostConfidenceTier(r.costSource, r.unitCostPaise),
+                sellingPricePaise: r.sellingPricePaise,
+                lastSupplier: r.lastSupplier,
+            }));
+            const alloc = allocateBuyingBudget({
+                confirmedBudgetPaise: Math.round(budgetRupees * 100),
+                restockCandidates,
+                inventoryIntelligence: report.inventoryIntelligence,
+                costAccessGranted: true,
+            });
+            lines.push(
+                `**Buying Budget Plan for ${inr(alloc.confirmedBudgetPaise)}** (Reserve ${inr(alloc.reserveBufferPaise)}, Allocated ${inr(alloc.allocatedTotalPaise)}):`
+            );
+            for (const a of alloc.allocations.slice(0, 6)) {
+                lines.push(`• **${a.name}${a.size ? ` (${a.size})` : ''}**: ${a.qty} pcs @ ${inr(a.unitCostPaise)} = ${inr(a.allocatedPaise)} (${a.reason})`);
+            }
+            if (!alloc.allocations.length) {
+                lines.push('• No priced restock candidates met reorder & confidence rules — check unknown-cost items or new ideas first.');
+            }
+            return {
+                text: lines.join('\n'),
+                highlights: [
+                    `Allocated ${inr(alloc.allocatedTotalPaise)}`,
+                    `Safety reserve ${inr(alloc.reserveBufferPaise)}`,
+                ],
+            };
+        }
+    }
+
+    // Specific Supplier Quotation / Purchase Decision query
+    const looksLikePurchaseEvaluation =
+        (/(should i buy|should i purchase|evaluate quote|supplier quote|quotation)/i.test(q) ||
+            (/(?:@|cost|rate|moq)\s*[:=\-]?\s*(?:rs\.?|inr|₹)?\s*\d+/i.test(q) && /(buy|purchase|quote|order|pcs|pieces)/i.test(q))) &&
+        !/(discount|offer|clear|margin)/i.test(q);
+    if (looksLikePurchaseEvaluation) {
+        const parsed = parseSupplierQuoteText(question);
+        const categories = report.inventoryIntelligence?.categories || [];
+        const matchedCat = categories.find((c) => q.includes(c.categoryName.toLowerCase()));
+        const seasonCtx = getKeralaRetailSeasonContext(
+            report.throughDate,
+            buildClimatePriorFallback(report.throughDate)
+        );
+        const seasonalHint = evaluateGarmentSeasonalSuitability({
+            productName: parsed.productDescription || question.slice(0, 80),
+            categoryName: matchedCat?.categoryName,
+            fabric: parsed.fabricOrQuality,
+            gsm: parsed.gsm,
+            context: seasonCtx,
+        });
+        const decision = evaluatePurchaseDecision({
+            todayIsoDate: report.throughDate,
+            productName: parsed.productDescription || question.slice(0, 80),
+            categoryName: matchedCat?.categoryName || undefined,
+            fabric: parsed.fabricOrQuality,
+            gsm: parsed.gsm,
+            quotationText: question,
+            seasonalHint,
+            variants: [],
+            variantStats: {},
+            inventoryIntelligence: report.inventoryIntelligence,
+            minGrossMarginPercent: report.config.minGrossMarginPercent,
+            costAccessGranted: report.costAccessGranted,
+        });
+        lines.push(`**Purchase Recommendation: ${decision.verdict.replace(/_/g, ' ')}** (Confidence: ${decision.confidence})`);
+        lines.push(`• **Kerala Seasonal Check (${seasonalHint.suitability})**: ${seasonalHint.summary}`);
+        lines.push(`• Recommended Qty: **${decision.recommendedQuantity} pcs**${decision.expectedInvestmentPaise != null ? ` (Est. investment ${inr(decision.expectedInvestmentPaise)})` : ''}`);
+        if (decision.financials.costKnown && decision.financials.sellingPriceKnown) {
+            lines.push(`• Cash Landed Cost: **${inr(decision.financials.cashLandedCostPerPiecePaise)}/pc**, Est. Margin: **${decision.financials.grossMarginPercent}%**`);
+        }
+        lines.push(`• Next Step: ${decision.recommendedNextAction}`);
+        return {
+            text: lines.join('\n'),
+            highlights: [decision.verdict, `Season: ${seasonalHint.suitability}`],
+        };
+    }
+
+    // Kerala Weather / Festival Seasonality query
+    if (/(weather|monsoon|rain|summer|winter|onam|vishu|eid|sabarimala|climate|season)/i.test(q) && !/(idea|new|never|discount|stock|restock)/i.test(q)) {
+        const seasonCtx = getKeralaRetailSeasonContext(
+            report.throughDate,
+            buildClimatePriorFallback(report.throughDate)
+        );
+        lines.push(`**Nileshwar & Kasaragod Retail Climate Context (${seasonCtx.todayIsoDate}):**`);
+        lines.push(`• ${seasonCtx.weather.summary}`);
+        for (const w of seasonCtx.activeWindows) {
+            lines.push(`• **Active Window — ${w.name}**: ${w.detail} *(Favors: ${w.categoriesFavored.slice(0, 4).join(', ')})*`);
+        }
+        for (const u of seasonCtx.upcomingWindows.slice(0, 2)) {
+            lines.push(`• **Upcoming Window — ${u.name}**: ${u.detail}`);
+        }
+        return {
+            text: lines.join('\n'),
+            highlights: [seasonCtx.weather.regime, `${seasonCtx.activeWindows.length} active Kerala window(s)`],
+        };
+    }
+
+    // Inventory Ageing / Size-Curve / Category Intelligence query
+    if (/(ageing|aging|90 days|cohort|size curve|size gap|declining)/i.test(q) && report.inventoryIntelligence) {
+        const intel = report.inventoryIntelligence;
+        lines.push(`**Inventory Ageing & Size Health (${intel.totalActiveUnits} active pcs):**`);
+        for (const c of intel.ageingCohorts.filter((x) => x.totalUnits > 0)) {
+            lines.push(
+                `• **${c.label}**: ${c.totalUnits} pcs (${inr(c.retailValuePaise)} retail${report.costAccessGranted ? `, cost ${inr(c.costValuePaise)}` : ''})`
+            );
+        }
+        if (intel.sizeCurveGaps.length > 0) {
+            lines.push(`• **Broken Size Curves (${intel.sizeCurveGaps.length})**: e.g. ${intel.sizeCurveGaps[0].summary}`);
+        }
+        if (intel.decliningItems.length > 0) {
+            lines.push(`• **Declining Demand (${intel.decliningItems.length} SKUs held from auto-reorder)**: e.g. ${intel.decliningItems[0].productName} dropped ${intel.decliningItems[0].dropPercent}%.`);
+        }
+        return {
+            text: lines.join('\n'),
+            highlights: [`${intel.sizeCurveGaps.length} size gaps`, `${intel.decliningItems.length} declining SKUs gated`],
         };
     }
 

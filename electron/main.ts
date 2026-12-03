@@ -6424,7 +6424,7 @@ createSecureIpcHandler('manager:syncMobileDirectives', PermissionMiddleware.auth
         }
         cloudSync.setApiUrl(setting.value);
         await loadCloudSyncSecret();
-        const result = await cloudSync.syncManagerSnapshotAndDirectives();
+        const result = await cloudSync.syncManagerSnapshotAndDirectives({ allowManualApply: true });
         return { success: true, data: result };
     } catch (error) {
         return { success: false, error: error instanceof Error ? error.message : 'Could not sync mobile approvals.' };

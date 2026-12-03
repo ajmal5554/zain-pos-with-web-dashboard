@@ -1,3 +1,41 @@
+import type {
+    InventoryIntelligenceSummary,
+} from '../lib/retailIntelligence';
+
+export type {
+    AgeingCohortBucket,
+    AgeingCohortSummary,
+    BudgetAllocatedLine,
+    BudgetAllocationInput,
+    BudgetAllocationResult,
+    BudgetRestockCandidate,
+    BudgetTrialCandidate,
+    CategoryIntelligenceSummary,
+    CategorySizeMetric,
+    ConfidenceAuditSummary,
+    CostConfidenceTier,
+    DecliningVariantSummary,
+    EvidenceTag,
+    ExternalResearchBenchmark,
+    FinancialScenarioResult,
+    GarmentSizeFamily,
+    InventoryIntelligenceSummary,
+    ParsedSupplierQuotation,
+    PastPurchaseBenchmarkLine,
+    PurchaseDecisionInput,
+    PurchaseDecisionResult,
+    PurchaseEvidenceItem,
+    PurchaseFinancialEvaluation,
+    PurchaseFinancialInput,
+    PurchaseSizeAllocationRow,
+    PurchaseVerdict,
+    SeasonalSuitabilityHint,
+    SizeCurveGapSummary,
+    VariantIntelligenceInput,
+    VariantReplenishmentGate,
+    VariantWindowStats,
+} from '../lib/retailIntelligence';
+
 export type CostSource = 'FIFO_LOT' | 'LAST_PURCHASE' | 'CATALOGUE' | 'UNKNOWN';
 export type StockTrustLevel = 'AUDITED' | 'LEGACY' | 'OBSERVING';
 export type ReportBasis = 'DESKTOP_FULL' | 'CLOUD_LIVE_ESTIMATE';
@@ -310,7 +348,15 @@ export interface StoreManagerReport {
         geminiConfigured: boolean;
         lastIdeaRefreshAt: string | null;
     };
+    inventoryIntelligence?: InventoryIntelligenceSummary;
     operationsSummary?: ManagerOperationsSummary;
+}
+
+export interface DirectivePrecondition {
+    expectedIsActive?: boolean;
+    expectedSellingPriceRupees?: number;
+    expectedMrpRupees?: number;
+    expectedCostPriceRupees?: number;
 }
 
 export type ManagerActionInput =
@@ -320,11 +366,17 @@ export type ManagerActionInput =
           newSellingPriceRupees: number;
           allowBelowFloorOverride?: boolean;
           reason?: string;
+          directiveId?: string;
+          operationId?: string;
+          precondition?: DirectivePrecondition;
       }
     | {
           type: 'DEACTIVATE_VARIANT';
           variantId: string;
           reason?: string;
+          directiveId?: string;
+          operationId?: string;
+          precondition?: DirectivePrecondition;
       }
     | {
           type: 'BUILD_PURCHASE_DRAFT';
@@ -377,5 +429,6 @@ export interface ManagerActionResult {
         notes: string;
     };
     directiveId?: string;
+    alreadyApplied?: boolean;
     error?: string;
 }

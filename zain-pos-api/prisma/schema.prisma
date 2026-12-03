@@ -39,6 +39,7 @@ model User {
   permViewInsights    Boolean @default(false)
   permManageCashDrawer Boolean @default(true)
   maxDiscount         Float   @default(0.0)
+  tokenVersion        Int     @default(1) @map("token_version")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -517,17 +518,23 @@ model StoreManagerSnapshot {
 }
 
 model ManagerDirective {
-  id              String    @id @default(uuid())
-  shopId          String    @map("shop_id")
-  actionType      String    @map("action_type")
-  summary         String
-  payloadJson     String    @map("payload_json")
-  status          String    @default("PENDING_DESKTOP") // 'PENDING_DESKTOP' | 'APPLIED' | 'FAILED' | 'CANCELLED'
-  requestedById   String    @map("requested_by_id")
-  requestedByName String    @map("requested_by_name")
-  error           String?
-  createdAt       DateTime  @default(now()) @map("created_at")
-  appliedAt       DateTime? @map("applied_at")
+  id               String    @id @default(uuid())
+  shopId           String    @map("shop_id")
+  operationId      String?   @unique @map("operation_id")
+  actionType       String    @map("action_type")
+  summary          String
+  payloadJson      String    @map("payload_json")
+  preconditionJson String?   @map("precondition_json")
+  status           String    @default("PENDING_DESKTOP") // 'PENDING_DESKTOP' | 'APPLIED' | 'FAILED' | 'CANCELLED' | 'EXPIRED'
+  requestedById    String    @map("requested_by_id")
+  requestedByName  String    @map("requested_by_name")
+  approvedById     String?   @map("approved_by_id")
+  approvedAt       DateTime? @map("approved_at")
+  expiresAt        DateTime? @map("expires_at")
+  attemptCount     Int       @default(0) @map("attempt_count")
+  error            String?
+  createdAt        DateTime  @default(now()) @map("created_at")
+  appliedAt        DateTime? @map("applied_at")
 
   @@index([shopId, status])
   @@index([createdAt])
@@ -627,4 +634,15 @@ model CreditNoteSummary {
 
   @@index([status])
   @@map("credit_note_summaries")
+}
+
+model OAuthTokenJti {
+  jti       String   @id
+  kind      String
+  userId    String   @map("user_id")
+  expiresAt DateTime @map("expires_at")
+  usedAt    DateTime @default(now()) @map("used_at")
+
+  @@index([expiresAt])
+  @@map("oauth_token_jtis")
 }

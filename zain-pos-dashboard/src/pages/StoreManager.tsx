@@ -106,6 +106,8 @@ export default function StoreManagerPage() {
     const [mcpInfo, setMcpInfo] = useState<{ mcpUrl: string; sseUrl: string } | null>(null);
     const [mcpToken, setMcpToken] = useState('');
     const [mintingToken, setMintingToken] = useState(false);
+    const [revokingSessions, setRevokingSessions] = useState(false);
+    const [confirmRevokeOpen, setConfirmRevokeOpen] = useState(false);
 
     const openMcpDialog = async () => {
         setMcpOpen(true);
@@ -128,6 +130,23 @@ export default function StoreManagerPage() {
             toast.error(err?.response?.data?.error || 'Could not generate MCP token');
         } finally {
             setMintingToken(false);
+        }
+    };
+
+    const handleRevokeAiSessions = async () => {
+        setRevokingSessions(true);
+        try {
+            const res = await mobileManagerService.revokeAiSessions();
+            if (res.token) {
+                localStorage.setItem('token', res.token);
+            }
+            setMcpToken('');
+            setConfirmRevokeOpen(false);
+            toast.success(res.message || 'All previous Phone AI / MCP sessions revoked.');
+        } catch (err: any) {
+            toast.error(err?.response?.data?.error || 'Could not revoke AI sessions');
+        } finally {
+            setRevokingSessions(false);
         }
     };
 
@@ -1030,10 +1049,48 @@ export default function StoreManagerPage() {
                                     </Button>
                                 </div>
                             )}
+                            <div className="pt-2 border-t flex items-center justify-between gap-2">
+                                <span className="text-[11px] text-slate-600">
+                                    Lost a phone or rotated access? Revoke all issued MCP &amp; AI sessions immediately.
+                                </span>
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="text-rose-700 border-rose-200 hover:bg-rose-50 shrink-0"
+                                    onClick={() => setConfirmRevokeOpen(true)}
+                                    disabled={revokingSessions}
+                                >
+                                    Revoke All AI Sessions
+                                </Button>
+                            </div>
                         </div>
                     </div>
                     <DialogFooter>
                         <Button onClick={() => setMcpOpen(false)}>Done</Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* Confirm Revoke All AI Sessions Modal */}
+            <Dialog open={confirmRevokeOpen} onOpenChange={setConfirmRevokeOpen}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Revoke All AI &amp; MCP Sessions?</DialogTitle>
+                        <DialogDescription>
+                            This will immediately disconnect all existing Claude / ChatGPT Phone AI connections and personal Bearer tokens. You can reconnect anytime by signing in again.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button variant="outline" onClick={() => setConfirmRevokeOpen(false)} disabled={revokingSessions}>
+                            Cancel
+                        </Button>
+                        <Button
+                            variant="destructive"
+                            onClick={() => void handleRevokeAiSessions()}
+                            disabled={revokingSessions}
+                        >
+                            {revokingSessions ? 'Revoking...' : 'Confirm Revoke'}
+                        </Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

@@ -1,10 +1,21 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, type AuthRequest } from '../middleware/auth';
+import { requireAnyPermission } from '../lib/rbac';
 
 const router = Router();
 
 router.use(authMiddleware);
+router.use(async (req: AuthRequest, res, next) => {
+    const actor = await requireAnyPermission(
+        req,
+        res,
+        (u) => Boolean(u.permViewSales || u.permViewReports || u.permViewGstReports || u.permViewInsights),
+        'Missing permission to view sales'
+    );
+    if (!actor) return;
+    return next();
+});
 
 const buildEffectiveSaleDateWhere = (startDate: Date | null, endDate: Date | null) => {
     if (!startDate && !endDate) return undefined;

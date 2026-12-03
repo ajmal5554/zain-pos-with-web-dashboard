@@ -1,6 +1,11 @@
 import { indiaDay, shiftDay } from './salesOutlook';
 import { calculateSafeDiscount, resolveEffectiveCostPaise } from './managerDiscount';
 import { buildDeterministicProactiveIdeas } from './managerIdeas';
+import {
+    analyzeInventoryIntelligence,
+    type VariantIntelligenceInput,
+    type VariantWindowStats,
+} from './retailIntelligence';
 import type {
     CostSource,
     ManagerConfig,
@@ -128,7 +133,9 @@ export function buildStoreManagerReport(input: ManagerEngineInput): StoreManager
 
     // 1. Aggregate sales, returns, hours, weekdays, discounts, payment modes
     const sold28 = new Map<string, number>();
+    const prev28Sold = new Map<string, number>();
     const sold60 = new Map<string, number>();
+    const revenue60 = new Map<string, number>();
     const returned60 = new Map<string, number>();
     const lastSaleDayByVariant = new Map<string, string>();
     const soldTodayOrRecent = new Map<string, number>();
@@ -216,9 +223,12 @@ export function buildStoreManagerReport(input: ManagerEngineInput): StoreManager
             }
             if (s.effectiveDate >= d28 && s.effectiveDate < today) {
                 sold28.set(item.variantId, (sold28.get(item.variantId) || 0) + item.quantity);
+            } else if (s.effectiveDate >= d56 && s.effectiveDate < d28) {
+                prev28Sold.set(item.variantId, (prev28Sold.get(item.variantId) || 0) + item.quantity);
             }
             if (s.effectiveDate >= d60 && s.effectiveDate <= today) {
                 sold60.set(item.variantId, (sold60.get(item.variantId) || 0) + item.quantity);
+                revenue60.set(item.variantId, (revenue60.get(item.variantId) || 0) + paise(item.total));
             }
             soldTodayOrRecent.set(item.variantId, (soldTodayOrRecent.get(item.variantId) || 0) + item.quantity);
         }
@@ -228,6 +238,8 @@ export function buildStoreManagerReport(input: ManagerEngineInput): StoreManager
         for (const item of r.items) {
             if (r.date >= d28 && r.date < today) {
                 sold28.set(item.variantId, (sold28.get(item.variantId) || 0) - item.quantity);
+            } else if (r.date >= d56 && r.date < d28) {
+                prev28Sold.set(item.variantId, (prev28Sold.get(item.variantId) || 0) - item.quantity);
             }
             if (r.date >= d60 && r.date <= today) {
                 sold60.set(item.variantId, (sold60.get(item.variantId) || 0) - item.quantity);
@@ -258,15 +270,11 @@ export function buildStoreManagerReport(input: ManagerEngineInput): StoreManager
 
     const targetCoverDays = Math.max(7, (config.leadTimeDays || 7) + (config.bufferDays || 21));
 
-    for (const v of activeVariants) {
-        const trust: StockTrustLevel = v.isTracked
-            ? v.activatedAt && indiaDay(new Date(v.activatedAt)) <= d28
-                ? 'AUDITED'
-                : 'OBSERVING'
-            : 'LEGACY';
-        if (trust === 'LEGACY') legacyVariants++;
-        else auditedVariants++;
+    const intelVariants: VariantIntelligenceInput[] = [];
+    const intelStats: Record<string, VariantWindowStats> = {};
+    const resolvedByVariant = new Map<string, { costPaise: number | null; source: CostSource }>();
 
+    for (const v of activeVariants) {
         const fifoUnitCostPaise =
             v.fifoRemainingUnits && v.fifoRemainingUnits > 0 && v.fifoRemainingCostPaise != null
                 ? Math.round(v.fifoRemainingCostPaise / v.fifoRemainingUnits)
@@ -276,6 +284,61 @@ export function buildStoreManagerReport(input: ManagerEngineInput): StoreManager
             lastPurchaseUnitCostPaise: v.lastPurchaseUnitCostPaise,
             catalogueCostRupees: v.costPrice,
         });
+        resolvedByVariant.set(v.id, resolvedCost);
+
+        intelVariants.push({
+            id: v.id,
+            productId: v.productId,
+            productName: v.productName,
+            categoryName: v.categoryName,
+            sku: v.sku,
+            barcode: v.barcode,
+            size: v.size,
+            color: v.color,
+            brand: v.brand ?? null,
+            fabric: v.fabric ?? null,
+            sellingPricePaise: paise(v.sellingPrice),
+            mrpPaise: Math.max(paise(v.sellingPrice), paise(v.mrp)),
+            resolvedCostPaise: input.costAccessGranted ? resolvedCost.costPaise : null,
+            costSource: input.costAccessGranted ? resolvedCost.source : 'UNKNOWN',
+            stock: v.stock,
+            minStock: v.minStock,
+            isActive: v.isActive,
+            isPrepared: v.isPrepared,
+            isTracked: v.isTracked,
+            activatedAt: v.activatedAt ?? null,
+            createdAt: v.createdAt ?? null,
+            oldestLotCreatedAt: v.oldestLotCreatedAt ?? null,
+        });
+        intelStats[v.id] = {
+            net28: sold28.get(v.id) || 0,
+            prev28: prev28Sold.get(v.id) || 0,
+            net60: sold60.get(v.id) || 0,
+            returned60: returned60.get(v.id) || 0,
+            revenue60Paise: revenue60.get(v.id) || 0,
+            lastSoldDay: lastSaleDayByVariant.get(v.id) || null,
+        };
+    }
+
+    const inventoryIntelligence = analyzeInventoryIntelligence({
+        todayIsoDate: today,
+        costAccessGranted: input.costAccessGranted,
+        deadStockDays: config.deadStockDays,
+        slowStockDays: config.slowStockDays,
+        variants: intelVariants,
+        variantStats: intelStats,
+    });
+
+    for (const v of activeVariants) {
+        const trust: StockTrustLevel = v.isTracked
+            ? v.activatedAt && indiaDay(new Date(v.activatedAt)) <= d28
+                ? 'AUDITED'
+                : 'OBSERVING'
+            : 'LEGACY';
+        if (trust === 'LEGACY') legacyVariants++;
+        else auditedVariants++;
+
+        const resolvedCost = resolvedByVariant.get(v.id)!;
         if (resolvedCost.costPaise === null) unknownCostVariants++;
 
         const effectiveCostForReport: number | null = input.costAccessGranted ? resolvedCost.costPaise : null;
@@ -304,11 +367,14 @@ export function buildStoreManagerReport(input: ManagerEngineInput): StoreManager
             }
         }
 
-        // Restock check: selling reliably and cover < leadTime + 14 days (or stock <= minStock on steady sellers)
+        // Restock check gated by Phase 3 replenishment intelligence (never auto-reorder declining, stagnant, or defective items)
         const triggerDays = Math.max(10, (config.leadTimeDays || 7) + 10);
         const targetUnits = Math.ceil(dailyRate * targetCoverDays);
         const rawRestockQty = dailyRate > 0 ? Math.max(0, targetUnits - Math.max(0, v.stock)) : 0;
+        const gate = inventoryIntelligence.gatingByVariantId[v.id];
+        const gateAllowed = !gate || gate.decision === 'ALLOW_REORDER';
         if (
+            gateAllowed &&
             v.stock >= 0 &&
             (net28 >= 2 || net60 >= 4) &&
             ((daysCover !== null && daysCover <= triggerDays && rawRestockQty > 0) ||
@@ -880,5 +946,6 @@ export function buildStoreManagerReport(input: ManagerEngineInput): StoreManager
             geminiConfigured: Boolean(input.geminiConfigured),
             lastIdeaRefreshAt: input.lastIdeaRefreshAt || null,
         },
+        inventoryIntelligence,
     };
 }

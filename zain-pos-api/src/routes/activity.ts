@@ -1,10 +1,21 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, type AuthRequest } from '../middleware/auth';
+import { requireAnyPermission } from '../lib/rbac';
 
 const router = Router();
 
 router.use(authMiddleware);
+router.use(async (req: AuthRequest, res, next) => {
+    const actor = await requireAnyPermission(
+        req,
+        res,
+        (u) => Boolean(u.permViewReports || u.permManageUsers || u.permViewInsights || u.permDeleteAudit),
+        'Missing permission to view activity logs'
+    );
+    if (!actor) return;
+    return next();
+});
 
 const CATEGORY_MAP: Record<string, string[]> = {
     sales: [
@@ -70,10 +81,10 @@ router.get('/', async (req, res) => {
         } = req.query;
 
         const page = Math.max(1, parseInt(req.query.page as string) || 1);
-        const limit = req.query.limit === 'all' || req.query.limit === '0' 
-            ? undefined 
+        const limit = req.query.limit === 'all' || req.query.limit === '0'
+            ? undefined
             : Math.min(2000, Math.max(1, parseInt(req.query.limit as string) || 200));
-        
+
         const includeSystem = req.query.includeSystem !== 'false';
         const isPaginated = req.query.paginate === 'true';
 

@@ -48,29 +48,29 @@ export function maskPhone(raw?: string | null): string | null {
     const str = String(raw || '').trim();
     if (!str) return null;
     const digits = str.replace(/\D+/g, '');
-    if (!digits || digits.length < 4) return '****';
+    if (!digits || digits.length < 5) return '****';
     return `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
 }
 
 /**
  * Masks phone-like sequences inside free-text fields (audit details, bill remarks,
- * WhatsApp message bodies, drawer notes) down to last 4 digits while leaving
- * dates, prices, invoice numbers, and short barcodes untouched.
+ * WhatsApp message bodies, notifications, strategy notes, drawer notes) down to last 4 digits
+ * while leaving dates, prices, invoice numbers, and 10/13-digit EAN barcodes untouched.
  */
 export function maskPhonesInText(text?: string | null): string {
     const src = String(text || '');
     if (!src) return '';
-    return src.replace(
-        /(?:^|(?<=[^\d]))(?:\+?\d{1,3}[\s-]?)?0?[6-9]\d{4}[\s-]?\d{5}\b|\+\d{1,3}[\s-]?\d[\d\s-]{6,11}\d\b/g,
-        (match) => maskPhone(match) || '****'
-    );
+    return src
+        .replace(/\+\d{1,3}[\s-]?(?:\d[\s-]?){7,12}\d(?=$|[^\d])/g, (match) => maskPhone(match) || '****')
+        .replace(/(?:^|(?<=[^\d]))0?[6-9](?:[\s-]?\d){9}(?=$|[^\d])/g, (match) => maskPhone(match) || '****')
+        .replace(/(?:^|(?<=[^\d]))0\d{2,4}[\s-]\d{6,8}(?=$|[^\d])/g, (match) => maskPhone(match) || '****');
 }
 
 export function phoneMatchesSearch(rawPhone: string | null | undefined, query: string): boolean {
     const qDigits = query.replace(/\D+/g, '');
-    if (!qDigits || qDigits.length < 3) return false;
+    if (qDigits.length !== 4) return false;
     const pDigits = String(rawPhone || '').replace(/\D+/g, '');
-    return pDigits.endsWith(qDigits) || pDigits.includes(qDigits);
+    return pDigits.length >= 5 && pDigits.endsWith(qDigits);
 }
 
 /**

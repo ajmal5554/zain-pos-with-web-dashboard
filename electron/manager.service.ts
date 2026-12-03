@@ -5,6 +5,31 @@ import { ensureCatalogueSchema } from './catalogue.service';
 import { indiaDay, shiftDay } from '../src/lib/salesOutlook';
 import { buildStoreManagerReport, type ManagerVariantInput } from '../src/lib/managerEngine';
 import { calculateSafeDiscount, resolveEffectiveCostPaise } from '../src/lib/managerDiscount';
+import {
+    aggregateVariantSalesStats,
+    allocateBuyingBudget,
+    evaluatePurchaseDecision,
+    parseSupplierQuoteText,
+    toCostConfidenceTier,
+    type BudgetAllocationResult,
+    type BudgetRestockCandidate,
+    type BudgetTrialCandidate,
+    type ExternalResearchBenchmark,
+    type InventoryIntelligenceSummary,
+    type PastPurchaseBenchmarkLine,
+    type PurchaseDecisionResult,
+    type SeasonalSuitabilityHint,
+    type VariantIntelligenceInput,
+} from '../src/lib/retailIntelligence';
+import {
+    evaluateGarmentSeasonalSuitability,
+    getKeralaRetailSeasonContext,
+    type KeralaSeasonalContext,
+} from '../src/lib/keralaSeasonality';
+import {
+    fetchNileshwarWeatherForecast,
+    researchExternalMarket,
+} from '../src/lib/externalMarketResearch';
 import { askStoreManager, generateProactiveIdeasWithAi } from './manager-ai.service';
 import type {
     ManagerActionInput,
@@ -52,8 +77,29 @@ function maskSecret(raw?: string): string {
 function maskPhoneLast4(raw?: string | null): string | null {
     const digits = String(raw || '').replace(/\D+/g, '');
     if (!digits) return null;
-    if (digits.length < 4) return '****';
+    if (digits.length < 5) return '****';
     return `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
+}
+
+export class TerminalDirectiveError extends Error {
+    public readonly isTerminal = true;
+    constructor(message: string) {
+        super(message);
+        this.name = 'TerminalDirectiveError';
+    }
+}
+
+export async function ensureAppliedDirectiveSchema(db: any) {
+    await db.$executeRawUnsafe(
+        `CREATE TABLE IF NOT EXISTS "AppliedDirective" (
+            "directiveId" TEXT PRIMARY KEY,
+            "operationId" TEXT UNIQUE,
+            "actionType" TEXT NOT NULL,
+            "status" TEXT NOT NULL,
+            "resultMessage" TEXT,
+            "appliedAt" TEXT NOT NULL
+        )`
+    );
 }
 
 async function readSettingJson<T>(db: any, key: string, fallback: T): Promise<T> {
@@ -796,29 +842,81 @@ export async function executeManagerAction(
 
     if (input.type === 'APPLY_SAFE_PRICE') {
         if (!(user.role === 'ADMIN' || user.permManageProducts)) {
-            throw new Error('Product management permission is required to adjust selling prices.');
+            throw new TerminalDirectiveError('Product management permission is required to adjust selling prices.');
         }
         const newPriceRupees = Number(input.newSellingPriceRupees);
         if (!Number.isFinite(newPriceRupees) || newPriceRupees <= 0 || newPriceRupees > 1_000_000) {
-            throw new Error('Enter a valid positive selling price.');
+            throw new TerminalDirectiveError('Enter a valid positive selling price.');
         }
         const newPricePaise = Math.round(newPriceRupees * 100);
         const roundedRupees = newPricePaise / 100;
 
         await ensureCatalogueSchema(db);
+        await ensureAppliedDirectiveSchema(db);
         const config = await readSettingJson<ManagerConfig>(db, AI_MANAGER_CONFIG_KEY, DEFAULT_MANAGER_CONFIG);
 
         return db.$transaction(async (tx: any) => {
             await tx.$executeRawUnsafe('UPDATE "CatalogueWriteLock" SET "token" = "token" WHERE "id" = 1');
+
+            const opKey = input.operationId || input.directiveId || null;
+            if (opKey || input.directiveId) {
+                const existingApplied: any[] = await tx.$queryRawUnsafe(
+                    `SELECT "directiveId", "status", "resultMessage" FROM "AppliedDirective" WHERE "operationId" = ? OR "directiveId" = ? LIMIT 1`,
+                    opKey || '',
+                    input.directiveId || opKey || ''
+                );
+                if (existingApplied.length > 0 && existingApplied[0].status === 'APPLIED') {
+                    return {
+                        success: true,
+                        mode: 'APPLIED',
+                        alreadyApplied: true,
+                        directiveId: input.directiveId,
+                        message: existingApplied[0].resultMessage || 'Directive already applied on Shop PC.',
+                    };
+                }
+            }
+
             const variant = await tx.productVariant.findUnique({
                 where: { id: input.variantId },
                 include: { product: { include: { category: true } } },
             });
             if (!variant || !variant.isActive) {
-                throw new Error('This product variant is missing or already inactive.');
+                throw new TerminalDirectiveError('This product variant is missing or already inactive.');
             }
             if (roundedRupees > Number(variant.mrp)) {
-                throw new Error(`Selling price ₹${roundedRupees} cannot exceed MRP ₹${variant.mrp}.`);
+                throw new TerminalDirectiveError(`Selling price ₹${roundedRupees} cannot exceed MRP ₹${variant.mrp}.`);
+            }
+
+            if (input.precondition) {
+                const p = input.precondition;
+                if (p.expectedIsActive === true && !variant.isActive) {
+                    throw new TerminalDirectiveError('Precondition failed: variant is no longer active on Shop PC.');
+                }
+                if (
+                    p.expectedSellingPriceRupees != null &&
+                    Math.abs(Number(variant.sellingPrice) - Number(p.expectedSellingPriceRupees)) > 0.01
+                ) {
+                    throw new TerminalDirectiveError(
+                        `Precondition failed: price changed locally on Shop PC from ₹${p.expectedSellingPriceRupees} to ₹${variant.sellingPrice}.`
+                    );
+                }
+                if (
+                    p.expectedMrpRupees != null &&
+                    Math.abs(Number(variant.mrp) - Number(p.expectedMrpRupees)) > 0.01
+                ) {
+                    throw new TerminalDirectiveError(
+                        `Precondition failed: MRP changed locally from ₹${p.expectedMrpRupees} to ₹${variant.mrp}.`
+                    );
+                }
+                if (
+                    p.expectedCostPriceRupees != null &&
+                    Number(p.expectedCostPriceRupees) > 0 &&
+                    Math.abs(Number(variant.costPrice || 0) - Number(p.expectedCostPriceRupees)) > 0.01
+                ) {
+                    throw new TerminalDirectiveError(
+                        `Precondition failed: cost changed locally from ₹${p.expectedCostPriceRupees} to ₹${variant.costPrice}.`
+                    );
+                }
             }
 
             // Compute floor safety check
@@ -862,7 +960,7 @@ export async function executeManagerAction(
 
             if (plan.floorPricePaise !== null && newPricePaise < plan.floorPricePaise) {
                 if (!(input.allowBelowFloorOverride && canViewCost(user))) {
-                    throw new Error(
+                    throw new TerminalDirectiveError(
                         `Price ₹${roundedRupees} is below the safe floor of ₹${Math.round(plan.floorPricePaise / 100)} (${config.minGrossMarginPercent}% min margin). Confirm override as owner if intentional.`
                     );
                 }
@@ -886,44 +984,101 @@ export async function executeManagerAction(
                 },
             });
 
+            const msg = `Updated ${variant.product.name}${variant.size ? ` (${variant.size})` : ''} price from ₹${prevPrice} to ₹${roundedRupees}.`;
+            if (opKey || input.directiveId) {
+                const dirId = input.directiveId || opKey!;
+                await tx.$executeRawUnsafe(
+                    `INSERT OR IGNORE INTO "AppliedDirective" ("directiveId", "operationId", "actionType", "status", "resultMessage", "appliedAt")
+                     VALUES (?, ?, ?, 'APPLIED', ?, ?)`,
+                    dirId,
+                    opKey,
+                    'APPLY_SAFE_PRICE',
+                    msg,
+                    new Date().toISOString()
+                );
+            }
+
             return {
                 success: true,
                 mode: 'APPLIED',
-                message: `Updated ${variant.product.name}${variant.size ? ` (${variant.size})` : ''} price from ₹${prevPrice} to ₹${roundedRupees}.`,
+                directiveId: input.directiveId,
+                message: msg,
             };
         });
     }
 
     if (input.type === 'DEACTIVATE_VARIANT') {
         if (!(user.role === 'ADMIN' || user.permManageProducts)) {
-            throw new Error('Product management permission is required to deactivate items.');
+            throw new TerminalDirectiveError('Product management permission is required to deactivate items.');
         }
         await ensureCatalogueSchema(db);
+        await ensureAppliedDirectiveSchema(db);
         return db.$transaction(async (tx: any) => {
             await tx.$executeRawUnsafe('UPDATE "CatalogueWriteLock" SET "token" = "token" WHERE "id" = 1');
+
+            const opKey = input.operationId || input.directiveId || null;
+            if (opKey || input.directiveId) {
+                const existingApplied: any[] = await tx.$queryRawUnsafe(
+                    `SELECT "directiveId", "status", "resultMessage" FROM "AppliedDirective" WHERE "operationId" = ? OR "directiveId" = ? LIMIT 1`,
+                    opKey || '',
+                    input.directiveId || opKey || ''
+                );
+                if (existingApplied.length > 0 && existingApplied[0].status === 'APPLIED') {
+                    return {
+                        success: true,
+                        mode: 'APPLIED',
+                        alreadyApplied: true,
+                        directiveId: input.directiveId,
+                        message: existingApplied[0].resultMessage || 'Directive already applied on Shop PC.',
+                    };
+                }
+            }
+
             const variant = await tx.productVariant.findUnique({
                 where: { id: input.variantId },
                 include: { product: true },
             });
-            if (!variant) throw new Error('Variant not found.');
-            if (!variant.isActive) {
-                return { success: true, mode: 'APPLIED', message: 'Item is already inactive.' };
+            if (!variant) throw new TerminalDirectiveError('Variant not found.');
+            if (input.precondition?.expectedMrpRupees != null && Math.abs(Number(variant.mrp) - Number(input.precondition.expectedMrpRupees)) > 0.01) {
+                throw new TerminalDirectiveError(
+                    `Precondition failed: MRP changed locally from ₹${input.precondition.expectedMrpRupees} to ₹${variant.mrp}.`
+                );
             }
-            await tx.productVariant.update({
-                where: { id: variant.id },
-                data: { isActive: false, isSynced: false, updatedAt: new Date() },
-            });
-            await tx.auditLog.create({
-                data: {
-                    action: 'AI_MANAGER_STOP_VARIANT',
-                    details: `Deactivated ${variant.product.name}${variant.size ? ` (${variant.size})` : ''} [${variant.barcode}] via AI Store Manager${input.reason ? ` · ${input.reason}` : ''}`,
-                    userId: user.id,
-                },
-            });
+
+            let msg = `Stopped & deactivated ${variant.product.name}${variant.size ? ` (${variant.size})` : ''}.`;
+            if (!variant.isActive) {
+                msg = 'Item is already inactive.';
+            } else {
+                await tx.productVariant.update({
+                    where: { id: variant.id },
+                    data: { isActive: false, isSynced: false, updatedAt: new Date() },
+                });
+                await tx.auditLog.create({
+                    data: {
+                        action: 'AI_MANAGER_STOP_VARIANT',
+                        details: `Deactivated ${variant.product.name}${variant.size ? ` (${variant.size})` : ''} [${variant.barcode}] via AI Store Manager${input.reason ? ` · ${input.reason}` : ''}`,
+                        userId: user.id,
+                    },
+                });
+            }
+
+            if (opKey || input.directiveId) {
+                const dirId = input.directiveId || opKey!;
+                await tx.$executeRawUnsafe(
+                    `INSERT OR IGNORE INTO "AppliedDirective" ("directiveId", "operationId", "actionType", "status", "resultMessage", "appliedAt")
+                     VALUES (?, ?, ?, 'APPLIED', ?, ?)`,
+                    dirId,
+                    opKey,
+                    'DEACTIVATE_VARIANT',
+                    msg,
+                    new Date().toISOString()
+                );
+            }
             return {
                 success: true,
                 mode: 'APPLIED',
-                message: `Stopped & deactivated ${variant.product.name}${variant.size ? ` (${variant.size})` : ''}.`,
+                directiveId: input.directiveId,
+                message: msg,
             };
         });
     }
@@ -1142,4 +1297,347 @@ export async function executeManagerAction(
     }
 
     throw new Error('Unsupported AI Manager action.');
+}
+
+export async function getDesktopInventoryIntelligence(
+    db: any,
+    user: any,
+    now = new Date()
+): Promise<InventoryIntelligenceSummary | undefined> {
+    const report = await getStoreManagerReport(db, user, now);
+    return report.inventoryIntelligence;
+}
+
+export async function allocateDesktopBuyingBudget(
+    db: any,
+    user: any,
+    input: {
+        confirmedBudgetPaise: number | null | undefined;
+        reserveBufferPercent?: number;
+        maxSingleCategorySharePercent?: number;
+        trialCandidates?: BudgetTrialCandidate[];
+    },
+    now = new Date()
+): Promise<BudgetAllocationResult> {
+    const report = await getStoreManagerReport(db, user, now);
+    const restockCandidates: BudgetRestockCandidate[] = report.restockPlan.map((r) => ({
+        variantId: r.variantId,
+        productId: r.productId,
+        name: r.name,
+        category: r.category,
+        size: r.size,
+        color: r.color,
+        currentStock: r.currentStock,
+        suggestedQty: r.suggestedQty,
+        netUnits28: r.netUnits28,
+        daysCover: r.daysCover,
+        urgency: r.urgency,
+        unitCostPaise: r.unitCostPaise,
+        costConfidence: toCostConfidenceTier(r.costSource, r.unitCostPaise),
+        sellingPricePaise: r.sellingPricePaise,
+        lastSupplier: r.lastSupplier,
+    }));
+    return allocateBuyingBudget({
+        confirmedBudgetPaise: input.confirmedBudgetPaise,
+        reserveBufferPercent: input.reserveBufferPercent,
+        maxSingleCategorySharePercent: input.maxSingleCategorySharePercent,
+        restockCandidates,
+        trialCandidates: input.trialCandidates,
+        inventoryIntelligence: report.inventoryIntelligence,
+        costAccessGranted: report.costAccessGranted,
+    });
+}
+
+export async function evaluateDesktopPurchaseDecision(
+    db: any,
+    user: any,
+    input: {
+        productName: string;
+        categoryName?: string | null;
+        brand?: string | null;
+        fabric?: string | null;
+        gsm?: number | null;
+        proposedQty?: number | null;
+        moq?: number | null;
+        unitCostPaise?: number | null;
+        inputGstPercent?: number | null;
+        gstMode?: 'EXCLUSIVE' | 'INCLUSIVE';
+        gstCreditEligible?: boolean;
+        freightTotalPaise?: number | null;
+        proposedSellingPricePaise?: number | null;
+        mrpPaise?: number | null;
+        outputGstPercent?: number | null;
+        paymentTerms?: string | null;
+        deliveryDays?: number | null;
+        sizesOffered?: string[];
+        coloursOffered?: string[];
+        quotationText?: string | null;
+        seasonalHint?: SeasonalSuitabilityHint | null;
+        externalBenchmarks?: ExternalResearchBenchmark[];
+        runWebResearch?: boolean;
+        skipLiveExternal?: boolean;
+        fetcher?: typeof fetch;
+    },
+    now = new Date()
+): Promise<PurchaseDecisionResult & { seasonalContext?: KeralaSeasonalContext; externalResearchStatus?: string; localMarketContextNote?: string }> {
+    authorizeInsights(user);
+    const costAccess = canViewCost(user);
+    const config = await readSettingJson<ManagerConfig>(db, AI_MANAGER_CONFIG_KEY, DEFAULT_MANAGER_CONFIG);
+    const keyInfo = await resolveGeminiKeyOrCloudProxy(db);
+    const tavilyRow = await db.setting.findUnique({ where: { key: 'TAVILY_API_KEY' } }).catch(() => null);
+    const tavilyKey = String(process.env.TAVILY_API_KEY || tavilyRow?.value || '').trim();
+    const today = indiaDay(now);
+    const lookbackDay = shiftDay(today, -65);
+    const begin = new Date(`${lookbackDay}T00:00:00+05:30`);
+    const end = new Date(Date.parse(`${today}T00:00:00+05:30`) + 86_400_000);
+
+    const parsedQuote = input.quotationText ? parseSupplierQuoteText(input.quotationText) : null;
+    const weather = await fetchNileshwarWeatherForecast({
+        todayIsoDate: today,
+        fetcher: input.fetcher,
+        skipNetwork: Boolean(input.skipLiveExternal),
+    });
+    const seasonalContext = getKeralaRetailSeasonContext(today, weather);
+    const seasonalHint =
+        input.seasonalHint ||
+        evaluateGarmentSeasonalSuitability({
+            productName: input.productName,
+            categoryName: input.categoryName,
+            fabric: input.fabric || parsedQuote?.fabricOrQuality,
+            gsm: input.gsm ?? parsedQuote?.gsm ?? null,
+            context: seasonalContext,
+        });
+
+    const extResearch = await researchExternalMarket({
+        todayIsoDate: today,
+        productName: input.productName,
+        categoryName: input.categoryName,
+        brand: input.brand,
+        proposedSellingRupees:
+            input.proposedSellingPricePaise != null ? Math.round(input.proposedSellingPricePaise / 100) : parsedQuote?.proposedSellingRupees,
+        unitCostRupees:
+            costAccess && input.unitCostPaise != null ? Math.round(input.unitCostPaise / 100) : costAccess ? parsedQuote?.unitCostRupees : null,
+        clientFindings: input.externalBenchmarks,
+        tavilyApiKey: input.runWebResearch === false ? '' : tavilyKey,
+        geminiApiKey: input.runWebResearch ? keyInfo.localKey : '',
+        fetcher: input.fetcher,
+        skipNetwork: Boolean(input.skipLiveExternal),
+    });
+
+    const coreResult = await db.$transaction(async (tx: any) => {
+        const tables = new Set<string>(
+            (await tx.$queryRawUnsafe("SELECT name FROM sqlite_master WHERE type='table'")).map((r: any) => r.name)
+        );
+        const [products, salesRows, refundRows, exchangeRows, waSignalsRow] = await Promise.all([
+            tx.product.findMany({
+                where: { isActive: true },
+                include: { category: { select: { name: true } }, variants: { where: { isActive: true } } },
+            }),
+            tx.sale.findMany({
+                where: {
+                    status: 'COMPLETED',
+                    isHistorical: false,
+                    OR: [{ actualSaleDate: { gte: begin, lt: end } }, { actualSaleDate: null, createdAt: { gte: begin, lt: end } }],
+                },
+                include: { items: true },
+            }),
+            tx.refund.findMany({
+                where: { refundDate: { gte: begin, lt: end }, invoice: { status: 'COMPLETED', isHistorical: false } },
+                include: { items: true, invoice: { select: { billNo: true } } },
+            }),
+            tx.exchange.findMany({
+                where: { exchangeDate: { gte: begin, lt: end }, invoice: { status: 'COMPLETED', isHistorical: false } },
+                include: { items: true, invoice: { select: { billNo: true } } },
+            }),
+            tx.setting.findUnique({ where: { key: WHATSAPP_INQUIRY_SIGNALS_KEY } }).catch(() => null),
+        ]);
+
+        const garmentMap = new Map<string, { brand?: string | null; fabric?: string | null; isPrepared?: boolean }>();
+        if (tables.has('ProductVariantGarmentDetail')) {
+            const rows: any[] = await tx.$queryRawUnsafe('SELECT variantId, brand, fabric, isPrepared FROM ProductVariantGarmentDetail');
+            for (const r of rows) {
+                garmentMap.set(r.variantId, { brand: r.brand ?? null, fabric: r.fabric ?? null, isPrepared: Boolean(Number(r.isPrepared)) });
+            }
+        }
+        const fifoMap = new Map<string, { units: number; costPaise: number | null; oldestCreatedAt: string | null }>();
+        if (tables.has('StockCostLot')) {
+            const lots: any[] = await tx.$queryRawUnsafe(
+                `SELECT variantId, SUM(remainingQuantity) AS remQty,
+                        SUM(CASE WHEN remainingCostPaise IS NOT NULL THEN remainingCostPaise ELSE 0 END) AS knownCost,
+                        COUNT(CASE WHEN remainingCostPaise IS NULL THEN 1 END) AS unknownLots,
+                        MIN(createdAt) AS oldestAt
+                 FROM StockCostLot WHERE remainingQuantity > 0 GROUP BY variantId`
+            );
+            for (const l of lots) {
+                const remQty = numberVal(l.remQty);
+                fifoMap.set(l.variantId, {
+                    units: remQty,
+                    costPaise: remQty > 0 && numberVal(l.unknownLots) === 0 ? numberVal(l.knownCost) : null,
+                    oldestCreatedAt: l.oldestAt ? String(l.oldestAt) : null,
+                });
+            }
+        }
+        const pastPurchaseLines: PastPurchaseBenchmarkLine[] = [];
+        const lastPurchaseUnitMap = new Map<string, number>();
+        if (costAccess && tables.has('PurchaseInvoice') && tables.has('PurchaseReceiptLine')) {
+            const pRows: any[] = await tx.$queryRawUnsafe(
+                `SELECT prl.variantId, prl.name AS lineName, prl.quantity, prl.unitCostPaise, prl.landedTotalPaise,
+                        prl.sellingPricePaise, pi.supplier, pi.invoiceDate,
+                        p.name AS productName, c.name AS categoryName
+                 FROM PurchaseReceiptLine prl
+                 JOIN PurchaseInvoice pi ON pi.id = prl.purchaseId
+                 LEFT JOIN ProductVariant pv ON pv.id = prl.variantId
+                 LEFT JOIN Product p ON p.id = pv.productId
+                 LEFT JOIN Category c ON c.id = p.categoryId
+                 ORDER BY pi.invoiceDate DESC, pi.createdAt DESC LIMIT 300`
+            );
+            for (const r of pRows) {
+                const q = Math.max(1, numberVal(r.quantity));
+                const lt = numberVal(r.landedTotalPaise);
+                const uc = numberVal(r.unitCostPaise);
+                const landedUnit = lt > 0 ? Math.round(lt / q) : uc;
+                if (!lastPurchaseUnitMap.has(r.variantId) && landedUnit > 0) lastPurchaseUnitMap.set(r.variantId, landedUnit);
+                pastPurchaseLines.push({
+                    productName: String(r.productName || r.lineName || ''),
+                    categoryName: r.categoryName ? String(r.categoryName) : null,
+                    supplierName: String(r.supplier || ''),
+                    invoiceDate: String(r.invoiceDate || ''),
+                    quantity: q,
+                    unitCostPaise: uc,
+                    landedUnitCostPaise: landedUnit,
+                    sellingPricePaise: numberVal(r.sellingPricePaise),
+                });
+            }
+        }
+
+        const variants: VariantIntelligenceInput[] = [];
+        for (const p of products) {
+            const catName = p.category?.name || 'Uncategorized';
+            if (isDemoName(p.name) || isDemoName(catName)) continue;
+            for (const v of p.variants) {
+                const gm = garmentMap.get(v.id);
+                const fifo = fifoMap.get(v.id);
+                const fifoUnit = fifo && fifo.units > 0 && fifo.costPaise != null ? Math.round(fifo.costPaise / fifo.units) : null;
+                const resolved = resolveEffectiveCostPaise({
+                    fifoAvgCostPaise: fifoUnit,
+                    lastPurchaseUnitCostPaise: lastPurchaseUnitMap.get(v.id) ?? null,
+                    catalogueCostRupees: v.costPrice,
+                });
+                variants.push({
+                    id: v.id,
+                    productId: p.id,
+                    productName: p.name,
+                    categoryName: catName,
+                    sku: v.sku,
+                    barcode: v.barcode,
+                    size: v.size ?? null,
+                    color: v.color ?? null,
+                    brand: gm?.brand ?? null,
+                    fabric: gm?.fabric ?? null,
+                    sellingPricePaise: Math.round(Number(v.sellingPrice || 0) * 100),
+                    mrpPaise: Math.round(Number(v.mrp || v.sellingPrice || 0) * 100),
+                    resolvedCostPaise: costAccess ? resolved.costPaise : null,
+                    costSource: costAccess ? resolved.source : 'UNKNOWN',
+                    stock: Number(v.stock || 0),
+                    minStock: Number(v.minStock || 5),
+                    isActive: Boolean(v.isActive),
+                    isPrepared: Boolean(v.isPrepared || gm?.isPrepared),
+                    createdAt: v.createdAt ? new Date(v.createdAt).toISOString() : null,
+                    oldestLotCreatedAt: fifo?.oldestCreatedAt ?? null,
+                });
+            }
+        }
+
+        const variantStats = aggregateVariantSalesStats(
+            today,
+            salesRows
+                .filter((s: any) => !isDemoName(s.billNo))
+                .map((s: any) => ({
+                    effectiveDate: indiaDay(new Date(s.actualSaleDate || s.createdAt)),
+                    items: (s.items || []).map((i: any) => ({
+                        variantId: i.variantId,
+                        quantity: Number(i.quantity || 0),
+                        totalRupees: Number(i.total || 0),
+                    })),
+                })),
+            [
+                ...refundRows
+                    .filter((r: any) => !isDemoName(r.invoice?.billNo))
+                    .map((r: any) => ({
+                        date: indiaDay(new Date(r.refundDate)),
+                        items: (r.items || []).map((i: any) => ({ variantId: i.variantId, quantity: Number(i.quantity || 0) })),
+                    })),
+                ...exchangeRows
+                    .filter((e: any) => !isDemoName(e.invoice?.billNo))
+                    .map((e: any) => ({
+                        date: indiaDay(new Date(e.exchangeDate)),
+                        items: (e.items || [])
+                            .filter((i: any) => i.returnedItemId && Number(i.returnedQty || 0) > 0)
+                            .map((i: any) => ({ variantId: String(i.returnedItemId), quantity: Number(i.returnedQty || 0) })),
+                    })),
+            ]
+        );
+
+        let inboundInquiryTexts: string[] = [];
+        if (waSignalsRow?.value) {
+            try {
+                const parsed = JSON.parse(waSignalsRow.value);
+                if (Array.isArray(parsed)) inboundInquiryTexts = parsed.map(String);
+            } catch {}
+        }
+
+        return evaluatePurchaseDecision({
+            todayIsoDate: today,
+            ...input,
+            seasonalHint,
+            externalBenchmarks: extResearch.findings,
+            variants,
+            variantStats,
+            pastPurchaseLines,
+            inboundInquiryTexts,
+            minGrossMarginPercent: config.minGrossMarginPercent,
+            costAccessGranted: costAccess,
+        });
+    });
+
+    return {
+        ...coreResult,
+        missingInformation: [...new Set([...coreResult.missingInformation, ...extResearch.missingInformation])],
+        seasonalContext,
+        externalResearchStatus: extResearch.researchStatus,
+        localMarketContextNote: extResearch.localMarketNote,
+    };
+}
+
+export async function getDesktopSeasonalAndMarketContext(
+    db: any,
+    user: any,
+    opts: {
+        productName?: string;
+        categoryName?: string | null;
+        fabric?: string | null;
+        gsm?: number | null;
+        skipLiveExternal?: boolean;
+        fetcher?: typeof fetch;
+    } = {},
+    now = new Date()
+) {
+    authorizeInsights(user);
+    const today = indiaDay(now);
+    const weather = await fetchNileshwarWeatherForecast({
+        todayIsoDate: today,
+        fetcher: opts.fetcher,
+        skipNetwork: Boolean(opts.skipLiveExternal),
+    });
+    const seasonalContext = getKeralaRetailSeasonContext(today, weather);
+    const suitability = opts.productName
+        ? evaluateGarmentSeasonalSuitability({
+              productName: opts.productName,
+              categoryName: opts.categoryName,
+              fabric: opts.fabric,
+              gsm: opts.gsm,
+              context: seasonalContext,
+          })
+        : null;
+    return { seasonalContext, suitability };
 }

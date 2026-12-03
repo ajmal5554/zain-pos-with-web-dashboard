@@ -1,6 +1,33 @@
 import { PrismaClient, User } from '@prisma/client';
 import { getShopId } from '../lib/runtime';
 import { loadSocialConfig } from './socialPublisher';
+import {
+    aggregateVariantSalesStats,
+    allocateBuyingBudget,
+    analyzeInventoryIntelligence,
+    evaluatePurchaseDecision,
+    parseSupplierQuoteText,
+    toCostConfidenceTier,
+    type BudgetAllocationResult,
+    type BudgetRestockCandidate,
+    type BudgetTrialCandidate,
+    type ExternalResearchBenchmark,
+    type InventoryIntelligenceSummary,
+    type PastPurchaseBenchmarkLine,
+    type PurchaseDecisionResult,
+    type SeasonalSuitabilityHint,
+    type VariantIntelligenceInput,
+    type VariantWindowStats,
+} from '../lib/retailIntelligence';
+import {
+    evaluateGarmentSeasonalSuitability,
+    getKeralaRetailSeasonContext,
+    type KeralaSeasonalContext,
+} from '../lib/keralaSeasonality';
+import {
+    fetchNileshwarWeatherForecast,
+    researchExternalMarket,
+} from '../lib/externalMarketResearch';
 
 export const AI_MANAGER_CONFIG_KEY = 'AI_MANAGER_CONFIG';
 export const AI_MANAGER_IDEAS_STATE_KEY = 'AI_MANAGER_IDEAS_STATE';
@@ -47,6 +74,21 @@ const inr = (p: number | null) => (p === null ? 'unavailable' : `₹${Math.round
 
 const DEFAULT_MODEL = 'gemini-2.5-flash';
 const EXCLUDED = ['tts', 'audio', 'image', 'live', 'native', 'robotics', 'computer', 'embedding', 'aqa', 'bisect'];
+
+const OVERVIEW_CACHE_TTL_MS = 30_000;
+let overviewCacheEpoch = 0;
+const overviewCacheByPrisma = new WeakMap<
+    object,
+    Map<string, { epoch: number; expiresAt: number; rawReport: any; syncedAt: string | null }>
+>();
+const inFlightOverviewByPrisma = new WeakMap<
+    object,
+    Map<string, Promise<{ rawReport: any; syncedAt: string | null }>>
+>();
+
+export function invalidateCloudOverviewCache(_shopId?: string) {
+    overviewCacheEpoch++;
+}
 
 function parseGeminiJson<T>(raw: string): T {
     const cleaned = String(raw || '')
@@ -237,6 +279,28 @@ export function redactReportForUser(report: any, actor: User) {
             ...report.dataConfidence,
             unknownCostVariants: 0,
         },
+        ...(report.inventoryIntelligence
+            ? {
+                  inventoryIntelligence: {
+                      ...report.inventoryIntelligence,
+                      totalCostValuePaise: null,
+                      ageingCohorts: Array.isArray(report.inventoryIntelligence.ageingCohorts)
+                          ? report.inventoryIntelligence.ageingCohorts.map((c: any) => ({ ...c, costValuePaise: null }))
+                          : [],
+                      categories: Array.isArray(report.inventoryIntelligence.categories)
+                          ? report.inventoryIntelligence.categories.map((c: any) => ({ ...c, stockCostPaise: null }))
+                          : [],
+                      gatingByVariantId: report.inventoryIntelligence.gatingByVariantId
+                          ? Object.fromEntries(
+                                Object.entries(report.inventoryIntelligence.gatingByVariantId).map(([k, v]: [string, any]) => [
+                                    k,
+                                    { ...v, costConfidence: 'UNKNOWN' },
+                                ])
+                            )
+                          : {},
+                  },
+              }
+            : {}),
     };
 }
 
@@ -396,7 +460,7 @@ export async function buildCloudFallbackReport(prisma: PrismaClient, actor: User
         // ignore
     }
 
-    const [products, sales, refunds, registers, waMessages] = await Promise.all([
+    const [products, sales, refunds, registers, waMessages, garmentProfiles] = await Promise.all([
         prisma.product.findMany({
             where: { isActive: true },
             include: {
@@ -427,10 +491,18 @@ export async function buildCloudFallbackReport(prisma: PrismaClient, actor: User
             take: 40,
             select: { body: true },
         }),
+        ((prisma as any).productVariantGarmentProfile?.findMany?.().catch(() => []) ?? Promise.resolve([])) as Promise<any[]>,
     ]);
 
+    const profileByVariant = new Map<string, any>();
+    for (const gp of garmentProfiles) {
+        if (gp?.variantId) profileByVariant.set(gp.variantId, gp);
+    }
+
     const sold28 = new Map<string, number>();
+    const prev28Sold = new Map<string, number>();
     const sold60 = new Map<string, number>();
+    const rev60 = new Map<string, number>();
     const ret60 = new Map<string, number>();
     const lastSold = new Map<string, string>();
     let recent28Paise = 0;
@@ -483,7 +555,11 @@ export async function buildCloudFallbackReport(prisma: PrismaClient, actor: User
             const prev = lastSold.get(item.variantId);
             if (!prev || day > prev) lastSold.set(item.variantId, day);
             if (day >= d28 && day < today) sold28.set(item.variantId, (sold28.get(item.variantId) || 0) + item.quantity);
-            if (day >= d60) sold60.set(item.variantId, (sold60.get(item.variantId) || 0) + item.quantity);
+            else if (day >= d56 && day < d28) prev28Sold.set(item.variantId, (prev28Sold.get(item.variantId) || 0) + item.quantity);
+            if (day >= d60) {
+                sold60.set(item.variantId, (sold60.get(item.variantId) || 0) + item.quantity);
+                rev60.set(item.variantId, (rev60.get(item.variantId) || 0) + paise(Number(item.total || 0)));
+            }
         }
     }
 
@@ -492,12 +568,65 @@ export async function buildCloudFallbackReport(prisma: PrismaClient, actor: User
         const day = istDay(new Date(r.refundDate));
         for (const item of r.items) {
             if (day >= d28 && day < today) sold28.set(item.variantId, (sold28.get(item.variantId) || 0) - item.quantity);
+            else if (day >= d56 && day < d28) prev28Sold.set(item.variantId, (prev28Sold.get(item.variantId) || 0) - item.quantity);
             if (day >= d60) {
                 sold60.set(item.variantId, (sold60.get(item.variantId) || 0) - item.quantity);
                 ret60.set(item.variantId, (ret60.get(item.variantId) || 0) + item.quantity);
             }
         }
     }
+
+    const intelVariants: VariantIntelligenceInput[] = [];
+    const intelStats: Record<string, VariantWindowStats> = {};
+    for (const p of products) {
+        const cat = p.category?.name || 'Apparel';
+        if (isDemo(p.name) || isDemo(cat)) continue;
+        for (const v of p.variants as any[]) {
+            const gp = profileByVariant.get(v.id);
+            const hasLastCost = v.lastPurchaseUnitCost != null && Number(v.lastPurchaseUnitCost) > 0;
+            const resolvedCostRupees = hasLastCost ? Number(v.lastPurchaseUnitCost) : Number(v.costPrice || 0);
+            const rawSource = hasLastCost ? 'LAST_PURCHASE' : Number(v.costPrice || 0) > 0 ? 'CATALOGUE' : 'UNKNOWN';
+            intelVariants.push({
+                id: v.id,
+                productId: p.id,
+                productName: p.name,
+                categoryName: cat,
+                sku: v.sku,
+                barcode: v.barcode,
+                size: v.size ?? null,
+                color: v.color ?? null,
+                brand: gp?.brand ?? null,
+                fabric: gp?.fabric ?? null,
+                sellingPricePaise: paise(v.sellingPrice),
+                mrpPaise: paise(v.mrp || v.sellingPrice),
+                resolvedCostPaise: costAccess && resolvedCostRupees > 0 ? paise(resolvedCostRupees) : null,
+                costSource: costAccess ? (rawSource as any) : 'UNKNOWN',
+                stock: Number(v.stock || 0),
+                minStock: Number(v.minStock || 5),
+                isActive: Boolean(v.isActive),
+                isPrepared: Boolean(v.isPrepared || gp?.isPrepared),
+                isTracked: Boolean(v.isTracked),
+                createdAt: v.createdAt ? new Date(v.createdAt).toISOString() : null,
+            });
+            intelStats[v.id] = {
+                net28: sold28.get(v.id) || 0,
+                prev28: prev28Sold.get(v.id) || 0,
+                net60: sold60.get(v.id) || 0,
+                returned60: ret60.get(v.id) || 0,
+                revenue60Paise: rev60.get(v.id) || 0,
+                lastSoldDay: lastSold.get(v.id) || null,
+            };
+        }
+    }
+
+    const inventoryIntelligence = analyzeInventoryIntelligence({
+        todayIsoDate: today,
+        costAccessGranted: costAccess,
+        deadStockDays: config.deadStockDays,
+        slowStockDays: config.slowStockDays,
+        variants: intelVariants,
+        variantStats: intelStats,
+    });
 
     const restockPlan: any[] = [];
     const stopAndClearance: any[] = [];
@@ -512,14 +641,18 @@ export async function buildCloudFallbackReport(prisma: PrismaClient, actor: User
         if (isDemo(p.name) || isDemo(cat)) continue;
         allNames.push(p.name);
         allCats.push(cat);
-        for (const v of p.variants) {
+        for (const v of p.variants as any[]) {
+            if (v.isPrepared || profileByVariant.get(v.id)?.isPrepared) continue;
             const n28 = sold28.get(v.id) || 0;
             const n60 = sold60.get(v.id) || 0;
             const rate = n28 > 0 ? n28 / 28 : n60 > 2 ? n60 / 60 : 0;
             const cover = rate > 0 && v.stock >= 0 ? Math.floor(v.stock / rate) : null;
-            const costP = costAccess && v.costPrice > 0 ? paise(v.costPrice) : null;
+            const effectiveUnit = v.lastPurchaseUnitCost > 0 ? Number(v.lastPurchaseUnitCost) : Number(v.costPrice || 0);
+            const costP = costAccess && effectiveUnit > 0 ? paise(effectiveUnit) : null;
+            const gate = inventoryIntelligence.gatingByVariantId[v.id];
+            const gateAllowed = !gate || gate.decision === 'ALLOW_REORDER';
 
-            if (v.stock >= 0 && (n28 >= 2 || n60 >= 4) && ((cover !== null && cover <= config.leadTimeDays + 10) || v.stock <= Math.max(1, v.minStock))) {
+            if (gateAllowed && v.stock >= 0 && (n28 >= 2 || n60 >= 4) && ((cover !== null && cover <= config.leadTimeDays + 10) || v.stock <= Math.max(1, v.minStock))) {
                 const qty = Math.max(1, Math.ceil(rate * targetDays) - v.stock);
                 restockPlan.push({
                     variantId: v.id,
@@ -538,10 +671,10 @@ export async function buildCloudFallbackReport(prisma: PrismaClient, actor: User
                     suggestedQty: qty,
                     sellingPricePaise: paise(v.sellingPrice),
                     unitCostPaise: costP,
-                    costSource: costP ? 'CATALOGUE' : 'UNKNOWN',
+                    costSource: costP ? (v.lastPurchaseUnitCost > 0 ? 'LAST_PURCHASE' : 'CATALOGUE') : 'UNKNOWN',
                     estimatedBudgetPaise: costP ? costP * qty : null,
-                    lastSupplier: null,
-                    stockTrust: 'LEGACY',
+                    lastSupplier: v.lastSupplierName ?? null,
+                    stockTrust: v.isTracked ? 'AUDITED' : 'LEGACY',
                     urgency: v.stock === 0 || (cover !== null && cover <= config.leadTimeDays) ? 'CRITICAL' : 'SOON',
                     reason: v.stock === 0 ? `Out of stock (${n28} sold in 28d).` : `Only ${cover ?? 0} days cover left.`,
                 });
@@ -804,24 +937,66 @@ export async function buildCloudFallbackReport(prisma: PrismaClient, actor: User
             geminiConfigured: Boolean(geminiKey),
             lastIdeaRefreshAt: ideasState.lastIdeaRefreshAt,
         },
+        inventoryIntelligence,
     };
 }
 
 export async function getCloudManagerOverview(prisma: PrismaClient, actor: User) {
     const shopId = getShopId();
-    const snap = await prisma.storeManagerSnapshot.findUnique({ where: { shopId } });
-    const twentyFourHoursAgo = Date.now() - 24 * 60 * 60 * 1000;
-
-    let report: any = null;
-    if (snap && snap.syncedAt.getTime() >= twentyFourHoursAgo) {
-        try {
-            report = JSON.parse(snap.reportJson);
-        } catch {
-            report = null;
-        }
+    const nowMs = Date.now();
+    let prismaCache = overviewCacheByPrisma.get(prisma as any);
+    if (!prismaCache) {
+        prismaCache = new Map();
+        overviewCacheByPrisma.set(prisma as any, prismaCache);
     }
-    if (!report) {
-        report = await buildCloudFallbackReport(prisma, actor);
+
+    const hit = prismaCache.get(shopId);
+    let base: { rawReport: any; syncedAt: string | null } | null =
+        hit && hit.epoch === overviewCacheEpoch && hit.expiresAt > nowMs
+            ? { rawReport: hit.rawReport, syncedAt: hit.syncedAt }
+            : null;
+
+    if (!base) {
+        let inflightMap = inFlightOverviewByPrisma.get(prisma as any);
+        if (!inflightMap) {
+            inflightMap = new Map();
+            inFlightOverviewByPrisma.set(prisma as any, inflightMap);
+        }
+        let pending = inflightMap.get(shopId);
+        if (!pending) {
+            const loadEpoch = overviewCacheEpoch;
+            pending = (async () => {
+                const snap = await prisma.storeManagerSnapshot.findUnique({ where: { shopId } });
+                const twentyFourHoursAgo = Date.now() - 24 * 60 * 60 * 1000;
+                let rawReport: any = null;
+                if (snap && snap.syncedAt.getTime() >= twentyFourHoursAgo) {
+                    try {
+                        rawReport = JSON.parse(snap.reportJson);
+                    } catch {
+                        rawReport = null;
+                    }
+                }
+                if (!rawReport) {
+                    const privilegedForCache: User = { ...actor, role: 'ADMIN', permViewCostPrice: true };
+                    rawReport = await buildCloudFallbackReport(prisma, privilegedForCache);
+                }
+                const loaded = { rawReport, syncedAt: snap?.syncedAt?.toISOString() || null };
+                if (loadEpoch === overviewCacheEpoch) {
+                    prismaCache!.set(shopId, {
+                        epoch: loadEpoch,
+                        expiresAt: Date.now() + OVERVIEW_CACHE_TTL_MS,
+                        ...loaded,
+                    });
+                }
+                return loaded;
+            })();
+            inflightMap.set(shopId, pending);
+        }
+        try {
+            base = await pending;
+        } finally {
+            inflightMap.delete(shopId);
+        }
     }
 
     const directives = await prisma.managerDirective.findMany({
@@ -831,8 +1006,8 @@ export async function getCloudManagerOverview(prisma: PrismaClient, actor: User)
     });
 
     return {
-        report: redactReportForUser(report, actor),
-        syncedAt: snap?.syncedAt?.toISOString() || null,
+        report: redactReportForUser(base.rawReport, actor),
+        syncedAt: base.syncedAt,
         directives,
     };
 }
@@ -891,6 +1066,65 @@ Return JSON only:
     // Deterministic offline/fallback response
     const q = question.toLowerCase();
     const parts: string[] = [];
+    const budgetRupeesMatch = q.match(/(?:rs\.?|inr|₹)?\s*([\d,]{4,7})\s*(?:budget|rupees|rs|to spend|split|allocate)?/i);
+    if (/(budget|split|allocate|allocation)/i.test(q) && budgetRupeesMatch && report.costAccessGranted) {
+        const budgetRupees = Number(budgetRupeesMatch[1].replace(/,/g, ''));
+        if (Number.isFinite(budgetRupees) && budgetRupees >= 1000) {
+            const alloc = allocateBuyingBudget({
+                confirmedBudgetPaise: Math.round(budgetRupees * 100),
+                restockCandidates: (report.restockPlan || []).map((r: any) => ({
+                    variantId: r.variantId,
+                    productId: r.productId,
+                    name: r.name,
+                    category: r.category,
+                    size: r.size,
+                    color: r.color,
+                    currentStock: r.currentStock,
+                    suggestedQty: r.suggestedQty,
+                    netUnits28: r.netUnits28,
+                    daysCover: r.daysCover,
+                    urgency: r.urgency,
+                    unitCostPaise: r.unitCostPaise,
+                    costConfidence: toCostConfidenceTier(r.costSource, r.unitCostPaise),
+                    sellingPricePaise: r.sellingPricePaise,
+                    lastSupplier: r.lastSupplier,
+                })),
+                inventoryIntelligence: report.inventoryIntelligence,
+                costAccessGranted: true,
+            });
+            parts.push(
+                `Buying Budget Plan for ${inr(alloc.confirmedBudgetPaise)} (Reserve ${inr(alloc.reserveBufferPaise)}, Allocated ${inr(alloc.allocatedTotalPaise)}):`
+            );
+            for (const a of alloc.allocations.slice(0, 6)) {
+                parts.push(`• ${a.name}${a.size ? ` (${a.size})` : ''}: ${a.qty} pcs @ ${inr(a.unitCostPaise)} = ${inr(a.allocatedPaise)}`);
+            }
+            return { text: parts.join('\n'), mode: 'OFFLINE_RULES' as const, highlights: [] };
+        }
+    }
+    const looksLikePurchaseEval =
+        (/(should i buy|should i purchase|evaluate quote|supplier quote|quotation)/i.test(q) ||
+            (/(?:@|cost|rate|moq)\s*[:=\-]?\s*(?:rs\.?|inr|₹)?\s*\d+/i.test(q) && /(buy|purchase|quote|order|pcs|pieces)/i.test(q))) &&
+        !/(discount|offer|clear|margin)/i.test(q);
+    if (looksLikePurchaseEval) {
+        const parsed = parseSupplierQuoteText(question);
+        const categories = report.inventoryIntelligence?.categories || [];
+        const matchedCat = categories.find((c: any) => q.includes(String(c.categoryName).toLowerCase()));
+        const decision = evaluatePurchaseDecision({
+            todayIsoDate: report.throughDate || istDay(new Date()),
+            productName: parsed.productDescription || question.slice(0, 80),
+            categoryName: matchedCat?.categoryName,
+            quotationText: question,
+            variants: [],
+            variantStats: {},
+            inventoryIntelligence: report.inventoryIntelligence,
+            minGrossMarginPercent: report.config?.minGrossMarginPercent || 15,
+            costAccessGranted: Boolean(report.costAccessGranted),
+        });
+        parts.push(`Purchase Verdict: ${decision.verdict} (Confidence: ${decision.confidence})`);
+        parts.push(`• Recommended Qty: ${decision.recommendedQuantity} pcs${decision.expectedInvestmentPaise != null ? ` (${inr(decision.expectedInvestmentPaise)})` : ''}`);
+        parts.push(`• Next Action: ${decision.recommendedNextAction}`);
+        return { text: parts.join('\n'), mode: 'OFFLINE_RULES' as const, highlights: [] };
+    }
     if (/(discount|offer|clear|margin)/i.test(q) && report.costAccessGranted) {
         const cands = (report.safeDiscounts || []).filter((d: any) => d.canDiscountSafely).slice(0, 5);
         parts.push(
@@ -972,4 +1206,563 @@ Return JSON array of 3 objects:
         // ignore
     }
     return report.proactiveIdeas || [];
+}
+
+export async function getCloudInventoryIntelligence(
+    prisma: PrismaClient,
+    actor: User
+): Promise<InventoryIntelligenceSummary> {
+    const overview = await getCloudManagerOverview(prisma, actor);
+    if (overview?.report?.inventoryIntelligence) {
+        return overview.report.inventoryIntelligence as InventoryIntelligenceSummary;
+    }
+    const fallback = await buildCloudFallbackReport(prisma, actor);
+    return (fallback as any).inventoryIntelligence as InventoryIntelligenceSummary;
+}
+
+export async function allocateCloudBuyingBudget(
+    prisma: PrismaClient,
+    actor: User,
+    input: {
+        confirmedBudgetPaise: number | null | undefined;
+        reserveBufferPercent?: number;
+        maxSingleCategorySharePercent?: number;
+        trialCandidates?: BudgetTrialCandidate[];
+    }
+): Promise<BudgetAllocationResult> {
+    const overview = await getCloudManagerOverview(prisma, actor);
+    const report = overview.report;
+    const restockCandidates: BudgetRestockCandidate[] = (report.restockPlan || []).map((r: any) => ({
+        variantId: r.variantId,
+        productId: r.productId,
+        name: r.name,
+        category: r.category,
+        size: r.size ?? null,
+        color: r.color ?? null,
+        currentStock: Number(r.currentStock || 0),
+        suggestedQty: Number(r.suggestedQty || 1),
+        netUnits28: Number(r.netUnits28 || 0),
+        daysCover: r.daysCover ?? null,
+        urgency: r.urgency || 'WATCH',
+        unitCostPaise: r.unitCostPaise ?? null,
+        costConfidence: toCostConfidenceTier(r.costSource, r.unitCostPaise),
+        sellingPricePaise: Number(r.sellingPricePaise || 0),
+        lastSupplier: r.lastSupplier ?? null,
+    }));
+    return allocateBuyingBudget({
+        confirmedBudgetPaise: input.confirmedBudgetPaise,
+        reserveBufferPercent: input.reserveBufferPercent,
+        maxSingleCategorySharePercent: input.maxSingleCategorySharePercent,
+        restockCandidates,
+        trialCandidates: input.trialCandidates,
+        inventoryIntelligence: report.inventoryIntelligence,
+        costAccessGranted: Boolean(report.costAccessGranted),
+    });
+}
+
+export async function evaluateCloudPurchaseDecision(
+    prisma: PrismaClient,
+    actor: User,
+    input: {
+        productName: string;
+        categoryName?: string | null;
+        brand?: string | null;
+        fabric?: string | null;
+        gsm?: number | null;
+        proposedQty?: number | null;
+        moq?: number | null;
+        unitCostPaise?: number | null;
+        inputGstPercent?: number | null;
+        gstMode?: 'EXCLUSIVE' | 'INCLUSIVE';
+        gstCreditEligible?: boolean;
+        freightTotalPaise?: number | null;
+        proposedSellingPricePaise?: number | null;
+        mrpPaise?: number | null;
+        outputGstPercent?: number | null;
+        paymentTerms?: string | null;
+        deliveryDays?: number | null;
+        sizesOffered?: string[];
+        coloursOffered?: string[];
+        quotationText?: string | null;
+        seasonalHint?: SeasonalSuitabilityHint | null;
+        externalBenchmarks?: ExternalResearchBenchmark[];
+        runWebResearch?: boolean;
+        skipLiveExternal?: boolean;
+        fetcher?: typeof fetch;
+    }
+): Promise<PurchaseDecisionResult & { seasonalContext?: KeralaSeasonalContext; externalResearchStatus?: string; localMarketContextNote?: string }> {
+    const costAccess = actor.role === 'ADMIN' || Boolean(actor.permViewCostPrice);
+    const config = await loadCloudManagerConfig(prisma);
+    const geminiKey = input.runWebResearch ? await resolveCloudGeminiKey(prisma) : '';
+    const tavilyRow =
+        input.runWebResearch === false
+            ? null
+            : await prisma.setting.findUnique({ where: { key: 'TAVILY_API_KEY' } }).catch(() => null);
+    const tavilyKey = input.runWebResearch === false ? '' : String(process.env.TAVILY_API_KEY || tavilyRow?.value || '').trim();
+    const now = new Date();
+    const today = istDay(now);
+    const begin = new Date(`${shiftIstDay(today, -65)}T00:00:00+05:30`);
+
+    const parsedQuote = input.quotationText ? parseSupplierQuoteText(input.quotationText) : null;
+    const weather = await fetchNileshwarWeatherForecast({
+        todayIsoDate: today,
+        fetcher: input.fetcher,
+        skipNetwork: Boolean(input.skipLiveExternal),
+    });
+    const seasonalContext = getKeralaRetailSeasonContext(today, weather);
+    const seasonalHint =
+        input.seasonalHint ||
+        evaluateGarmentSeasonalSuitability({
+            productName: input.productName,
+            categoryName: input.categoryName,
+            fabric: input.fabric || parsedQuote?.fabricOrQuality,
+            gsm: input.gsm ?? parsedQuote?.gsm ?? null,
+            context: seasonalContext,
+        });
+
+    const extResearch = await researchExternalMarket({
+        todayIsoDate: today,
+        productName: input.productName,
+        categoryName: input.categoryName,
+        brand: input.brand,
+        proposedSellingRupees:
+            input.proposedSellingPricePaise != null ? Math.round(input.proposedSellingPricePaise / 100) : parsedQuote?.proposedSellingRupees,
+        unitCostRupees:
+            costAccess && input.unitCostPaise != null ? Math.round(input.unitCostPaise / 100) : costAccess ? parsedQuote?.unitCostRupees : null,
+        clientFindings: input.externalBenchmarks,
+        tavilyApiKey: tavilyKey,
+        geminiApiKey: geminiKey,
+        fetcher: input.fetcher,
+        skipNetwork: Boolean(input.skipLiveExternal),
+    });
+
+    const [products, sales, refunds, waMessages, garmentProfiles, purchaseLines] = await Promise.all([
+        prisma.product.findMany({
+            where: { isActive: true },
+            include: { category: true, variants: { where: { isActive: true } } },
+        }),
+        prisma.sale.findMany({
+            where: {
+                status: 'COMPLETED',
+                isHistorical: false,
+                OR: [{ actualSaleDate: { gte: begin } }, { actualSaleDate: null, createdAt: { gte: begin } }],
+            },
+            include: { items: true },
+        }),
+        prisma.refund.findMany({
+            where: { refundDate: { gte: begin }, invoice: { status: 'COMPLETED', isHistorical: false } },
+            include: { items: true, invoice: { select: { billNo: true } } },
+        }),
+        prisma.whatsAppMessage
+            .findMany({ where: { direction: 'INBOUND', type: 'text' }, orderBy: { createdAt: 'desc' }, take: 50, select: { body: true } })
+            .catch(() => [] as any[]),
+        ((prisma as any).productVariantGarmentProfile?.findMany?.().catch(() => []) ?? Promise.resolve([])) as Promise<any[]>,
+        costAccess
+            ? (((prisma as any).purchaseLineSummary
+                  ?.findMany?.({
+                      include: { purchase: true },
+                      take: 300,
+                  })
+                  .catch(() => []) ?? Promise.resolve([])) as Promise<any[]>)
+            : Promise.resolve([] as any[]),
+    ]);
+
+    const profileMap = new Map<string, any>();
+    for (const gp of garmentProfiles) {
+        if (gp?.variantId) profileMap.set(gp.variantId, gp);
+    }
+
+    const variants: VariantIntelligenceInput[] = [];
+    const prodByVar = new Map<string, { categoryName: string }>();
+    for (const p of products) {
+        const catName = p.category?.name || 'Apparel';
+        if (isDemo(p.name) || isDemo(catName)) continue;
+        for (const v of p.variants as any[]) {
+            prodByVar.set(v.id, { categoryName: catName });
+            const gp = profileMap.get(v.id);
+            const hasLastCost = v.lastPurchaseUnitCost != null && Number(v.lastPurchaseUnitCost) > 0;
+            const unitRupees = hasLastCost ? Number(v.lastPurchaseUnitCost) : Number(v.costPrice || 0);
+            const rawSrc = hasLastCost ? 'LAST_PURCHASE' : Number(v.costPrice || 0) > 0 ? 'CATALOGUE' : 'UNKNOWN';
+            variants.push({
+                id: v.id,
+                productId: p.id,
+                productName: p.name,
+                categoryName: catName,
+                sku: v.sku,
+                barcode: v.barcode,
+                size: v.size ?? null,
+                color: v.color ?? null,
+                brand: gp?.brand ?? null,
+                fabric: gp?.fabric ?? null,
+                sellingPricePaise: paise(v.sellingPrice),
+                mrpPaise: paise(v.mrp || v.sellingPrice),
+                resolvedCostPaise: costAccess && unitRupees > 0 ? paise(unitRupees) : null,
+                costSource: costAccess ? (rawSrc as any) : 'UNKNOWN',
+                stock: Number(v.stock || 0),
+                minStock: Number(v.minStock || 5),
+                isActive: Boolean(v.isActive),
+                isPrepared: Boolean(v.isPrepared || gp?.isPrepared),
+                isTracked: Boolean(v.isTracked),
+                createdAt: v.createdAt ? new Date(v.createdAt).toISOString() : null,
+            });
+        }
+    }
+
+    const variantStats = aggregateVariantSalesStats(
+        today,
+        sales
+            .filter((s: any) => !isDemo(s.billNo))
+            .map((s: any) => ({
+                effectiveDate: istDay(new Date(s.actualSaleDate || s.createdAt)),
+                items: (s.items || []).map((i: any) => ({
+                    variantId: i.variantId,
+                    quantity: Number(i.quantity || 0),
+                    totalRupees: Number(i.total || 0),
+                })),
+            })),
+        refunds
+            .filter((r: any) => !isDemo(r.invoice?.billNo))
+            .map((r: any) => ({
+                date: istDay(new Date(r.refundDate)),
+                items: (r.items || []).map((i: any) => ({
+                    variantId: i.variantId,
+                    quantity: Number(i.quantity || 0),
+                })),
+            }))
+    );
+
+    const pastPurchaseLines: PastPurchaseBenchmarkLine[] = purchaseLines.map((l: any) => ({
+        productName: String(l.productName || ''),
+        categoryName: prodByVar.get(l.variantId)?.categoryName ?? null,
+        supplierName: String(l.purchase?.supplierName || ''),
+        invoiceDate: String(l.purchase?.invoiceDate || ''),
+        quantity: Number(l.quantity || 1),
+        unitCostPaise: Number(l.unitCostPaise || 0),
+        landedUnitCostPaise: Number(l.landedUnitCostPaise || l.unitCostPaise || 0),
+        sellingPricePaise: Number(l.sellingPricePaise || 0),
+    }));
+
+    const coreResult = evaluatePurchaseDecision({
+        todayIsoDate: today,
+        ...input,
+        seasonalHint,
+        externalBenchmarks: extResearch.findings,
+        variants,
+        variantStats,
+        pastPurchaseLines,
+        inboundInquiryTexts: waMessages.map((m: any) => String(m.body || '')),
+        minGrossMarginPercent: config.minGrossMarginPercent,
+        costAccessGranted: costAccess,
+    });
+
+    return {
+        ...coreResult,
+        missingInformation: [...new Set([...coreResult.missingInformation, ...extResearch.missingInformation])],
+        seasonalContext,
+        externalResearchStatus: extResearch.researchStatus,
+        localMarketContextNote: extResearch.localMarketNote,
+    };
+}
+
+export async function getCloudSeasonalAndMarketContext(
+    _prisma: PrismaClient,
+    _actor: User,
+    opts: {
+        productName?: string;
+        categoryName?: string | null;
+        fabric?: string | null;
+        gsm?: number | null;
+        skipLiveExternal?: boolean;
+        fetcher?: typeof fetch;
+    } = {}
+) {
+    const today = istDay(new Date());
+    const weather = await fetchNileshwarWeatherForecast({
+        todayIsoDate: today,
+        fetcher: opts.fetcher,
+        skipNetwork: Boolean(opts.skipLiveExternal),
+    });
+    const seasonalContext = getKeralaRetailSeasonContext(today, weather);
+    const suitability = opts.productName
+        ? evaluateGarmentSeasonalSuitability({
+              productName: opts.productName,
+              categoryName: opts.categoryName,
+              fabric: opts.fabric,
+              gsm: opts.gsm,
+              context: seasonalContext,
+          })
+        : null;
+    return { seasonalContext, suitability };
+}
+
+export async function getCloudManagementReview(
+    prisma: PrismaClient,
+    actor: User,
+    opts: {
+        period: 'DAILY' | 'WEEKLY' | 'MONTHLY';
+        referenceDate?: string;
+        skipLiveExternal?: boolean;
+        fetcher?: typeof fetch;
+    }
+) {
+    const costAccess = actor.role === 'ADMIN' || Boolean(actor.permViewCostPrice);
+    const period = opts.period;
+    const today = /^\d{4}-\d{2}-\d{2}$/.test(String(opts.referenceDate || ''))
+        ? String(opts.referenceDate).slice(0, 10)
+        : istDay(new Date());
+
+    const windowDays = period === 'DAILY' ? 1 : period === 'WEEKLY' ? 7 : 30;
+    const currentEnd = period === 'DAILY' ? today : shiftIstDay(today, 0);
+    const currentStart = period === 'DAILY' ? shiftIstDay(today, -1) : shiftIstDay(today, -(windowDays - 1));
+    const prevEnd = shiftIstDay(currentStart, -1);
+    const prevStart = shiftIstDay(prevEnd, -(windowDays - 1));
+
+    const begin = new Date(`${prevStart}T00:00:00+05:30`);
+    const end = new Date(Date.parse(`${currentEnd}T00:00:00+05:30`) + 86_400_000);
+
+    const [sales, refunds, overview, seasonal] = await Promise.all([
+        prisma.sale.findMany({
+            where: {
+                status: 'COMPLETED',
+                isHistorical: false,
+                OR: [
+                    { actualSaleDate: { gte: begin, lt: end } },
+                    { actualSaleDate: null, createdAt: { gte: begin, lt: end } },
+                ],
+            },
+            include: { items: true },
+        }),
+        prisma.refund
+            .findMany({
+                where: { refundDate: { gte: begin, lt: end }, invoice: { status: 'COMPLETED', isHistorical: false } },
+                include: { invoice: { select: { billNo: true } } },
+            })
+            .catch(() => [] as any[]),
+        getCloudManagerOverview(prisma, actor),
+        getCloudSeasonalAndMarketContext(prisma, actor, {
+            skipLiveExternal: opts.skipLiveExternal,
+            fetcher: opts.fetcher,
+        }),
+    ]);
+
+    let curRevenuePaise = 0;
+    let curBills = 0;
+    let curDiscountPaise = 0;
+    let curUnits = 0;
+    let prevRevenuePaise = 0;
+    let prevBills = 0;
+
+    for (const s of sales as any[]) {
+        if (isDemo(s.billNo)) continue;
+        const day = istDay(new Date(s.actualSaleDate || s.createdAt));
+        const revP = paise(Number(s.grandTotal || 0));
+        const discP = paise(Number(s.discount || 0));
+        const units = (s.items || []).reduce((sum: number, i: any) => sum + Number(i.quantity || 0), 0);
+        if (day >= currentStart && day <= currentEnd) {
+            curRevenuePaise += revP;
+            curBills++;
+            curDiscountPaise += discP;
+            curUnits += units;
+        } else if (day >= prevStart && day <= prevEnd) {
+            prevRevenuePaise += revP;
+            prevBills++;
+        }
+    }
+
+    let curRefundPaise = 0;
+    for (const rf of refunds as any[]) {
+        if (isDemo(rf.invoice?.billNo)) continue;
+        const day = istDay(new Date(rf.refundDate));
+        if (day >= currentStart && day <= currentEnd) {
+            curRefundPaise += paise(Number(rf.totalAmount || rf.amount || 0));
+        }
+    }
+
+    const revChangePct =
+        prevRevenuePaise > 0
+            ? Math.round(((curRevenuePaise - prevRevenuePaise) / prevRevenuePaise) * 1000) / 10
+            : null;
+    const avgBillPaise = curBills > 0 ? Math.round(curRevenuePaise / curBills) : null;
+    const r = overview.report;
+    const intel = r.inventoryIntelligence;
+
+    const ageingTotal90Plus = intel?.ageingCohorts?.find((c: any) => c.bucket === '90d_plus');
+    const priorities: string[] = [];
+    for (const a of (r.topActions || []).slice(0, 4)) {
+        priorities.push(`[${a.urgency}] ${a.title} — ${a.whyItMatters}`);
+    }
+    if (ageingTotal90Plus && ageingTotal90Plus.totalUnits > 0) {
+        priorities.push(
+            `Aged 90d+ Inventory: ${ageingTotal90Plus.totalUnits} pcs (${inr(ageingTotal90Plus.retailValuePaise)} retail) sitting >90 days — focus clearance before next delivery.`
+        );
+    }
+    if (seasonal.seasonalContext.upcomingWindows[0]) {
+        const up = seasonal.seasonalContext.upcomingWindows[0];
+        priorities.push(`Upcoming Kerala Window: ${up.name} — ${up.detail}`);
+    }
+
+    return {
+        period,
+        windowLabel: `${currentStart} to ${currentEnd}`,
+        comparisonWindowLabel: `${prevStart} to ${prevEnd}`,
+        syncedAt: overview.syncedAt,
+        sourceBasis: r.sourceBasis,
+        costAccessGranted: costAccess,
+        performance: {
+            revenuePaise: curRevenuePaise,
+            netAfterRefundsPaise: curRevenuePaise - curRefundPaise,
+            billsCount: curBills,
+            unitsSold: curUnits,
+            avgBillPaise,
+            discountsGivenPaise: curDiscountPaise,
+            refundsPaise: curRefundPaise,
+            previousRevenuePaise: prevRevenuePaise,
+            previousBillsCount: prevBills,
+            revenueChangePercent: revChangePct,
+        },
+        inventoryHealth: {
+            restockShortagesCount: r.kpis?.totalRestockItems ?? 0,
+            estimatedRestockBudgetPaise: costAccess ? (r.kpis?.estimatedRestockBudgetPaise ?? null) : null,
+            deadOrSlowCount: r.kpis?.deadOrSlowCount ?? 0,
+            cashLockedInSlowStockPaise: costAccess ? (r.kpis?.cashLockedInSlowStockPaise ?? null) : null,
+            aged90PlusUnits: ageingTotal90Plus?.totalUnits ?? 0,
+            decliningSkusCount: intel?.decliningItems?.length ?? 0,
+            sizeCurveGapsCount: intel?.sizeCurveGaps?.length ?? 0,
+        },
+        risksAndLeaks: (r.storeHealth || []).slice(0, 8),
+        unpaidSupplierDuePaise: costAccess ? (r.kpis?.unpaidSupplierDuePaise ?? null) : null,
+        nileshwarSeasonalOutlook: {
+            weather: seasonal.seasonalContext.weather,
+            activeWindows: seasonal.seasonalContext.activeWindows,
+            upcomingWindows: seasonal.seasonalContext.upcomingWindows,
+        },
+        priorityChecklist: priorities,
+    };
+}
+
+export async function auditCloudDataConfidence(prisma: PrismaClient, actor: User) {
+    const costAccess = actor.role === 'ADMIN' || Boolean(actor.permViewCostPrice);
+    const shopId = getShopId();
+
+    const [variants, garmentProfiles, liveSalesCount, historicalSalesCount, purchaseCount, snap] = await Promise.all([
+        prisma.productVariant.findMany({
+            where: { isActive: true, product: { isActive: true } },
+            select: {
+                id: true,
+                color: true,
+                costPrice: true,
+                isPrepared: true,
+                isTracked: true,
+                costConfidence: true,
+                lastPurchaseUnitCost: true,
+                product: { select: { name: true } },
+            },
+        }),
+        ((prisma as any).productVariantGarmentProfile?.findMany?.({ select: { variantId: true, fabric: true, brand: true } }).catch(() => []) ??
+            Promise.resolve([])) as Promise<any[]>,
+        prisma.sale.count({ where: { status: 'COMPLETED', isHistorical: false } }),
+        prisma.sale.count({ where: { isHistorical: true } }),
+        ((prisma as any).purchaseInvoiceSummary?.count?.().catch(() => 0) ?? Promise.resolve(0)) as Promise<number>,
+        prisma.storeManagerSnapshot.findUnique({ where: { shopId } }).catch(() => null),
+    ]);
+
+    const cleanVars = (variants as any[]).filter((v) => !isDemo(v.product?.name));
+    const profileSet = new Set(garmentProfiles.map((g) => g.variantId));
+
+    let verifiedCost = 0;
+    let reconstructedCost = 0;
+    let estimatedCost = 0;
+    let unknownCost = 0;
+    let auditedTracking = 0;
+    let legacyTracking = 0;
+    let preparedPending = 0;
+    let simplifiedColor = 0;
+    let specificColor = 0;
+    let missingColor = 0;
+    let garmentAttributed = 0;
+
+    for (const v of cleanVars) {
+        if (v.isPrepared) preparedPending++;
+        if (v.isTracked) auditedTracking++;
+        else legacyTracking++;
+        if (profileSet.has(v.id)) garmentAttributed++;
+
+        const colorClean = String(v.color || '').trim().toLowerCase();
+        if (colorClean === 'color' || colorClean === 'colour' || colorClean === 'assorted' || colorClean === 'mixed') {
+            simplifiedColor++;
+        } else if (colorClean) {
+            specificColor++;
+        } else {
+            missingColor++;
+        }
+
+        if (costAccess) {
+            const conf = String(v.costConfidence || '').toUpperCase();
+            if (conf === 'VERIFIED' || (v.lastPurchaseUnitCost && Number(v.lastPurchaseUnitCost) > 0)) verifiedCost++;
+            else if (conf === 'RECONSTRUCTED') reconstructedCost++;
+            else if (conf === 'ESTIMATED' || conf === 'CATALOGUE' || Number(v.costPrice || 0) > 0) estimatedCost++;
+            else unknownCost++;
+        }
+    }
+
+    const total = cleanVars.length;
+    const pct = (n: number) => (total > 0 ? Math.round((n / total) * 1000) / 10 : 0);
+    const syncedAtIso = snap?.syncedAt?.toISOString() || null;
+    const syncAgeHours = snap?.syncedAt ? Math.round(((Date.now() - snap.syncedAt.getTime()) / 3_600_000) * 10) / 10 : null;
+
+    const notes: string[] = [];
+    if (historicalSalesCount > 0) {
+        notes.push(`${historicalSalesCount} imported historical bill(s) exist without reliable item-level stock cost history.`);
+    }
+    if (simplifiedColor > 0) {
+        notes.push(`${simplifiedColor} SKU(s) intentionally use simplified 'Color' labeling per physical stock audit design — valid data, not a gap.`);
+    }
+    if (legacyTracking > 0) {
+        notes.push(`${legacyTracking} active SKU(s) are still un-audited legacy items (${pct(auditedTracking)}% tracked).`);
+    }
+    if (costAccess && unknownCost > 0) {
+        notes.push(`${unknownCost} active SKU(s) have UNKNOWN purchase cost — exact profit/floor calculations are suppressed on them.`);
+    }
+    if (purchaseCount === 0) {
+        notes.push('Normalized cloud PurchaseInvoiceSummary table has 0 synced invoices yet — sync Shop PC from an updated build.');
+    }
+
+    return {
+        costAccessGranted: costAccess,
+        activeSkus: total,
+        preparedPendingSkus: preparedPending,
+        garmentProfileSkus: garmentAttributed,
+        stockAuditCoverage: {
+            trackedCount: auditedTracking,
+            trackedPercent: pct(auditedTracking),
+            legacyCount: legacyTracking,
+        },
+        costConfidenceCoverage: costAccess
+            ? {
+                  verifiedCount: verifiedCost,
+                  verifiedPercent: pct(verifiedCost),
+                  reconstructedCount: reconstructedCost,
+                  estimatedCount: estimatedCost,
+                  unknownCount: unknownCost,
+                  unknownPercent: pct(unknownCost),
+              }
+            : null,
+        colorWorkflowCoverage: {
+            simplifiedColorValidCount: simplifiedColor,
+            specificNamedColorCount: specificColor,
+            blankColorCount: missingColor,
+            note: "Literal 'Color' is intentional & preserved by store audit policy.",
+        },
+        salesMapping: {
+            liveMappedBills: liveSalesCount,
+            historicalSummaryBills: historicalSalesCount,
+            syncedPurchaseInvoices: purchaseCount,
+        },
+        syncFreshness: {
+            snapshotSyncedAt: syncedAtIso,
+            ageHours: syncAgeHours,
+            isStaleOver24h: syncAgeHours === null || syncAgeHours > 24,
+        },
+        notes,
+    };
 }

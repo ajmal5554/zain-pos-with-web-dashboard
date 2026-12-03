@@ -1,8 +1,10 @@
+import crypto from 'crypto';
 import { PrismaClient, User } from '@prisma/client';
 import { getShopId } from '../lib/runtime';
 import {
     AI_MANAGER_IDEAS_STATE_KEY,
     getCloudManagerOverview,
+    invalidateCloudOverviewCache,
     loadCloudManagerConfig,
 } from './managerCloud';
 import { fmtRsFromPaise as fmtRs, maskPhonesInText } from './mcpHelpers';
@@ -18,11 +20,20 @@ import {
     handleSyncAndPendingChanges,
     handleWhatsAppAndSocialActivity,
 } from './mcpPosTools';
+import {
+    handleAllocateBuyingBudget,
+    handleAnalyzeSupplierQuotation,
+    handleAuditDataConfidenceAndMapping,
+    handleEvaluatePurchaseDecision,
+    handleInventoryAgeingAndHealth,
+    handleManagementReview,
+} from './mcpRetailTools';
 
 export interface McpToolDef {
     name: string;
     description: string;
     inputSchema: Record<string, any>;
+    outputSchema?: Record<string, any>;
     annotations?: {
         readOnlyHint?: boolean;
         destructiveHint?: boolean;
@@ -31,24 +42,234 @@ export interface McpToolDef {
     };
 }
 
+const ISO_DATE_SCHEMA = { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: 'IST date in YYYY-MM-DD format' };
+
 export const MCP_TOOLS: McpToolDef[] = [
     {
         name: 'get_daily_manager_brief',
         description:
-            'Get today’s complete Zain Gents Palace store manager briefing: top 5 prioritized actions, 28-day sales, restock budget, slow/dead stock cash locked, profit leaks, data confidence, and proactive store ideas.',
+            'Get today’s compact Zain Gents Palace executive manager briefing: top 5 prioritized actions, 28-day sales, restock budget, slow/dead cash locked, ageing snapshot, profit leaks, data confidence, and proactive ideas. Use drill-down tools for full SKU lists.',
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        outputSchema: {
+            type: 'object',
+            properties: {
+                basis: { type: 'string' },
+                syncedAt: { type: ['string', 'null'] },
+                throughDate: { type: 'string' },
+                headlineBrief: { type: 'string' },
+                kpis: { type: 'object' },
+                topActions: { type: 'array' },
+            },
+        },
+        annotations: { readOnlyHint: true },
+    },
+    {
+        name: 'evaluate_purchase_decision',
+        description:
+            'Evaluate whether Zain Gents Palace (Nileshwar, Kasaragod, Kerala) should buy a proposed garment or batch. Combines internal POS category/size demand, past PurchaseInvoice cost benchmarks, live Nileshwar Open-Meteo weather & Kerala season calendar, 3-scenario financials (GST, freight, Optimistic/Expected/Pessimistic), and optional cited external benchmarks -> returns BUY | BUY_SMALL_QUANTITY | NEGOTIATE | REJECT | INVESTIGATE_FURTHER.',
+        inputSchema: {
+            type: 'object',
+            required: ['product_name'],
+            additionalProperties: false,
+            properties: {
+                product_name: { type: 'string', minLength: 2, maxLength: 140 },
+                category: { type: 'string', maxLength: 80 },
+                brand: { type: 'string', maxLength: 80 },
+                fabric: { type: 'string', maxLength: 80 },
+                gsm: { type: 'number', minimum: 60, maximum: 600 },
+                proposed_qty: { type: 'integer', minimum: 1, maximum: 5000 },
+                moq: { type: 'integer', minimum: 1, maximum: 5000 },
+                unit_cost_rupees: { type: 'number', minimum: 1, maximum: 200000 },
+                gst_percent: { type: 'number', minimum: 0, maximum: 28 },
+                gst_mode: { type: 'string', enum: ['EXCLUSIVE', 'INCLUSIVE'] },
+                gst_credit_eligible: { type: 'boolean' },
+                freight_rupees: { type: 'number', minimum: 0, maximum: 500000 },
+                proposed_selling_price_rupees: { type: 'number', minimum: 1, maximum: 200000 },
+                mrp_rupees: { type: 'number', minimum: 1, maximum: 200000 },
+                payment_terms: { type: 'string', maxLength: 120 },
+                delivery_days: { type: 'integer', minimum: 0, maximum: 120 },
+                sizes_offered: { type: 'array', items: { type: 'string', maxLength: 20 }, maxItems: 20 },
+                colours_offered: { type: 'array', items: { type: 'string', maxLength: 30 }, maxItems: 20 },
+                external_research_findings: {
+                    type: 'array',
+                    maxItems: 8,
+                    items: {
+                        type: 'object',
+                        required: ['source', 'finding'],
+                        properties: {
+                            source: { type: 'string' },
+                            research_date: ISO_DATE_SCHEMA,
+                            finding: { type: 'string' },
+                            online_retail_avg_rupees: { type: 'number', minimum: 1 },
+                            wholesale_low_rupees: { type: 'number', minimum: 1 },
+                            wholesale_high_rupees: { type: 'number', minimum: 1 },
+                        },
+                    },
+                },
+                run_web_search: { type: 'boolean', description: 'Use server search adapter if TAVILY_API_KEY or GEMINI_API_KEY is configured' },
+            },
+        },
+        outputSchema: {
+            type: 'object',
+            required: ['verdict', 'confidence', 'recommendedQuantity', 'financials', 'evidence', 'missingInformation'],
+            properties: {
+                verdict: { type: 'string', enum: ['BUY', 'BUY_SMALL_QUANTITY', 'NEGOTIATE', 'REJECT', 'INVESTIGATE_FURTHER'] },
+                confidence: { type: 'string', enum: ['HIGH', 'MEDIUM', 'LOW'] },
+                recommendedQuantity: { type: 'integer' },
+                recommendedSizeDistribution: { type: 'array' },
+                financials: { type: 'object' },
+            },
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    {
+        name: 'analyze_supplier_quotation',
+        description:
+            'Extract line terms from pasted supplier quotation text / WhatsApp message / invoice extract (qty, rate, GST, freight, MOQ, credit, GSM/fabric, sizes, colours) and evaluate against past Zain purchases, local Nileshwar climate/season, and 3-scenario profitability.',
+        inputSchema: {
+            type: 'object',
+            required: ['quotation_text'],
+            additionalProperties: false,
+            properties: {
+                quotation_text: { type: 'string', minLength: 5, maxLength: 4000 },
+                product_name: { type: 'string', maxLength: 140 },
+                category: { type: 'string', maxLength: 80 },
+                proposed_qty: { type: 'integer', minimum: 1, maximum: 5000 },
+                unit_cost_rupees: { type: 'number', minimum: 1, maximum: 200000 },
+                proposed_selling_price_rupees: { type: 'number', minimum: 1, maximum: 200000 },
+                external_research_findings: { type: 'array', maxItems: 8, items: { type: 'object' } },
+                run_web_search: { type: 'boolean' },
+            },
+        },
+        outputSchema: {
+            type: 'object',
+            properties: {
+                verdict: { type: 'string' },
+                confidence: { type: 'string' },
+                negotiationTargets: { type: 'array' },
+                benchmarkVsPastPurchases: { type: 'object' },
+            },
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    {
+        name: 'allocate_buying_budget',
+        description:
+            'Allocate an owner-confirmed rupee budget across urgent fast-mover core size restocks and optional new trial items, preserving a safety cash reserve buffer, capping overstocked categories, and excluding declining or unpriced SKUs.',
+        inputSchema: {
+            type: 'object',
+            required: ['confirmed_budget_rupees'],
+            additionalProperties: false,
+            properties: {
+                confirmed_budget_rupees: { type: 'number', minimum: 500, maximum: 10000000 },
+                reserve_buffer_percent: { type: 'number', minimum: 0, maximum: 40 },
+                max_category_share_percent: { type: 'number', minimum: 25, maximum: 100 },
+                proposed_trials: {
+                    type: 'array',
+                    maxItems: 10,
+                    items: {
+                        type: 'object',
+                        required: ['name', 'unit_cost_rupees'],
+                        properties: {
+                            name: { type: 'string' },
+                            category: { type: 'string' },
+                            qty: { type: 'integer', minimum: 1, maximum: 500 },
+                            unit_cost_rupees: { type: 'number', minimum: 1 },
+                            selling_price_rupees: { type: 'number', minimum: 1 },
+                        },
+                    },
+                },
+            },
+        },
+        outputSchema: {
+            type: 'object',
+            properties: {
+                hasValidBudget: { type: 'boolean' },
+                allocatedTotalPaise: { type: 'number' },
+                reserveBufferPaise: { type: ['number', 'null'] },
+                allocations: { type: 'array' },
+            },
+        },
+        annotations: { readOnlyHint: true },
+    },
+    {
+        name: 'get_inventory_ageing_and_health',
+        description:
+            'Inspect stock ageing cohorts (0-30d, 31-60d, 61-90d, 90d+ dead risk), category capital concentration, 28d demand trends, declining SKUs held back from automatic reorder, missing core sizes, and broken size-curve leftovers.',
+        inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+                category: { type: 'string', maxLength: 80 },
+            },
+        },
+        outputSchema: {
+            type: 'object',
+            properties: {
+                generatedForDate: { type: 'string' },
+                totalActiveUnits: { type: 'number' },
+                totalActiveSkus: { type: 'number' },
+                totalRetailValuePaise: { type: 'number' },
+                totalCostValuePaise: { type: ['number', 'null'] },
+                ageingCohorts: { type: 'array' },
+                categories: { type: 'array' },
+                sizeCurveGaps: { type: 'array' },
+            },
+        },
+        annotations: { readOnlyHint: true },
+    },
+    {
+        name: 'get_management_review',
+        description:
+            'Generate a structured DAILY, WEEKLY, or MONTHLY store management review with prior-period comparisons, net sales, discounts, refunds, ageing/dead stock risk, supplier dues, live Nileshwar Kerala weather & festival calendar outlook, and prioritized actions.',
+        inputSchema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+                period: { type: 'string', enum: ['DAILY', 'WEEKLY', 'MONTHLY'] },
+                reference_date: ISO_DATE_SCHEMA,
+            },
+        },
+        outputSchema: {
+            type: 'object',
+            properties: {
+                period: { type: 'string', enum: ['DAILY', 'WEEKLY', 'MONTHLY'] },
+                windowLabel: { type: 'string' },
+                performance: { type: 'object' },
+                inventoryHealth: { type: 'object' },
+            },
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    {
+        name: 'audit_data_confidence_and_mapping',
+        description:
+            "Audit Zain POS data quality and provenance: VERIFIED vs ESTIMATED vs UNKNOWN purchase cost coverage, audited tracking vs legacy barcodes, simplified 'Color' audit compliance, unmapped historical bills, and Shop PC sync freshness.",
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        outputSchema: {
+            type: 'object',
+            properties: {
+                activeSkus: { type: 'number' },
+                stockAuditCoverage: { type: 'object' },
+                costConfidenceCoverage: { type: ['object', 'null'] },
+                colorWorkflowCoverage: { type: 'object' },
+                salesMapping: { type: 'object' },
+                syncFreshness: { type: 'object' },
+            },
+        },
         annotations: { readOnlyHint: true },
     },
     {
         name: 'get_restock_recommendations',
         description:
-            'List fast-selling items and sizes running low, with 28-day sales velocity, days of cover left, exact recommended reorder quantities, estimated purchase budget, and last supplier.',
+            'List fast-selling items and sizes gated as safe to reorder (excluding declining or high-return SKUs), with 28-day velocity, days cover, reorder qty, estimated budget, and last supplier.',
         inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-                search: { type: 'string', description: 'Filter by item name, size, category, barcode, or supplier' },
+                search: { type: 'string', maxLength: 100 },
                 urgency: { type: 'string', enum: ['ALL', 'CRITICAL', 'SOON', 'WATCH'] },
-                limit: { type: 'number', description: 'Max items to return (default 25)' },
+                limit: { type: 'integer', minimum: 1, maximum: 60 },
             },
         },
         annotations: { readOnlyHint: true },
@@ -59,10 +280,11 @@ export const MCP_TOOLS: McpToolDef[] = [
             'List dead stock, slow movers, broken size curves (e.g. M/L/XL sold out while XXL sits unsold), and high-return items, showing days unsold, cash locked, and whether to stop reordering or clear.',
         inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
                 issue_type: { type: 'string', enum: ['ALL', 'DEAD_STOCK', 'SLOW_MOVING', 'BROKEN_SIZE_RUN', 'HIGH_RETURNS'] },
-                search: { type: 'string', description: 'Filter by product name, size, or barcode' },
-                limit: { type: 'number', description: 'Max items to return (default 25)' },
+                search: { type: 'string', maxLength: 100 },
+                limit: { type: 'integer', minimum: 1, maximum: 60 },
             },
         },
         annotations: { readOnlyHint: true },
@@ -73,14 +295,12 @@ export const MCP_TOOLS: McpToolDef[] = [
             'Check how much discount can be safely given on slow or selected items without cutting below landed cost + GST + target minimum profit margin %. Can also test a specific proposed_discount_percent.',
         inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-                search: { type: 'string', description: 'Product name, barcode, or size to inspect' },
-                variant_id: { type: 'string', description: 'Exact variant ID if known' },
-                proposed_discount_percent: {
-                    type: 'number',
-                    description: 'Optional discount % (1-80) to test profit safety against floor price',
-                },
-                limit: { type: 'number', description: 'Max items to return (default 20)' },
+                search: { type: 'string', maxLength: 100 },
+                variant_id: { type: 'string', maxLength: 80 },
+                proposed_discount_percent: { type: 'number', minimum: 1, maximum: 80 },
+                limit: { type: 'integer', minimum: 1, maximum: 40 },
             },
         },
         annotations: { readOnlyHint: true },
@@ -95,11 +315,12 @@ export const MCP_TOOLS: McpToolDef[] = [
     {
         name: 'get_catalogue_and_gaps',
         description:
-            'Inspect current catalogue categories, price ranges, available sizes, recent masked WhatsApp & Instagram buyer inquiries, and proactive never-stocked-before store ideas. Use this to brainstorm brand-new items to stock.',
+            'Inspect active catalogue categories, price ranges, size availability, top anonymized demand gaps, and proactive never-stocked-before ideas. Use get_whatsapp_and_social_activity for full WA/Instagram logs.',
         inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-                search: { type: 'string', description: 'Optional category or product keyword filter' },
+                search: { type: 'string', maxLength: 100 },
             },
         },
         annotations: { readOnlyHint: true },
@@ -107,17 +328,18 @@ export const MCP_TOOLS: McpToolDef[] = [
     {
         name: 'get_sales_and_social_summary',
         description:
-            'Get detailed POS sales summary by exact IST calendar date range (start_date / end_date, e.g. full November) or last N days (max 366), with optional comparison to the previous month/period, deduplicated top sellers, category/size/payment-mode/staff breakdowns, returns/exchanges, GST, estimated margin, and social queue stats.',
+            'Get detailed POS sales summary by exact IST calendar date range (start_date / end_date) or last N days (max 366), with optional previous period/month comparison, deduplicated top sellers, category/size/payment-mode/staff breakdowns, returns/exchanges, GST, estimated margin, and social queue summary.',
         inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-                days: { type: 'number', description: 'Lookback days if start_date/end_date omitted (default 30, max 366)' },
-                start_date: { type: 'string', description: 'Optional IST start date YYYY-MM-DD (e.g. 2026-11-01)' },
-                end_date: { type: 'string', description: 'Optional IST end date YYYY-MM-DD (e.g. 2026-11-30)' },
-                compare_previous: { type: 'boolean', description: 'Compare against equal previous period or previous calendar month (default true)' },
-                include_historical: { type: 'boolean', description: 'Include imported historical bills (default false)' },
-                category: { type: 'string', description: 'Optional category name filter' },
-                top_limit: { type: 'number', description: 'Max top-selling products to list (default 20, max 100)' },
+                days: { type: 'integer', minimum: 1, maximum: 366 },
+                start_date: ISO_DATE_SCHEMA,
+                end_date: ISO_DATE_SCHEMA,
+                compare_previous: { type: 'boolean' },
+                include_historical: { type: 'boolean' },
+                category: { type: 'string', maxLength: 80 },
+                top_limit: { type: 'integer', minimum: 1, maximum: 100 },
             },
         },
         annotations: { readOnlyHint: true },
@@ -125,17 +347,19 @@ export const MCP_TOOLS: McpToolDef[] = [
     {
         name: 'search_products_and_stock',
         description:
-            'Search every product and variant in the POS catalogue by name, category, barcode, SKU, size, color, price range, or stock level (IN_STOCK, LOW_STOCK, OUT_OF_STOCK, INACTIVE). Returns prices, stock, 30d sales, supplier, HSN, GST, and margins when permitted.',
+            'Search every product and variant in the POS catalogue by name, category, garment profile (fabric, brand, collar), barcode, SKU, size, color, price range, or stock level with pagination.',
         inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-                search: { type: 'string', description: 'Keyword matching name, category, barcode, SKU, color, or supplier' },
-                category: { type: 'string', description: 'Optional category filter' },
-                size: { type: 'string', description: 'Optional size filter (e.g. L, XL, 32)' },
+                search: { type: 'string', maxLength: 100 },
+                category: { type: 'string', maxLength: 80 },
+                size: { type: 'string', maxLength: 30 },
                 stock_status: { type: 'string', enum: ['ALL', 'IN_STOCK', 'LOW_STOCK', 'OUT_OF_STOCK', 'INACTIVE'] },
-                min_price: { type: 'number' },
-                max_price: { type: 'number' },
-                limit: { type: 'number', description: 'Max SKUs to return (default 40, max 150)' },
+                min_price: { type: 'number', minimum: 0 },
+                max_price: { type: 'number', minimum: 0 },
+                limit: { type: 'integer', minimum: 1, maximum: 150 },
+                offset: { type: 'integer', minimum: 0, maximum: 2000 },
             },
         },
         annotations: { readOnlyHint: true },
@@ -143,20 +367,21 @@ export const MCP_TOOLS: McpToolDef[] = [
     {
         name: 'get_bills_and_returns',
         description:
-            'Inspect individual POS bills, refunds, exchanges, voided bills, high-discount bills, and staff billing history. Search by bill number, customer name or last 4 digits of phone, staff name, payment mode, or date range (all customer phone numbers are masked showing last 4 digits only).',
+            'Inspect individual POS bills, refunds, exchanges, voided bills, high-discount bills, and staff billing history (customer phones masked to last 4 digits).',
         inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-                bill_no: { type: 'string', description: 'Exact or partial bill number' },
-                customer: { type: 'string', description: 'Customer name or last 4 phone digits' },
-                staff: { type: 'string', description: 'Cashier/staff name or username' },
+                bill_no: { type: 'string', maxLength: 60 },
+                customer: { type: 'string', maxLength: 80 },
+                staff: { type: 'string', maxLength: 60 },
                 payment_mode: { type: 'string', enum: ['ALL', 'CASH', 'UPI', 'CARD'] },
                 type: { type: 'string', enum: ['ALL', 'SALES', 'REFUNDS', 'EXCHANGES', 'VOIDED', 'HIGH_DISCOUNT'] },
-                start_date: { type: 'string', description: 'Optional IST start date YYYY-MM-DD' },
-                end_date: { type: 'string', description: 'Optional IST end date YYYY-MM-DD' },
-                days: { type: 'number', description: 'Lookback days if dates omitted (default 14)' },
+                start_date: ISO_DATE_SCHEMA,
+                end_date: ISO_DATE_SCHEMA,
+                days: { type: 'integer', minimum: 1, maximum: 366 },
                 include_historical: { type: 'boolean' },
-                limit: { type: 'number', description: 'Max rows (default 25, max 100)' },
+                limit: { type: 'integer', minimum: 1, maximum: 100 },
             },
         },
         annotations: { readOnlyHint: true },
@@ -164,14 +389,15 @@ export const MCP_TOOLS: McpToolDef[] = [
     {
         name: 'get_customers_and_history',
         description:
-            'Search customers, repeat buyers, GSTIN buyers, lifetime spend, visit counts, favorite categories, active credit notes, and recent bills. Customer phone numbers are always masked to show only the last 4 digits.',
+            'Search customers, repeat buyers, GSTIN buyers, lifetime spend, visit counts, favorite categories, active credit notes, and recent bills (phones masked to last 4 digits).',
         inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-                search: { type: 'string', description: 'Customer name, GSTIN, or last 4 digits of phone' },
+                search: { type: 'string', maxLength: 80 },
                 sort: { type: 'string', enum: ['TOP_SPEND', 'MOST_VISITS', 'RECENT'] },
-                min_visits: { type: 'number', description: 'Minimum completed visits (e.g. 2 for repeat buyers)' },
-                limit: { type: 'number', description: 'Max customers (default 30, max 100)' },
+                min_visits: { type: 'integer', minimum: 0, maximum: 500 },
+                limit: { type: 'integer', minimum: 1, maximum: 100 },
             },
         },
         annotations: { readOnlyHint: true },
@@ -179,14 +405,15 @@ export const MCP_TOOLS: McpToolDef[] = [
     {
         name: 'get_cash_drawer_and_expenses',
         description:
-            'Inspect daily open/closed cash registers, opening float, expected vs actual closing cash variance, cash-in/cash-out entries (owner withdrawals, freight, municipality, expenses), and categorized shop expenses.',
+            'Inspect daily open/closed cash registers, opening float, expected vs actual closing cash variance, cash-in/cash-out entries, and categorized shop expenses.',
         inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-                date: { type: 'string', description: 'Specific IST date YYYY-MM-DD' },
-                start_date: { type: 'string', description: 'Optional start date YYYY-MM-DD' },
-                end_date: { type: 'string', description: 'Optional end date YYYY-MM-DD' },
-                days: { type: 'number', description: 'Lookback days if dates omitted (default 14)' },
+                date: ISO_DATE_SCHEMA,
+                start_date: ISO_DATE_SCHEMA,
+                end_date: ISO_DATE_SCHEMA,
+                days: { type: 'integer', minimum: 1, maximum: 120 },
                 status: { type: 'string', enum: ['ALL', 'OPEN', 'CLOSED'] },
                 tx_category: { type: 'string', enum: ['ALL', 'OWNER_WITHDRAWAL', 'FREIGHT', 'MUNICIPALITY', 'EXPENSE', 'CHANGE_FLOAT', 'TOP_UP'] },
             },
@@ -196,17 +423,18 @@ export const MCP_TOOLS: McpToolDef[] = [
     {
         name: 'get_inventory_movements_and_activity',
         description:
-            'Inspect stock movement ledger (IN, OUT, ADJUSTMENT, REFUND, EXCHANGE_OUT, EXCHANGE_RETURN), POS Audit/Activity Logs, and unread notifications/security alerts.',
+            'Inspect stock movement ledger, POS Audit/Activity Logs, and unread notifications/security alerts.',
         inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
                 view: { type: 'string', enum: ['ALL', 'MOVEMENTS', 'AUDIT', 'ALERTS'] },
-                search: { type: 'string', description: 'Filter by item, barcode, action, user, or details' },
+                search: { type: 'string', maxLength: 80 },
                 movement_type: { type: 'string', enum: ['ALL', 'IN', 'OUT', 'ADJUSTMENT', 'REFUND', 'EXCHANGE_OUT', 'EXCHANGE_RETURN'] },
-                start_date: { type: 'string' },
-                end_date: { type: 'string' },
-                days: { type: 'number', description: 'Default 14, max 90' },
-                limit: { type: 'number', description: 'Max entries per section (default 40)' },
+                start_date: ISO_DATE_SCHEMA,
+                end_date: ISO_DATE_SCHEMA,
+                days: { type: 'integer', minimum: 1, maximum: 90 },
+                limit: { type: 'integer', minimum: 1, maximum: 100 },
             },
         },
         annotations: { readOnlyHint: true },
@@ -214,11 +442,12 @@ export const MCP_TOOLS: McpToolDef[] = [
     {
         name: 'get_suppliers_purchases_and_credits',
         description:
-            'Inspect Shop PC suppliers, recent purchase invoices, unpaid supplier dues, and active customer Store Credit Notes (synced via Shop PC snapshot; phone numbers masked to last 4 digits; purchase amounts require cost permission).',
+            'Inspect Shop PC suppliers (with payment terms, lead time, MOQ), recent purchase invoices + landed line costs, unpaid supplier dues, and active Store Credit Notes.',
         inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-                search: { type: 'string', description: 'Filter by supplier name, invoice #, credit note code, customer, or bill #' },
+                search: { type: 'string', maxLength: 80 },
             },
         },
         annotations: { readOnlyHint: true },
@@ -226,12 +455,13 @@ export const MCP_TOOLS: McpToolDef[] = [
     {
         name: 'get_whatsapp_and_social_activity',
         description:
-            'Inspect WhatsApp inbound customer inquiries, WhatsApp campaign dispatch delivery rates, Social Auto-Post queue (queued/published/failed posts), Instagram comment inquiries, and AI social strategy snapshots. Phone numbers are masked to last 4 digits.',
+            'Inspect WhatsApp inbound customer inquiries, WhatsApp campaigns, Social Auto-Post queue, Instagram comment inquiries, and AI social strategy snapshots (phones masked to last 4 digits).',
         inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-                search: { type: 'string', description: 'Search keyword or last 4 digits of phone' },
-                limit: { type: 'number', description: 'Max rows per section (default 25)' },
+                search: { type: 'string', maxLength: 80 },
+                limit: { type: 'integer', minimum: 1, maximum: 60 },
             },
         },
         annotations: { readOnlyHint: true },
@@ -255,11 +485,13 @@ export const MCP_TOOLS: McpToolDef[] = [
             'Queue a confirmed new selling price (clearance discount) for a product variant to be applied on the Shop PC at the next sync. IMPORTANT: Always confirm the exact item and rupee price with the store owner before calling this tool.',
         inputSchema: {
             type: 'object',
+            additionalProperties: false,
             required: ['variant_id', 'new_selling_price_rupees', 'reason'],
             properties: {
                 variant_id: { type: 'string' },
-                new_selling_price_rupees: { type: 'number' },
-                reason: { type: 'string' },
+                new_selling_price_rupees: { type: 'number', exclusiveMinimum: 0 },
+                reason: { type: 'string', maxLength: 200 },
+                operation_id: { type: 'string', maxLength: 80 },
             },
         },
         annotations: { readOnlyHint: false, destructiveHint: false },
@@ -270,10 +502,12 @@ export const MCP_TOOLS: McpToolDef[] = [
             'Queue deactivating/stopping a dead or discontinued variant on the Shop PC at the next sync. IMPORTANT: Always confirm the exact item with the store owner before calling this tool.',
         inputSchema: {
             type: 'object',
+            additionalProperties: false,
             required: ['variant_id', 'reason'],
             properties: {
                 variant_id: { type: 'string' },
-                reason: { type: 'string' },
+                reason: { type: 'string', maxLength: 200 },
+                operation_id: { type: 'string', maxLength: 80 },
             },
         },
         annotations: { readOnlyHint: false, destructiveHint: true },
@@ -308,6 +542,28 @@ export const MCP_TOOLS: McpToolDef[] = [
     },
 ];
 
+function validateMcpArgs(args: Record<string, any>): string | null {
+    for (const dateField of ['date', 'start_date', 'end_date', 'reference_date']) {
+        const v = args?.[dateField];
+        if (v !== undefined && v !== null && String(v).trim() !== '') {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v).trim())) {
+                return `Invalid ${dateField}: "${v}". Must use YYYY-MM-DD format.`;
+            }
+        }
+    }
+    for (const numField of ['proposed_qty', 'moq', 'unit_cost_rupees', 'proposed_selling_price_rupees', 'mrp_rupees', 'confirmed_budget_rupees']) {
+        const v = args?.[numField];
+        if (v !== undefined && v !== null && (!Number.isFinite(Number(v)) || Number(v) <= 0)) {
+            return `Invalid ${numField}: must be a positive number.`;
+        }
+    }
+    if (args?.days !== undefined && args?.days !== null) {
+        const d = Number(args.days);
+        if (!Number.isFinite(d) || d < 1 || d > 366) return 'Invalid days: must be between 1 and 366.';
+    }
+    return null;
+}
+
 export async function callMcpTool(
     prisma: PrismaClient,
     actor: User,
@@ -318,9 +574,21 @@ export async function callMcpTool(
     const canCost = actor.role === 'ADMIN' || Boolean(actor.permViewCostPrice);
     const hasActionsScope = scope.split(/\s+/).includes('mcp:actions');
 
+    const validationErr = validateMcpArgs(args);
+    if (validationErr) {
+        return { text: validationErr, structured: undefined, isError: true };
+    }
+
     if (toolName === 'get_daily_manager_brief') {
         const overview = await getCloudManagerOverview(prisma, actor);
         const r = overview.report;
+        const compactCohorts = (r.inventoryIntelligence?.ageingCohorts || []).map((c: any) => ({
+            bucket: c.bucket,
+            label: c.label,
+            totalUnits: c.totalUnits,
+            retailValuePaise: c.retailValuePaise,
+            ...(canCost ? { costValuePaise: c.costValuePaise } : {}),
+        }));
         const lines = [
             `Zain Gents Palace — AI Store Manager Brief (${r.sourceBasis}, records through ${r.throughDate})`,
             `Source Note: ${r.sourceNote}`,
@@ -342,7 +610,43 @@ export async function callMcpTool(
             ...(r.proactiveIdeas || []).slice(0, 4).map((i: any) => `- ${i.title}: ${i.whyNow} (Trial ~${fmtRs(i.estimatedBudgetPaise)})`),
         ].filter((l) => l !== '');
 
-        return { text: lines.join('\n'), structured: overview };
+        return {
+            text: lines.join('\n'),
+            structured: {
+                basis: r.sourceBasis,
+                syncedAt: overview.syncedAt,
+                throughDate: r.throughDate,
+                headlineBrief: r.headlineBrief,
+                costAccessGranted: canCost,
+                kpis: r.kpis,
+                topActions: r.topActions || [],
+                topRestockPreview: (r.restockPlan || []).slice(0, 8),
+                topSlowPreview: (r.stopAndClearance || []).slice(0, 8),
+                storeHealthPreview: (r.storeHealth || []).slice(0, 6),
+                ageingSummary: compactCohorts,
+                proactiveIdeasPreview: (r.proactiveIdeas || []).slice(0, 6),
+                pendingDirectivesCount: (overview.directives || []).filter((d: any) => d.status === 'PENDING_DESKTOP').length,
+            },
+        };
+    }
+
+    if (toolName === 'evaluate_purchase_decision') {
+        return handleEvaluatePurchaseDecision(prisma, actor, args);
+    }
+    if (toolName === 'analyze_supplier_quotation') {
+        return handleAnalyzeSupplierQuotation(prisma, actor, args);
+    }
+    if (toolName === 'allocate_buying_budget') {
+        return handleAllocateBuyingBudget(prisma, actor, args);
+    }
+    if (toolName === 'get_inventory_ageing_and_health') {
+        return handleInventoryAgeingAndHealth(prisma, actor, args);
+    }
+    if (toolName === 'get_management_review') {
+        return handleManagementReview(prisma, actor, args);
+    }
+    if (toolName === 'audit_data_confidence_and_mapping') {
+        return handleAuditDataConfidenceAndMapping(prisma, actor);
     }
 
     if (toolName === 'get_restock_recommendations') {
@@ -609,8 +913,8 @@ export async function callMcpTool(
                     `- ${c.category}: ${c.products} products, ${c.totalStock} pcs in stock, sizes [${c.sizes.join(', ') || 'unspecified'}], prices ₹${c.minPriceRupees ?? '?'}–₹${c.maxPriceRupees ?? '?'}`
             ),
             ``,
-            `Recent Anonymized WhatsApp & Instagram Inquiries (${anonymizedInquiries.length}):`,
-            ...(anonymizedInquiries.slice(0, 12).map((txt) => `- "${txt}"`) || ['- None']),
+            `Anonymized Buyer Demand Snippets (${anonymizedInquiries.length} recent — call get_whatsapp_and_social_activity for full logs):`,
+            ...(anonymizedInquiries.slice(0, 5).map((txt) => `- "${txt}"`) || ['- None']),
             ``,
             `Current Proactive New-Product Pitches:`,
             ...ideas.map((i: any) => `- [${i.status}] ${i.title} (${i.category}) — ${i.whyNow}`),
@@ -618,7 +922,7 @@ export async function callMcpTool(
 
         return {
             text: lines.join('\n'),
-            structured: { categories, anonymizedInquiries, proactiveIdeas: ideas },
+            structured: { categories, anonymizedInquiries: anonymizedInquiries.slice(0, 10), proactiveIdeas: ideas },
         };
     }
 
@@ -684,10 +988,43 @@ export async function callMcpTool(
             }
         }
 
-        const summary = `Change "${variant.product.name}${variant.size ? ` (${variant.size})` : ''}" price to ₹${newPrice}`;
+        const requestedOpId =
+            typeof args.operation_id === 'string' && args.operation_id.trim()
+                ? args.operation_id.trim().slice(0, 80)
+                : '';
+        if (requestedOpId) {
+            const existingOp = await (prisma as any).managerDirective
+                .findUnique?.({ where: { operationId: requestedOpId } })
+                .catch(() => null);
+            if (existingOp) {
+                return {
+                    text: `Already queued (idempotent): ${maskPhonesInText(existingOp.summary)}. Status: ${existingOp.status}.`,
+                    structured: {
+                        directiveId: existingOp.id,
+                        operationId: requestedOpId,
+                        status: existingOp.status,
+                        summary: maskPhonesInText(existingOp.summary),
+                        idempotentReplay: true,
+                    },
+                };
+            }
+        }
+
+        const operationId = requestedOpId || crypto.randomUUID();
+        const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+        const preconditionJson = JSON.stringify({
+            expectedIsActive: Boolean(variant.isActive),
+            expectedSellingPriceRupees: Number(variant.sellingPrice),
+            expectedMrpRupees: Number(variant.mrp),
+            expectedCostPriceRupees: Number(variant.costPrice || 0),
+        });
+        const summary = maskPhonesInText(
+            `Change "${variant.product.name}${variant.size ? ` (${variant.size})` : ''}" price to ₹${newPrice}`
+        );
         const directive = await prisma.managerDirective.create({
             data: {
                 shopId: getShopId(),
+                operationId,
                 actionType: 'APPLY_SAFE_PRICE',
                 summary,
                 payloadJson: JSON.stringify({
@@ -695,11 +1032,16 @@ export async function callMcpTool(
                     variantId,
                     newSellingPriceRupees: newPrice,
                     reason,
+                    operationId,
                 }),
+                preconditionJson,
                 status: 'PENDING_DESKTOP',
                 requestedById: actor.id,
                 requestedByName: `${actor.name || actor.username} (via Phone AI MCP)`,
-            },
+                approvedById: actor.id,
+                approvedAt: new Date(),
+                expiresAt,
+            } as any,
         });
         await prisma.auditLog.create({
             data: { action: 'MCP_MANAGER_APPLY_SAFE_PRICE', details: `${summary} · ${reason}`, userId: actor.id },
@@ -707,7 +1049,7 @@ export async function callMcpTool(
 
         return {
             text: `Queued for Shop PC: ${summary}. It will apply on the counter PC at the next Cloud Sync.`,
-            structured: { directiveId: directive.id, status: directive.status, summary },
+            structured: { directiveId: directive.id, operationId, status: directive.status, summary, expiresAt: expiresAt.toISOString() },
         };
     }
 
@@ -723,17 +1065,51 @@ export async function callMcpTool(
         const variant = await prisma.productVariant.findUnique({ where: { id: variantId }, include: { product: true } });
         if (!variant) return { text: 'Variant not found.', structured: {}, isError: true };
 
-        const summary = `Stop & deactivate "${variant.product.name}${variant.size ? ` (${variant.size})` : ''}"`;
+        const requestedOpId =
+            typeof args.operation_id === 'string' && args.operation_id.trim()
+                ? args.operation_id.trim().slice(0, 80)
+                : '';
+        if (requestedOpId) {
+            const existingOp = await (prisma as any).managerDirective
+                .findUnique?.({ where: { operationId: requestedOpId } })
+                .catch(() => null);
+            if (existingOp) {
+                return {
+                    text: `Already queued (idempotent): ${maskPhonesInText(existingOp.summary)}. Status: ${existingOp.status}.`,
+                    structured: {
+                        directiveId: existingOp.id,
+                        operationId: requestedOpId,
+                        status: existingOp.status,
+                        summary: maskPhonesInText(existingOp.summary),
+                        idempotentReplay: true,
+                    },
+                };
+            }
+        }
+
+        const operationId = requestedOpId || crypto.randomUUID();
+        const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+        const preconditionJson = JSON.stringify({
+            expectedIsActive: Boolean(variant.isActive),
+            expectedSellingPriceRupees: Number(variant.sellingPrice),
+            expectedMrpRupees: Number(variant.mrp),
+        });
+        const summary = maskPhonesInText(`Stop & deactivate "${variant.product.name}${variant.size ? ` (${variant.size})` : ''}"`);
         const directive = await prisma.managerDirective.create({
             data: {
                 shopId: getShopId(),
+                operationId,
                 actionType: 'DEACTIVATE_VARIANT',
                 summary,
-                payloadJson: JSON.stringify({ type: 'DEACTIVATE_VARIANT', variantId, reason }),
+                payloadJson: JSON.stringify({ type: 'DEACTIVATE_VARIANT', variantId, reason, operationId }),
+                preconditionJson,
                 status: 'PENDING_DESKTOP',
                 requestedById: actor.id,
                 requestedByName: `${actor.name || actor.username} (via Phone AI MCP)`,
-            },
+                approvedById: actor.id,
+                approvedAt: new Date(),
+                expiresAt,
+            } as any,
         });
         await prisma.auditLog.create({
             data: { action: 'MCP_MANAGER_DEACTIVATE_VARIANT', details: `${summary} · ${reason}`, userId: actor.id },
@@ -741,15 +1117,18 @@ export async function callMcpTool(
 
         return {
             text: `Queued for Shop PC: ${summary}. It will deactivate on the counter PC at the next Cloud Sync.`,
-            structured: { directiveId: directive.id, status: directive.status, summary },
+            structured: { directiveId: directive.id, operationId, status: directive.status, summary, expiresAt: expiresAt.toISOString() },
         };
     }
 
     if (toolName === 'save_or_dismiss_store_idea') {
+        if (!hasActionsScope) {
+            return { text: 'Action denied: this AI connection only has read permission (mcp:read). Reconnect with action approval enabled.', structured: undefined, isError: true };
+        }
         const ideaId = String(args.idea_id || '').trim();
         const status = String(args.status || '').toUpperCase();
         if (!ideaId || !['NEW', 'SAVED', 'DISMISSED'].includes(status)) {
-            return { text: 'Provide a valid idea_id and status (NEW, SAVED, DISMISSED).', structured: {}, isError: true };
+            return { text: 'Provide a valid idea_id and status (NEW, SAVED, DISMISSED).', structured: undefined, isError: true };
         }
 
         let state: any = { statuses: {}, customIdeas: [], lastIdeaRefreshAt: null };
@@ -791,6 +1170,14 @@ export async function callMcpTool(
                 requestedByName: `${actor.name || actor.username} (via Phone AI MCP)`,
             },
         });
+        await prisma.auditLog.create({
+            data: {
+                action: 'MCP_MANAGER_IDEA_STATUS',
+                details: `Idea ${ideaId} marked ${status}`,
+                userId: actor.id,
+            },
+        });
+        invalidateCloudOverviewCache();
         return { text: `Saved idea "${args.title || ideaId}" as ${status}.`, structured: { ideaId, status } };
     }
 

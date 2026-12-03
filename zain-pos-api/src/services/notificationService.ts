@@ -1,6 +1,7 @@
 import webPush from 'web-push';
 import { prisma } from '../lib/prisma';
 import { getIO } from '../socket';
+import { maskPhonesInText } from './mcpHelpers';
 
 const DEFAULT_PUBLIC_VAPID_KEY =
     'BDJxTZeB4JeyjNGNYEVBzMcOL2GbbeqK_zT86JaoH23gqrxVtOJMeVUuroZ_yiL8Ay2t8y1KM6Fm273kNC34XPY';
@@ -32,18 +33,18 @@ export function isPushConfigured(): boolean {
 interface NotificationPayload {
     shopId: string;
     type:
-        | 'sale'
-        | 'invoice_deleted'
-        | 'invoice_updated'
-        | 'product_added'
-        | 'low_stock'
-        | 'cash_drawer'
-        | 'audit_alert'
-        | 'whatsapp_inbound'
-        | 'whatsapp_failed'
-        | 'social_alert'
-        | 'test'
-        | string;
+    | 'sale'
+    | 'invoice_deleted'
+    | 'invoice_updated'
+    | 'product_added'
+    | 'low_stock'
+    | 'cash_drawer'
+    | 'audit_alert'
+    | 'whatsapp_inbound'
+    | 'whatsapp_failed'
+    | 'social_alert'
+    | 'test'
+    | string;
     title: string;
     message: string;
     referenceId?: string;
@@ -232,7 +233,7 @@ async function dispatchWebPush(
                     message: parseErr?.message || 'Corrupted push keys in database',
                     endpointHint
                 });
-                await prisma.pushSubscription.delete({ where: { id: sub.id } }).catch(() => {});
+                await prisma.pushSubscription.delete({ where: { id: sub.id } }).catch(() => { });
                 result.removed++;
                 return;
             }
@@ -255,7 +256,7 @@ async function dispatchWebPush(
                 result.errors.push({ statusCode, message: detail, endpointHint });
 
                 if (shouldDeleteSubscription(error)) {
-                    await prisma.pushSubscription.delete({ where: { id: sub.id } }).catch(() => {});
+                    await prisma.pushSubscription.delete({ where: { id: sub.id } }).catch(() => { });
                     result.removed++;
                 } else {
                     console.error('Push error:', statusCode || '', detail);
@@ -270,7 +271,12 @@ async function dispatchWebPush(
 export const notificationService = {
     async send(payload: NotificationPayload) {
         try {
-            const { shopId, type, title, message, referenceId, metadata } = payload;
+            const shopId = payload.shopId;
+            const type = payload.type;
+            const title = maskPhonesInText(payload.title);
+            const message = maskPhonesInText(payload.message);
+            const referenceId = payload.referenceId;
+            const metadata = payload.metadata;
 
             // 1. Save to Database
             const notification = await prisma.notification.create({
@@ -299,7 +305,7 @@ export const notificationService = {
                 orderBy: { updatedAt: 'desc' }
             });
 
-            const pushPayload = formatPushContent(payload);
+            const pushPayload = formatPushContent({ ...payload, title, message });
             await dispatchWebPush(subscriptions, pushPayload);
 
             return notification;
@@ -367,12 +373,12 @@ export const notificationService = {
         const keysObj =
             typeof subscription?.keys === 'string'
                 ? (() => {
-                      try {
-                          return JSON.parse(subscription.keys);
-                      } catch {
-                          return null;
-                      }
-                  })()
+                    try {
+                        return JSON.parse(subscription.keys);
+                    } catch {
+                        return null;
+                    }
+                })()
                 : subscription?.keys;
 
         if (!endpoint || !endpoint.startsWith('http')) {
@@ -419,10 +425,10 @@ export const notificationService = {
             prisma.pushSubscription.count({ where: { user: { isActive: true } } }),
             userId
                 ? prisma.pushSubscription.findMany({
-                      where: { userId },
-                      select: { id: true, endpoint: true, updatedAt: true },
-                      orderBy: { updatedAt: 'desc' }
-                  })
+                    where: { userId },
+                    select: { id: true, endpoint: true, updatedAt: true },
+                    orderBy: { updatedAt: 'desc' }
+                })
                 : Promise.resolve([])
         ]);
 

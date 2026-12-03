@@ -3,8 +3,43 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../lib/prisma';
+import { createRateLimiter } from '../middleware/rateLimit';
+import {
+    assertSafeExternalHttpsUrl,
+    consumeSingleUseJti,
+    MCP_ACCESS_TYP,
+    MCP_AUTH_CODE_TYP,
+    MCP_REFRESH_TYP,
+    requireJwtSecret,
+    revokeTokenJti,
+} from '../lib/security';
 
 export const MCP_OAUTH_CLIENT_PREFIX = 'MCP_OAUTH_CLIENT:';
+const PKCE_CHALLENGE_RE = /^[A-Za-z0-9\-_]{43,128}$/;
+const PKCE_VERIFIER_RE = /^[A-Za-z0-9\-._~]{43,128}$/;
+const MAX_DCR_CLIENTS = 150;
+
+const oauthRateLimiter = createRateLimiter({
+    name: 'oauth_general',
+    windowMs: 15 * 60 * 1000,
+    max: 80,
+    message: 'Too many OAuth requests. Try again shortly.',
+});
+
+const dcrRateLimiter = createRateLimiter({
+    name: 'oauth_dcr',
+    windowMs: 60 * 60 * 1000,
+    max: 15,
+    message: 'Too many OAuth client registrations from this IP.',
+});
+
+const authorizeLoginLimiter = createRateLimiter({
+    name: 'oauth_authorize_login',
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    keyGenerator: (req) => `${req.ip || 'unknown'}:${String(req.body?.username || '').trim().toLowerCase()}`,
+    message: 'Too many OAuth login attempts. Please wait 15 minutes.',
+});
 
 export function getPublicOrigin(req: Request): string {
     const configured = String(process.env.PUBLIC_API_BASE_URL || '').trim().replace(/\/+$/, '');
@@ -22,10 +57,17 @@ export function getPublicOrigin(req: Request): string {
     return configured || 'https://zain-pos-with-web-dashboard.onrender.com';
 }
 
-function getJwtSecret(): string {
-    const secret = process.env.JWT_SECRET;
-    if (!secret) throw new Error('JWT_SECRET is not configured');
-    return secret;
+function setConsentSecurityHeaders(res: Response) {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https: http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'"
+    );
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
 }
 
 function escapeHtml(raw: string): string {
@@ -77,21 +119,18 @@ async function resolveOAuthClient(
         }
     }
 
-    // 2. Client ID Metadata Document (CIMD: https://... URL as client_id)
+    // 2. Client ID Metadata Document (CIMD: https://... URL as client_id) with SSRF/DNS checks
     if (clientId.startsWith('https://')) {
         try {
+            await assertSafeExternalHttpsUrl(clientId);
             const u = new URL(clientId);
-            const h = u.hostname.toLowerCase();
-            if (
-                h === 'localhost' ||
-                h === '127.0.0.1' ||
-                h.startsWith('10.') ||
-                h.startsWith('192.168.') ||
-                /^172\.(1[6-9]|2\d|3[01])\./.test(h)
-            ) {
-                return { valid: false, clientName: 'AI App', reason: 'Private client metadata host is not allowed.' };
+            const res = await fetch(clientId, {
+                redirect: 'manual',
+                signal: AbortSignal.timeout(5000),
+            });
+            if (res.status >= 300 && res.status < 400) {
+                return { valid: false, clientName: 'AI App', reason: 'Redirecting client metadata documents are disallowed.' };
             }
-            const res = await fetch(clientId, { signal: AbortSignal.timeout(5000) });
             if (res.ok) {
                 const doc: any = await res.json();
                 const uris: string[] = Array.isArray(doc?.redirect_uris) ? doc.redirect_uris : [];
@@ -100,8 +139,10 @@ async function resolveOAuthClient(
                 }
                 return { valid: false, clientName: String(doc?.client_name || u.hostname), reason: 'Redirect URI not listed in client metadata.' };
             }
-        } catch {
-            // Fall through
+        } catch (err: any) {
+            if (err?.message && /disallowed|private|metadata|HTTPS/i.test(err.message)) {
+                return { valid: false, clientName: 'AI App', reason: err.message };
+            }
         }
     }
 
@@ -181,15 +222,22 @@ function renderConsentHtml(params: {
 </html>`;
 }
 
-export function mintMcpAccessToken(userId: string, scope: string, origin: string): string {
+export function mintMcpAccessToken(
+    userId: string,
+    scope: string,
+    origin: string,
+    tokenVersion = 1
+): string {
     return jwt.sign(
         {
+            jti: crypto.randomUUID(),
             userId,
-            typ: 'mcp_access',
+            typ: MCP_ACCESS_TYP,
             scope,
             aud: `${origin}/mcp`,
+            tokenVersion,
         },
-        getJwtSecret(),
+        requireJwtSecret(),
         { expiresIn: '30d' }
     );
 }
@@ -217,6 +265,7 @@ const sendAuthServerMetadata = (req: Request, res: Response) => {
         authorization_endpoint: `${origin}/oauth/authorize`,
         token_endpoint: `${origin}/oauth/token`,
         registration_endpoint: `${origin}/oauth/register`,
+        revocation_endpoint: `${origin}/oauth/revoke`,
         response_types_supported: ['code'],
         response_modes_supported: ['query'],
         grant_types_supported: ['authorization_code', 'refresh_token'],
@@ -232,10 +281,22 @@ wellKnownRouter.get('/oauth-authorization-server/*splat', sendAuthServerMetadata
 wellKnownRouter.get('/openid-configuration', sendAuthServerMetadata);
 
 export const oauthRouter = Router();
+oauthRouter.use(oauthRateLimiter);
 
 // RFC 7591 Dynamic Client Registration
-oauthRouter.post('/register', async (req: Request, res: Response) => {
+oauthRouter.post('/register', dcrRateLimiter, async (req: Request, res: Response) => {
     try {
+        if (typeof (prisma as any).setting?.findMany === 'function') {
+            const existingClients = await prisma.setting
+                .findMany({ where: { key: { startsWith: MCP_OAUTH_CLIENT_PREFIX } }, select: { key: true } })
+                .catch(() => [] as Array<{ key: string }>);
+            if (existingClients.length >= MAX_DCR_CLIENTS) {
+                return res.status(429).json({
+                    error: 'too_many_clients',
+                    error_description: 'Maximum registered OAuth clients reached.',
+                });
+            }
+        }
         const body = req.body || {};
         const redirectUris: string[] = Array.isArray(body.redirect_uris)
             ? body.redirect_uris.map(String).filter(isAllowedRedirectUri)
@@ -298,8 +359,8 @@ oauthRouter.get('/authorize', async (req: Request, res: Response) => {
     if (responseType !== 'code') {
         return res.status(400).send('Unsupported response_type; expected "code".');
     }
-    if (!codeChallenge || codeChallengeMethod !== 'S256') {
-        return res.status(400).send('PKCE with code_challenge_method=S256 is required.');
+    if (!PKCE_CHALLENGE_RE.test(codeChallenge) || codeChallengeMethod !== 'S256') {
+        return res.status(400).send('Valid PKCE code_challenge with code_challenge_method=S256 is required.');
     }
 
     const client = await resolveOAuthClient(clientId, redirectUri);
@@ -307,8 +368,7 @@ oauthRouter.get('/authorize', async (req: Request, res: Response) => {
         return res.status(400).send(client.reason || 'Invalid OAuth client.');
     }
 
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
+    setConsentSecurityHeaders(res);
     res.send(
         renderConsentHtml({
             origin,
@@ -324,7 +384,7 @@ oauthRouter.get('/authorize', async (req: Request, res: Response) => {
     );
 });
 
-oauthRouter.post('/authorize', async (req: Request, res: Response) => {
+oauthRouter.post('/authorize', authorizeLoginLimiter, async (req: Request, res: Response) => {
     const origin = getPublicOrigin(req);
     const body = req.body || {};
     const clientId = String(body.client_id || '');
@@ -339,14 +399,13 @@ oauthRouter.post('/authorize', async (req: Request, res: Response) => {
     const allowActions = body.allow_actions === '1' || body.allow_actions === 'on';
 
     const client = await resolveOAuthClient(clientId, redirectUri);
-    if (!client.valid || !codeChallenge || codeChallengeMethod !== 'S256') {
+    if (!client.valid || !PKCE_CHALLENGE_RE.test(codeChallenge) || codeChallengeMethod !== 'S256') {
         return res.status(400).send(client.reason || 'Invalid OAuth authorization request.');
     }
 
     const renderError = (msg: string) => {
         res.status(401);
-        res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.setHeader('Cache-Control', 'no-store');
+        setConsentSecurityHeaders(res);
         return res.send(
             renderConsentHtml({
                 origin,
@@ -381,6 +440,10 @@ oauthRouter.post('/authorize', async (req: Request, res: Response) => {
     }
     if (!validPw && user.password === password) {
         validPw = true;
+        try {
+            const upgradedHash = await bcrypt.hash(password, 10);
+            await prisma.user.update({ where: { id: user.id }, data: { password: upgradedHash } });
+        } catch {}
     }
     if (!validPw) {
         return renderError('Invalid username or password.');
@@ -390,19 +453,23 @@ oauthRouter.post('/authorize', async (req: Request, res: Response) => {
         return renderError('This account does not have AI Store Manager / Insights permission.');
     }
 
-    const grantedScope = allowActions ? 'mcp:read mcp:actions' : 'mcp:read';
+    const canRequestActions = allowActions && (user.role === 'ADMIN' || Boolean(user.permManageProducts));
+    const grantedScope = canRequestActions ? 'mcp:read mcp:actions' : 'mcp:read';
+    const userTokenVersion = Number((user as any).tokenVersion ?? 1);
     const code = jwt.sign(
         {
-            typ: 'mcp_auth_code',
+            typ: MCP_AUTH_CODE_TYP,
+            aud: `${origin}/oauth/token`,
             jti: crypto.randomUUID(),
             userId: user.id,
+            tokenVersion: userTokenVersion,
             clientId,
             redirectUri,
             codeChallenge,
             scope: grantedScope,
             resource,
         },
-        getJwtSecret(),
+        requireJwtSecret(),
         { expiresIn: '5m' }
     );
 
@@ -440,24 +507,33 @@ oauthRouter.post('/token', async (req: Request, res: Response) => {
             const redirectUri = String(body.redirect_uri || '');
             const codeVerifier = String(body.code_verifier || '');
 
-            if (!code || !codeVerifier) {
-                return res.status(400).json({ error: 'invalid_request', error_description: 'Missing code or code_verifier.' });
+            if (!code || !codeVerifier || !clientId || !redirectUri) {
+                return res.status(400).json({
+                    error: 'invalid_request',
+                    error_description: 'code, code_verifier, client_id, and redirect_uri are required.',
+                });
+            }
+            if (!PKCE_VERIFIER_RE.test(codeVerifier)) {
+                return res.status(400).json({
+                    error: 'invalid_grant',
+                    error_description: 'Invalid PKCE code_verifier format.',
+                });
             }
 
             let decoded: any;
             try {
-                decoded = jwt.verify(code, getJwtSecret());
+                decoded = jwt.verify(code, requireJwtSecret());
             } catch {
                 return res.status(400).json({ error: 'invalid_grant', error_description: 'Authorization code expired or invalid.' });
             }
 
-            if (decoded?.typ !== 'mcp_auth_code') {
-                return res.status(400).json({ error: 'invalid_grant', error_description: 'Invalid code type.' });
+            if (decoded?.typ !== MCP_AUTH_CODE_TYP || !decoded?.jti || decoded?.aud !== `${origin}/oauth/token`) {
+                return res.status(400).json({ error: 'invalid_grant', error_description: 'Invalid code type or audience.' });
             }
-            if (clientId && decoded.clientId !== clientId) {
+            if (decoded.clientId !== clientId) {
                 return res.status(400).json({ error: 'invalid_grant', error_description: 'Client mismatch.' });
             }
-            if (redirectUri && decoded.redirectUri !== redirectUri) {
+            if (decoded.redirectUri !== redirectUri) {
                 return res.status(400).json({ error: 'invalid_grant', error_description: 'Redirect URI mismatch.' });
             }
 
@@ -468,15 +544,39 @@ oauthRouter.post('/token', async (req: Request, res: Response) => {
                 return res.status(400).json({ error: 'invalid_grant', error_description: 'PKCE verification failed.' });
             }
 
-            const user = await prisma.user.findUnique({ where: { id: decoded.userId } });
-            if (!user || !user.isActive) {
-                return res.status(400).json({ error: 'invalid_grant', error_description: 'User account is unavailable.' });
+            const codeExpMs = Number(decoded.exp || 0) * 1000 || Date.now() + 5 * 60_000;
+            const consumed = await consumeSingleUseJti(prisma, {
+                jti: String(decoded.jti),
+                kind: 'auth_code',
+                userId: String(decoded.userId || ''),
+                expiresAt: new Date(codeExpMs),
+            });
+            if (!consumed) {
+                return res.status(400).json({ error: 'invalid_grant', error_description: 'Authorization code has already been used.' });
             }
 
-            const accessToken = mintMcpAccessToken(user.id, decoded.scope || 'mcp:read', origin);
+            const user = await prisma.user.findUnique({ where: { id: decoded.userId } });
+            if (!user || !user.isActive || (user.role !== 'ADMIN' && !user.permViewInsights)) {
+                return res.status(400).json({ error: 'invalid_grant', error_description: 'User account is unavailable.' });
+            }
+            const userTokenVersion = Number((user as any).tokenVersion ?? 1);
+            if (Number(decoded.tokenVersion ?? 1) !== userTokenVersion) {
+                return res.status(400).json({ error: 'invalid_grant', error_description: 'User session was reset.' });
+            }
+
+            const grantedScope = String(decoded.scope || 'mcp:read');
+            const accessToken = mintMcpAccessToken(user.id, grantedScope, origin, userTokenVersion);
             const refreshToken = jwt.sign(
-                { userId: user.id, typ: 'mcp_refresh', scope: decoded.scope || 'mcp:read' },
-                getJwtSecret(),
+                {
+                    jti: crypto.randomUUID(),
+                    userId: user.id,
+                    typ: MCP_REFRESH_TYP,
+                    aud: `${origin}/oauth/token`,
+                    clientId: decoded.clientId,
+                    tokenVersion: userTokenVersion,
+                    scope: grantedScope,
+                },
+                requireJwtSecret(),
                 { expiresIn: '180d' }
             );
 
@@ -486,7 +586,7 @@ oauthRouter.post('/token', async (req: Request, res: Response) => {
                 token_type: 'Bearer',
                 expires_in: 30 * 24 * 60 * 60,
                 refresh_token: refreshToken,
-                scope: decoded.scope || 'mcp:read',
+                scope: grantedScope,
             });
         }
 
@@ -494,21 +594,50 @@ oauthRouter.post('/token', async (req: Request, res: Response) => {
             const refreshToken = String(body.refresh_token || '');
             let decoded: any;
             try {
-                decoded = jwt.verify(refreshToken, getJwtSecret());
+                decoded = jwt.verify(refreshToken, requireJwtSecret());
             } catch {
                 return res.status(400).json({ error: 'invalid_grant', error_description: 'Refresh token invalid or expired.' });
             }
-            if (decoded?.typ !== 'mcp_refresh' || !decoded.userId) {
+            if (decoded?.typ !== MCP_REFRESH_TYP || !decoded.userId || !decoded.jti || decoded?.aud !== `${origin}/oauth/token`) {
                 return res.status(400).json({ error: 'invalid_grant', error_description: 'Invalid refresh token.' });
             }
+            if (clientId && decoded.clientId && decoded.clientId !== clientId) {
+                return res.status(400).json({ error: 'invalid_grant', error_description: 'Client mismatch.' });
+            }
+
+            const refreshExpMs = Number(decoded.exp || 0) * 1000 || Date.now() + 180 * 86_400_000;
+            const consumed = await consumeSingleUseJti(prisma, {
+                jti: String(decoded.jti),
+                kind: 'refresh_token',
+                userId: String(decoded.userId),
+                expiresAt: new Date(refreshExpMs),
+            });
+            if (!consumed) {
+                return res.status(400).json({ error: 'invalid_grant', error_description: 'Refresh token already rotated or revoked.' });
+            }
+
             const user = await prisma.user.findUnique({ where: { id: decoded.userId } });
-            if (!user || !user.isActive) {
+            if (!user || !user.isActive || (user.role !== 'ADMIN' && !user.permViewInsights)) {
                 return res.status(400).json({ error: 'invalid_grant', error_description: 'User account is unavailable.' });
             }
-            const accessToken = mintMcpAccessToken(user.id, decoded.scope || 'mcp:read', origin);
+            const userTokenVersion = Number((user as any).tokenVersion ?? 1);
+            if (Number(decoded.tokenVersion ?? 1) !== userTokenVersion) {
+                return res.status(400).json({ error: 'invalid_grant', error_description: 'Session has been revoked.' });
+            }
+
+            const grantedScope = String(decoded.scope || 'mcp:read');
+            const accessToken = mintMcpAccessToken(user.id, grantedScope, origin, userTokenVersion);
             const nextRefresh = jwt.sign(
-                { userId: user.id, typ: 'mcp_refresh', scope: decoded.scope || 'mcp:read' },
-                getJwtSecret(),
+                {
+                    jti: crypto.randomUUID(),
+                    userId: user.id,
+                    typ: MCP_REFRESH_TYP,
+                    aud: `${origin}/oauth/token`,
+                    clientId: decoded.clientId,
+                    tokenVersion: userTokenVersion,
+                    scope: grantedScope,
+                },
+                requireJwtSecret(),
                 { expiresIn: '180d' }
             );
             res.setHeader('Cache-Control', 'no-store');
@@ -517,7 +646,7 @@ oauthRouter.post('/token', async (req: Request, res: Response) => {
                 token_type: 'Bearer',
                 expires_in: 30 * 24 * 60 * 60,
                 refresh_token: nextRefresh,
-                scope: decoded.scope || 'mcp:read',
+                scope: grantedScope,
             });
         }
 
@@ -525,4 +654,45 @@ oauthRouter.post('/token', async (req: Request, res: Response) => {
     } catch (err: any) {
         return res.status(500).json({ error: 'server_error', error_description: err?.message || 'Token error' });
     }
+});
+
+// RFC 7009 OAuth 2.0 Token Revocation
+oauthRouter.post('/revoke', async (req: Request, res: Response) => {
+    const token = String(req.body?.token || '').trim();
+    if (!token) {
+        return res.status(400).json({ error: 'invalid_request', error_description: 'token is required' });
+    }
+    try {
+        const decoded: any = jwt.verify(token, requireJwtSecret(), { ignoreExpiration: true });
+        if (decoded?.jti && decoded?.userId) {
+            const expMs = Number(decoded.exp || 0) * 1000 || Date.now() + 30 * 86_400_000;
+            if (decoded.typ === MCP_REFRESH_TYP) {
+                await consumeSingleUseJti(prisma, {
+                    jti: String(decoded.jti),
+                    kind: 'refresh_token',
+                    userId: String(decoded.userId),
+                    expiresAt: new Date(expMs),
+                });
+            } else if (decoded.typ === MCP_ACCESS_TYP) {
+                await revokeTokenJti(prisma, {
+                    jti: String(decoded.jti),
+                    userId: String(decoded.userId),
+                    expiresAt: new Date(expMs),
+                });
+            }
+            await prisma.auditLog
+                .create({
+                    data: {
+                        action: 'MCP_OAUTH_TOKEN_REVOKED',
+                        details: `Revoked ${String(decoded.typ || 'token')} (${String(decoded.jti).slice(0, 8)}...)`,
+                        userId: String(decoded.userId),
+                    },
+                })
+                .catch(() => undefined);
+        }
+    } catch {
+        // RFC 7009 §2.2: invalid or unknown tokens still respond 200 OK without leaking validity
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(200).json({ revoked: true });
 });

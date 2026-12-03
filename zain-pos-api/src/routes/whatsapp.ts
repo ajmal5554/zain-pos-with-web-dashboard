@@ -1,10 +1,13 @@
 import express from 'express';
 import crypto from 'crypto';
 import { prisma } from '../lib/prisma';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, isValidSyncSecret } from '../middleware/auth';
+import { requireAnyPermission } from '../lib/rbac';
+import { timingSafeEqualString } from '../lib/security';
 import { getIO } from '../socket';
 import { getShopId } from '../lib/runtime';
 import { notificationService } from '../services/notificationService';
+import { maskPhone, maskPhonesInText } from '../services/mcpHelpers';
 import {
     downloadMetaWhatsAppMedia,
     extractInboundMessageContent,
@@ -19,6 +22,7 @@ export interface CloudWhatsAppConfig {
     metaPhoneNumberId: string;
     metaAccessToken: string;
     verifyToken: string;
+    appSecret?: string;
     autoReplyEnabled: boolean;
     forwardPhone: string;
     autoReplyMessage: string;
@@ -72,6 +76,7 @@ async function getWebhookConfig(): Promise<CloudWhatsAppConfig> {
         metaPhoneNumberId: process.env.META_PHONE_NUMBER_ID || '',
         metaAccessToken: process.env.META_ACCESS_TOKEN || '',
         verifyToken: DEFAULT_VERIFY_TOKEN,
+        appSecret: process.env.META_APP_SECRET || process.env.WHATSAPP_APP_SECRET || '',
         autoReplyEnabled: true,
         forwardPhone: '919037106449',
         autoReplyMessage: DEFAULT_AUTO_REPLY_MSG,
@@ -88,6 +93,7 @@ async function getWebhookConfig(): Promise<CloudWhatsAppConfig> {
                 metaPhoneNumberId: parsed.metaPhoneNumberId || defaults.metaPhoneNumberId,
                 metaAccessToken: parsed.metaAccessToken || defaults.metaAccessToken,
                 verifyToken: parsed.verifyToken || defaults.verifyToken,
+                appSecret: parsed.appSecret || defaults.appSecret,
                 autoReplyMessage: parsed.autoReplyMessage || defaults.autoReplyMessage,
             };
         }
@@ -98,27 +104,50 @@ async function getWebhookConfig(): Promise<CloudWhatsAppConfig> {
     return defaults;
 }
 
-function isValidSyncSecret(providedSecret?: string): boolean {
-    const configuredSecret = process.env.CLOUD_SYNC_SECRET;
-    if (!configuredSecret || !providedSecret) return false;
-    const expected = Buffer.from(configuredSecret, 'utf8');
-    const provided = Buffer.from(providedSecret, 'utf8');
-    return expected.length === provided.length && crypto.timingSafeEqual(expected, provided);
+export function verifyMetaWebhookSignature(
+    rawBody: Buffer | string | undefined,
+    signatureHeader: string | undefined,
+    appSecret: string | undefined
+): boolean {
+    const secret = String(appSecret || '').trim();
+    if (!secret) return false;
+    const sig = String(signatureHeader || '').trim();
+    if (!sig.startsWith('sha256=')) return false;
+    const raw = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody || ''), 'utf8');
+    const expected = `sha256=${crypto.createHmac('sha256', secret).update(raw).digest('hex')}`;
+    return timingSafeEqualString(sig.toLowerCase(), expected.toLowerCase());
 }
 
-/**
- * Allows either Desktop POS sync secret OR authenticated Dashboard JWT user.
- */
-async function requireInboxAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
-    const syncHeader = req.header('x-sync-secret');
-    if (syncHeader) {
-        if (isValidSyncSecret(syncHeader)) {
-            return next();
+function requireWhatsappPermission(
+    check: (actor: any) => boolean,
+    errorMessage = 'You do not have permission to access WhatsApp operations'
+) {
+    return async (req: express.Request, res: express.Response, next: express.NextFunction) => {
+        const syncHeader = req.header('x-sync-secret');
+        if (syncHeader) {
+            if (isValidSyncSecret(syncHeader)) {
+                return next();
+            }
+            return res.status(401).json({ error: 'Invalid sync authentication.' });
         }
-        return res.status(401).json({ error: 'Invalid sync authentication.' });
-    }
-    return authMiddleware(req as any, res, next);
+        return authMiddleware(req as any, res, async (err?: any) => {
+            if (err) return next(err);
+            const actor = await requireAnyPermission(req as any, res, check, errorMessage);
+            if (!actor) return;
+            (req as any).actor = actor;
+            return next();
+        });
+    };
 }
+
+const requireInboxAuth = requireWhatsappPermission(
+    (u) => Boolean(u.permViewInsights || u.permManageUsers || u.permEditSettings),
+    'Missing permission to access WhatsApp Inbox'
+);
+const requireWhatsappSettingsWrite = requireWhatsappPermission(
+    (u) => Boolean(u.permEditSettings),
+    'Missing permission: edit settings'
+);
 
 async function sendMetaTextMessage(
     phone: string,
@@ -185,7 +214,7 @@ async function processWebhookPayload(payload: any): Promise<void> {
                             ...(clearError ? { error: null } : firstErr?.formatted ? { error: firstErr.formatted } : {}),
                         },
                     })
-                    .catch(() => {});
+                    .catch(() => { });
 
                 const recipientPhone = normalizeWaPhone(String(st.recipient_id || ''));
                 await prisma.whatsAppDispatchStatus
@@ -297,8 +326,10 @@ async function processWebhookPayload(payload: any): Promise<void> {
                 }
 
                 // Dispatch mobile Web Push + in-app bell notification so owner gets alerted immediately
-                const senderLabel = createdInbound.customerName || `+${customerPhone}`;
-                const cleanPreview = String(createdInbound.body || '').replace(/\s+/g, ' ').trim();
+                const senderLabel = createdInbound.customerName
+                    ? maskPhonesInText(createdInbound.customerName)
+                    : maskPhone(customerPhone) || 'Customer';
+                const cleanPreview = maskPhonesInText(String(createdInbound.body || '').replace(/\s+/g, ' ').trim());
                 const previewText =
                     cleanPreview.length > 140 ? `${cleanPreview.slice(0, 137)}...` : cleanPreview || 'Sent a message';
                 void notificationService
@@ -310,7 +341,7 @@ async function processWebhookPayload(payload: any): Promise<void> {
                         referenceId: createdInbound.id,
                         metadata: {
                             phone: customerPhone,
-                            customerName: createdInbound.customerName,
+                            customerName: maskPhonesInText(createdInbound.customerName || '') || null,
                             messageType: type,
                             hasMedia: Boolean(mediaId),
                             route: 'whatsapp-inbox',
@@ -367,16 +398,37 @@ router.get('/webhook', async (req, res) => {
     const challenge = req.query['hub.challenge'];
 
     const config = await getWebhookConfig();
-    if (mode === 'subscribe' && token === config.verifyToken) {
+    if (mode === 'subscribe' && timingSafeEqualString(String(token || ''), config.verifyToken)) {
         console.log('✅ WhatsApp Webhook verified successfully by Meta!');
         return res.status(200).type('text/plain').send(String(challenge || ''));
     }
 
-    console.warn('❌ WhatsApp Webhook verification failed. Received token:', token);
+    console.warn('❌ WhatsApp Webhook verification failed.');
     return res.sendStatus(403);
 });
 
-router.post('/webhook', (req, res) => {
+router.post('/webhook', async (req, res) => {
+    try {
+        const config = await getWebhookConfig();
+        const appSecret = (
+            process.env.META_APP_SECRET ||
+            process.env.WHATSAPP_APP_SECRET ||
+            config.appSecret ||
+            ''
+        ).trim();
+        if (appSecret || process.env.REQUIRE_META_WEBHOOK_SIGNATURE === '1') {
+            const rawBody = (req as any).rawBody ?? JSON.stringify(req.body ?? {});
+            const signature = req.header('x-hub-signature-256');
+            if (!verifyMetaWebhookSignature(rawBody, signature, appSecret)) {
+                console.warn('❌ Rejected WhatsApp webhook: invalid or missing X-Hub-Signature-256.');
+                return res.status(401).json({ error: 'Invalid webhook signature' });
+            }
+        }
+    } catch (err) {
+        console.error('WhatsApp webhook verification error:', err);
+        return res.sendStatus(500);
+    }
+
     // Always acknowledge receipt immediately within Meta's timeout window
     res.sendStatus(200);
 
@@ -399,6 +451,7 @@ router.get('/config', requireInboxAuth, async (_req, res) => {
             data: {
                 metaPhoneNumberId: config.metaPhoneNumberId,
                 hasAccessToken: Boolean(config.metaAccessToken),
+                hasAppSecret: Boolean(config.appSecret),
                 verifyToken: config.verifyToken,
                 autoReplyEnabled: config.autoReplyEnabled,
                 forwardPhone: config.forwardPhone,
@@ -411,7 +464,7 @@ router.get('/config', requireInboxAuth, async (_req, res) => {
     }
 });
 
-router.post('/config', requireInboxAuth, async (req, res) => {
+router.post('/config', requireWhatsappSettingsWrite, async (req, res) => {
     try {
         const current = await getWebhookConfig();
         const body = req.body || {};
@@ -420,6 +473,7 @@ router.post('/config', requireInboxAuth, async (req, res) => {
             metaPhoneNumberId: body.metaPhoneNumberId ?? current.metaPhoneNumberId,
             metaAccessToken: body.metaAccessToken ?? current.metaAccessToken,
             verifyToken: body.verifyToken ?? current.verifyToken,
+            appSecret: body.appSecret ?? current.appSecret,
             autoReplyEnabled: typeof body.autoReplyEnabled === 'boolean' ? body.autoReplyEnabled : current.autoReplyEnabled,
             forwardPhone: body.forwardPhone ?? current.forwardPhone,
             autoReplyMessage: body.autoReplyMessage ?? current.autoReplyMessage,
@@ -437,6 +491,7 @@ router.post('/config', requireInboxAuth, async (req, res) => {
             data: {
                 metaPhoneNumberId: updated.metaPhoneNumberId,
                 hasAccessToken: Boolean(updated.metaAccessToken),
+                hasAppSecret: Boolean(updated.appSecret),
                 verifyToken: updated.verifyToken,
                 autoReplyEnabled: updated.autoReplyEnabled,
                 forwardPhone: updated.forwardPhone,
@@ -534,7 +589,7 @@ router.get('/messages/:phone', requireInboxAuth, async (req, res) => {
                                     where: { id: m.id },
                                     data: { mediaBase64: dl.base64, mediaMimeType: dl.mimeType },
                                 })
-                                .catch(() => {});
+                                .catch(() => { });
                         }
                     })
                 );
@@ -598,7 +653,7 @@ router.get('/media/:messageId', requireInboxAuth, async (req, res) => {
                     mimeType = dl.mimeType;
                     await prisma.whatsAppMessage
                         .update({ where: { id: msg.id }, data: { mediaBase64: base64, mediaMimeType: mimeType } })
-                        .catch(() => {});
+                        .catch(() => { });
                 }
             }
         }

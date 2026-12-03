@@ -4,7 +4,8 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { getShopId } from '../lib/runtime';
 import { computeSaleCashPaid, round2 } from '../lib/cashDrawerMath';
-import { maskPhone } from '../services/mcpHelpers';
+import { maskPhone, maskPhonesInText } from '../services/mcpHelpers';
+import { invalidateCloudOverviewCache, loadCloudManagerConfig } from '../services/managerCloud';
 
 const router = express.Router();
 
@@ -306,189 +307,190 @@ router.post('/sales', async (req, res) => {
         const failedSales: Array<{ id: string; billNo?: string; error: string }> = [];
 
         for (const sale of sales) {
-          try {
-            if (!sale?.id) {
-                throw new Error('Sale missing id');
-            }
-
-            // 1. Sync User first (to satisfy FK)
-            let finalUserId = sale.userId;
-
-            if (sale.user) {
-                try {
-                    const existingSyncedUser = await prisma.user.findUnique({
-                        where: { username: sale.user.username }
-                    });
-                    let syncedUser;
-                    if (existingSyncedUser) {
-                        syncedUser = await prisma.user.update({
-                            where: { username: sale.user.username },
-                            data: {
-                                name: sale.user.name,
-                                role: sale.user.role,
-                                isActive: sale.user.isActive
-                            }
-                        });
-                    } else {
-                        syncedUser = await prisma.user.create({
-                            data: {
-                                id: sale.user.id,
-                                username: sale.user.username,
-                                password: sale.user.password || '$2a$10$syncplaceholderhash000000000000000000000000000',
-                                name: sale.user.name,
-                                role: sale.user.role,
-                                isActive: sale.user.isActive
-                            }
-                        });
-                    }
-                    finalUserId = syncedUser.id;
-                } catch (e) {
-                    console.warn(`Failed to sync user ${sale.user.username} for sale ${sale.billNo}, trying fallback...`);
+            try {
+                if (!sale?.id) {
+                    throw new Error('Sale missing id');
                 }
-            } else {
-                console.warn(`Warning: Sale ${sale.billNo} has no user data attached.`);
-            }
 
-            // Verify if finalUserId exists, if not, fallback to any Admin
-            const userExists = finalUserId ? await prisma.user.findUnique({ where: { id: finalUserId } }) : null;
-            if (!userExists) {
-                console.warn(`User ID ${finalUserId} not found for sale ${sale.billNo}. Assigning to fallback Admin.`);
-                let admin = await prisma.user.findFirst({ where: { role: 'ADMIN' } });
-                if (!admin) {
-                    admin = await prisma.user.create({
-                        data: {
-                            username: 'admin',
-                            password: 'admin123',
-                            name: 'System Admin',
-                            role: 'ADMIN',
-                            isActive: true
+                // 1. Sync User first (to satisfy FK)
+                let finalUserId = sale.userId;
+
+                if (sale.user) {
+                    try {
+                        const existingSyncedUser = await prisma.user.findUnique({
+                            where: { username: sale.user.username }
+                        });
+                        let syncedUser;
+                        if (existingSyncedUser) {
+                            syncedUser = await prisma.user.update({
+                                where: { username: sale.user.username },
+                                data: {
+                                    name: sale.user.name,
+                                    role: sale.user.role,
+                                    isActive: sale.user.isActive
+                                }
+                            });
+                        } else {
+                            syncedUser = await prisma.user.create({
+                                data: {
+                                    id: sale.user.id,
+                                    username: sale.user.username,
+                                    password: sale.user.password || '$2a$10$syncplaceholderhash000000000000000000000000000',
+                                    name: sale.user.name,
+                                    role: sale.user.role,
+                                    isActive: sale.user.isActive
+                                }
+                            });
                         }
-                    });
+                        finalUserId = syncedUser.id;
+                    } catch (e) {
+                        console.warn(`Failed to sync user ${sale.user.username} for sale ${sale.billNo}, trying fallback...`);
+                    }
+                } else {
+                    console.warn(`Warning: Sale ${sale.billNo} has no user data attached.`);
                 }
-                finalUserId = admin.id;
-            }
 
-            // Free unique billNo if an earlier orphan/replaced record holds the same billNo under a different id
-            if (sale.billNo !== undefined && sale.billNo !== null) {
-                const conflictByBillNo = await prisma.sale.findUnique({
-                    where: { billNo: String(sale.billNo) },
-                    select: { id: true }
-                });
-                if (conflictByBillNo && conflictByBillNo.id !== sale.id) {
-                    await prisma.sale.update({
-                        where: { id: conflictByBillNo.id },
-                        data: { billNo: `${String(sale.billNo)}__replaced_${conflictByBillNo.id.slice(0, 8)}` }
-                    });
+                // Verify if finalUserId exists, if not, fallback to any Admin
+                const userExists = finalUserId ? await prisma.user.findUnique({ where: { id: finalUserId } }) : null;
+                if (!userExists) {
+                    console.warn(`User ID ${finalUserId} not found for sale ${sale.billNo}. Assigning to fallback Admin.`);
+                    let admin = await prisma.user.findFirst({ where: { role: 'ADMIN' } });
+                    if (!admin) {
+                        const fallbackHash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10);
+                        admin = await prisma.user.create({
+                            data: {
+                                username: 'admin',
+                                password: fallbackHash,
+                                name: 'System Admin',
+                                role: 'ADMIN',
+                                isActive: true
+                            }
+                        });
+                    }
+                    finalUserId = admin.id;
                 }
-            }
 
-            const hasItems = Array.isArray(sale.items);
-            const hasPayments = Array.isArray(sale.payments);
-
-            // 2. Sync Sale (preserve existing items/payments if payload omitted them)
-            await prisma.sale.upsert({
-                where: { id: sale.id },
-                update: {
-                    billNo: String(sale.billNo),
-                    userId: finalUserId,
-                    customerName: sale.customerName ?? null,
-                    customerPhone: sale.customerPhone ?? null,
-                    subtotal: sale.subtotal ?? 0,
-                    discount: sale.discount ?? 0,
-                    discountPercent: sale.discountPercent ?? 0,
-                    taxAmount: sale.taxAmount ?? 0,
-                    cgst: sale.cgst ?? 0,
-                    sgst: sale.sgst ?? 0,
-                    grandTotal: sale.grandTotal ?? 0,
-                    paymentMethod: sale.paymentMethod ?? 'CASH',
-                    paidAmount: sale.paidAmount ?? 0,
-                    changeAmount: sale.changeAmount ?? 0,
-                    status: sale.status ?? 'COMPLETED',
-                    remarks: sale.remarks ?? null,
-                    isHistorical: Boolean(sale.isHistorical),
-                    importedFrom: sale.importedFrom ?? null,
-                    actualSaleDate: asDate(sale.actualSaleDate) ?? null,
-                    createdAt: asDate(sale.createdAt) ?? new Date(),
-                    updatedAt: asDate(sale.updatedAt) ?? new Date(),
-                    ...(hasItems ? { items: { deleteMany: {} } } : {}),
-                    ...(hasPayments ? { payments: { deleteMany: {} } } : {})
-                },
-                create: {
-                    id: sale.id,
-                    billNo: String(sale.billNo),
-                    userId: finalUserId,
-                    customerName: sale.customerName ?? null,
-                    customerPhone: sale.customerPhone ?? null,
-                    subtotal: sale.subtotal ?? 0,
-                    discount: sale.discount ?? 0,
-                    discountPercent: sale.discountPercent ?? 0,
-                    taxAmount: sale.taxAmount ?? 0,
-                    cgst: sale.cgst ?? 0,
-                    sgst: sale.sgst ?? 0,
-                    grandTotal: sale.grandTotal ?? 0,
-                    paidAmount: sale.paidAmount ?? 0,
-                    changeAmount: sale.changeAmount ?? 0,
-                    paymentMethod: sale.paymentMethod ?? 'CASH',
-                    status: sale.status ?? 'COMPLETED',
-                    remarks: sale.remarks ?? null,
-                    isHistorical: Boolean(sale.isHistorical),
-                    importedFrom: sale.importedFrom ?? null,
-                    actualSaleDate: asDate(sale.actualSaleDate) ?? null,
-                    createdAt: asDate(sale.createdAt) ?? new Date(),
-                    updatedAt: asDate(sale.updatedAt) ?? new Date(),
-                    items: {
-                        create: []
-                    },
-                    payments: {
-                        create: []
+                // Free unique billNo if an earlier orphan/replaced record holds the same billNo under a different id
+                if (sale.billNo !== undefined && sale.billNo !== null) {
+                    const conflictByBillNo = await prisma.sale.findUnique({
+                        where: { billNo: String(sale.billNo) },
+                        select: { id: true }
+                    });
+                    if (conflictByBillNo && conflictByBillNo.id !== sale.id) {
+                        await prisma.sale.update({
+                            where: { id: conflictByBillNo.id },
+                            data: { billNo: `${String(sale.billNo)}__replaced_${conflictByBillNo.id.slice(0, 8)}` }
+                        });
                     }
                 }
-            });
 
-            if (hasItems && sale.items.length > 0) {
-                await prisma.saleItem.createMany({
-                    data: sale.items.map((item: any) => ({
-                        id: item.id,
-                        saleId: sale.id,
-                        variantId: item.variantId,
-                        productName: item.productName,
-                        variantInfo: item.variantInfo ?? null,
-                        quantity: item.quantity ?? 0,
-                        mrp: item.mrp ?? 0,
-                        sellingPrice: item.sellingPrice ?? 0,
-                        discount: item.discount ?? 0,
-                        taxRate: item.taxRate ?? 0,
-                        taxAmount: item.taxAmount ?? 0,
-                        total: item.total ?? 0,
-                        createdAt: asDate(item.createdAt) ?? asDate(sale.createdAt) ?? new Date()
-                    })),
-                    skipDuplicates: true
+                const hasItems = Array.isArray(sale.items);
+                const hasPayments = Array.isArray(sale.payments);
+
+                // 2. Sync Sale (preserve existing items/payments if payload omitted them)
+                await prisma.sale.upsert({
+                    where: { id: sale.id },
+                    update: {
+                        billNo: String(sale.billNo),
+                        userId: finalUserId,
+                        customerName: sale.customerName ?? null,
+                        customerPhone: sale.customerPhone ?? null,
+                        subtotal: sale.subtotal ?? 0,
+                        discount: sale.discount ?? 0,
+                        discountPercent: sale.discountPercent ?? 0,
+                        taxAmount: sale.taxAmount ?? 0,
+                        cgst: sale.cgst ?? 0,
+                        sgst: sale.sgst ?? 0,
+                        grandTotal: sale.grandTotal ?? 0,
+                        paymentMethod: sale.paymentMethod ?? 'CASH',
+                        paidAmount: sale.paidAmount ?? 0,
+                        changeAmount: sale.changeAmount ?? 0,
+                        status: sale.status ?? 'COMPLETED',
+                        remarks: sale.remarks ?? null,
+                        isHistorical: Boolean(sale.isHistorical),
+                        importedFrom: sale.importedFrom ?? null,
+                        actualSaleDate: asDate(sale.actualSaleDate) ?? null,
+                        createdAt: asDate(sale.createdAt) ?? new Date(),
+                        updatedAt: asDate(sale.updatedAt) ?? new Date(),
+                        ...(hasItems ? { items: { deleteMany: {} } } : {}),
+                        ...(hasPayments ? { payments: { deleteMany: {} } } : {})
+                    },
+                    create: {
+                        id: sale.id,
+                        billNo: String(sale.billNo),
+                        userId: finalUserId,
+                        customerName: sale.customerName ?? null,
+                        customerPhone: sale.customerPhone ?? null,
+                        subtotal: sale.subtotal ?? 0,
+                        discount: sale.discount ?? 0,
+                        discountPercent: sale.discountPercent ?? 0,
+                        taxAmount: sale.taxAmount ?? 0,
+                        cgst: sale.cgst ?? 0,
+                        sgst: sale.sgst ?? 0,
+                        grandTotal: sale.grandTotal ?? 0,
+                        paidAmount: sale.paidAmount ?? 0,
+                        changeAmount: sale.changeAmount ?? 0,
+                        paymentMethod: sale.paymentMethod ?? 'CASH',
+                        status: sale.status ?? 'COMPLETED',
+                        remarks: sale.remarks ?? null,
+                        isHistorical: Boolean(sale.isHistorical),
+                        importedFrom: sale.importedFrom ?? null,
+                        actualSaleDate: asDate(sale.actualSaleDate) ?? null,
+                        createdAt: asDate(sale.createdAt) ?? new Date(),
+                        updatedAt: asDate(sale.updatedAt) ?? new Date(),
+                        items: {
+                            create: []
+                        },
+                        payments: {
+                            create: []
+                        }
+                    }
+                });
+
+                if (hasItems && sale.items.length > 0) {
+                    await prisma.saleItem.createMany({
+                        data: sale.items.map((item: any) => ({
+                            id: item.id,
+                            saleId: sale.id,
+                            variantId: item.variantId,
+                            productName: item.productName,
+                            variantInfo: item.variantInfo ?? null,
+                            quantity: item.quantity ?? 0,
+                            mrp: item.mrp ?? 0,
+                            sellingPrice: item.sellingPrice ?? 0,
+                            discount: item.discount ?? 0,
+                            taxRate: item.taxRate ?? 0,
+                            taxAmount: item.taxAmount ?? 0,
+                            total: item.total ?? 0,
+                            createdAt: asDate(item.createdAt) ?? asDate(sale.createdAt) ?? new Date()
+                        })),
+                        skipDuplicates: true
+                    });
+                }
+
+                if (hasPayments && sale.payments.length > 0) {
+                    await prisma.invoicePayment.createMany({
+                        data: sale.payments.map((payment: any) => ({
+                            id: payment.id,
+                            saleId: sale.id,
+                            paymentMode: payment.paymentMode,
+                            amount: payment.amount ?? 0,
+                            createdAt: asDate(payment.createdAt) ?? asDate(sale.createdAt) ?? new Date()
+                        })),
+                        skipDuplicates: true
+                    });
+                }
+
+                syncedSales.push(sale);
+                syncedIds.push(sale.id);
+            } catch (saleErr: any) {
+                console.error(`Failed syncing individual sale ${sale?.billNo || sale?.id}:`, saleErr?.message || saleErr);
+                failedSales.push({
+                    id: String(sale?.id || 'unknown'),
+                    billNo: sale?.billNo ? String(sale.billNo) : undefined,
+                    error: saleErr?.message || 'Sale upsert failed'
                 });
             }
-
-            if (hasPayments && sale.payments.length > 0) {
-                await prisma.invoicePayment.createMany({
-                    data: sale.payments.map((payment: any) => ({
-                        id: payment.id,
-                        saleId: sale.id,
-                        paymentMode: payment.paymentMode,
-                        amount: payment.amount ?? 0,
-                        createdAt: asDate(payment.createdAt) ?? asDate(sale.createdAt) ?? new Date()
-                    })),
-                    skipDuplicates: true
-                });
-            }
-
-            syncedSales.push(sale);
-            syncedIds.push(sale.id);
-          } catch (saleErr: any) {
-            console.error(`Failed syncing individual sale ${sale?.billNo || sale?.id}:`, saleErr?.message || saleErr);
-            failedSales.push({
-                id: String(sale?.id || 'unknown'),
-                billNo: sale?.billNo ? String(sale.billNo) : undefined,
-                error: saleErr?.message || 'Sale upsert failed'
-            });
-          }
         }
 
         if (sales.length > 0 && syncedIds.length === 0) {
@@ -510,12 +512,12 @@ router.post('/sales', async (req, res) => {
         for (const sale of syncedSales) {
             const prevSale = existingSalesMap.get(sale.id);
             const isNew = !prevSale;
-            
+
             // Voided check: either it's voided in this sync and wasn't voided before, OR it is a brand-new voided invoice synced for the first time (only within last 24h)
             const isNowVoided = sale.status === 'VOIDED' &&
-                                !sale.isHistorical &&
-                                (!prevSale || prevSale.status !== 'VOIDED') &&
-                                new Date(sale.updatedAt || sale.createdAt) > twentyFourHoursAgo;
+                !sale.isHistorical &&
+                (!prevSale || prevSale.status !== 'VOIDED') &&
+                new Date(sale.updatedAt || sale.createdAt) > twentyFourHoursAgo;
 
             const cashChanged = Array.isArray(sale.payments) && prevSale
                 ? Math.abs(computeSaleCashPaid(prevSale) - computeSaleCashPaid(sale)) > 0.01
@@ -523,11 +525,11 @@ router.post('/sales', async (req, res) => {
 
             // Updated check: was COMPLETED, is still COMPLETED, and grandTotal/paymentMethod/cashPaid changed within 24h
             const isUpdated = prevSale &&
-                              !sale.isHistorical &&
-                              prevSale.status === 'COMPLETED' &&
-                              sale.status === 'COMPLETED' &&
-                              (prevSale.grandTotal !== sale.grandTotal || prevSale.paymentMethod !== sale.paymentMethod || cashChanged) &&
-                              new Date(sale.updatedAt || sale.createdAt) > twentyFourHoursAgo;
+                !sale.isHistorical &&
+                prevSale.status === 'COMPLETED' &&
+                sale.status === 'COMPLETED' &&
+                (prevSale.grandTotal !== sale.grandTotal || prevSale.paymentMethod !== sale.paymentMethod || cashChanged) &&
+                new Date(sale.updatedAt || sale.createdAt) > twentyFourHoursAgo;
 
             if (isNew && sale.status === 'COMPLETED' && !sale.isHistorical && new Date(sale.createdAt) > twentyFourHoursAgo) {
                 newSales.push(sale);
@@ -627,6 +629,7 @@ router.post('/sales', async (req, res) => {
             }
         });
 
+        invalidateCloudOverviewCache();
         res.json({ success: true, count: syncedIds.length, syncedIds, failed: failedSales });
     } catch (error: any) {
         console.error('Sync error:', error);
@@ -679,13 +682,17 @@ router.post('/users', async (req, res) => {
 
             const existingUser = await prisma.user.findUnique({ where: { username } });
             if (existingUser) {
+                const nextActive = user.isActive !== false;
+                const passwordChanged = existingUser.password !== passwordToStore;
+                const deactivated = existingUser.isActive && !nextActive;
                 await prisma.user.update({
                     where: { username },
                     data: {
                         name: user.name || username,
                         role: user.role || 'CASHIER',
                         password: passwordToStore,
-                        isActive: user.isActive !== false,
+                        isActive: nextActive,
+                        ...(passwordChanged || deactivated ? { tokenVersion: { increment: 1 } } : {}),
                         ...syncedPerms
                     }
                 });
@@ -952,8 +959,8 @@ router.post('/inventory', async (req, res) => {
                     typeof v.costConfidence === 'string' && validConfidence.includes(v.costConfidence.toUpperCase())
                         ? v.costConfidence.toUpperCase()
                         : Number(v.costPrice || 0) > 0
-                        ? 'CATALOGUE'
-                        : 'UNKNOWN';
+                            ? 'CATALOGUE'
+                            : 'UNKNOWN';
 
                 await prisma.productVariant.upsert({
                     where: { id: v.id },
@@ -1010,8 +1017,8 @@ router.post('/inventory', async (req, res) => {
                         v.metadata == null
                             ? null
                             : typeof v.metadata === 'string'
-                            ? v.metadata
-                            : JSON.stringify(v.metadata);
+                                ? v.metadata
+                                : JSON.stringify(v.metadata);
                     await prisma.productVariantGarmentProfile.upsert({
                         where: { variantId: v.id },
                         update: {
@@ -1133,6 +1140,7 @@ router.post('/inventory', async (req, res) => {
             }
         });
 
+        invalidateCloudOverviewCache();
         const requestedMetaVersion = Number(req.body?.catalogueMetadataVersion || 0);
         res.json({
             success: true,
@@ -1595,16 +1603,19 @@ router.post('/audit', async (req, res) => {
                                 isActive: log.user.isActive !== false
                             }
                         })
-                        : await prisma.user.create({
-                            data: {
-                                id: log.user.id || undefined,
-                                username,
-                                name: log.user.name || username,
-                                role: log.user.role || 'CASHIER', // Fallback
-                                password: log.user.password || 'cloud_synced', // Fallback
-                                isActive: true
-                            }
-                        });
+                        : await (async () => {
+                            const fallbackHash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10);
+                            return prisma.user.create({
+                                data: {
+                                    id: log.user.id || undefined,
+                                    username,
+                                    name: log.user.name || username,
+                                    role: log.user.role || 'CASHIER', // Fallback
+                                    password: log.user.password || fallbackHash,
+                                    isActive: true
+                                }
+                            });
+                        })();
 
                     finalUserId = auditUser.id;
                 }
@@ -1904,6 +1915,7 @@ router.post('/manager-snapshot', async (req, res) => {
             },
         });
 
+        invalidateCloudOverviewCache();
         res.json({ success: true });
     } catch (error: any) {
         console.error('Manager snapshot sync error:', error);
@@ -1915,7 +1927,17 @@ router.post('/manager-snapshot', async (req, res) => {
 router.get('/manager-directives', async (_req, res) => {
     try {
         const shopId = getShopId();
-        const [directives, recentInboundWa, recentIgComments] = await Promise.all([
+        const now = new Date();
+        if (typeof (prisma.managerDirective as any).updateMany === 'function') {
+            await prisma.managerDirective
+                .updateMany({
+                    where: { shopId, status: 'PENDING_DESKTOP', expiresAt: { lt: now } } as any,
+                    data: { status: 'EXPIRED', error: 'Directive expired before Shop PC sync.' },
+                })
+                .catch(() => undefined);
+        }
+
+        const [rawDirectives, recentInboundWa, recentIgComments, cfg] = await Promise.all([
             prisma.managerDirective.findMany({
                 where: { shopId, status: 'PENDING_DESKTOP' },
                 orderBy: { createdAt: 'asc' },
@@ -1933,37 +1955,92 @@ router.get('/manager-directives', async (_req, res) => {
                 take: 25,
                 select: { commentText: true },
             }),
+            loadCloudManagerConfig(prisma).catch(() => ({ autoApplyMobileDirectives: false })),
         ]);
 
+        const directives = (rawDirectives as any[]).filter(
+            (d) => !d?.expiresAt || new Date(d.expiresAt).getTime() >= now.getTime()
+        );
+
         const inquirySignals = [
-            ...recentInboundWa.map((m) => String(m.body || '').slice(0, 160)),
-            ...recentIgComments.map((c) => String(c.commentText || '').slice(0, 160)),
+            ...recentInboundWa.map((m) => maskPhonesInText(String(m.body || '').slice(0, 160))),
+            ...recentIgComments.map((c) => maskPhonesInText(String(c.commentText || '').slice(0, 160))),
         ].filter(Boolean);
 
-        res.json({ success: true, directives, inquirySignals });
+        res.json({
+            success: true,
+            autoApplyMobileDirectives: Boolean(cfg?.autoApplyMobileDirectives),
+            directives,
+            inquirySignals,
+        });
     } catch (error: any) {
         console.error('Fetch manager directives error:', error);
         res.status(500).json({ success: false, error: error.message });
     }
 });
 
-// Acknowledge Mobile Dashboard directives applied or failed on Desktop POS
+// Acknowledge Mobile Dashboard directives applied or failed on Desktop POS (guarded status transition)
 router.post('/manager-directives/ack', async (req, res) => {
     try {
+        const shopId = getShopId();
         const results = Array.isArray(req.body?.results) ? req.body.results : [];
+        let updatedCount = 0;
+        let skippedCount = 0;
+
         for (const r of results) {
             if (!r?.id) continue;
-            const status = r.status === 'APPLIED' ? 'APPLIED' : 'FAILED';
-            await prisma.managerDirective.updateMany({
-                where: { id: String(r.id) },
-                data: {
-                    status,
-                    error: r.error ? String(r.error).slice(0, 400) : null,
-                    appliedAt: status === 'APPLIED' ? new Date() : null,
-                },
-            });
+            const id = String(r.id);
+            const existing: any = await (prisma.managerDirective as any)
+                .findUnique?.({ where: { id } })
+                .catch(() => null);
+            if (existing && (existing.shopId !== shopId || existing.status !== 'PENDING_DESKTOP')) {
+                skippedCount++;
+                continue;
+            }
+
+            const prevAttempts = Number(existing?.attemptCount ?? 0);
+            const nextAttempts = prevAttempts + 1;
+            const errText = r.error ? maskPhonesInText(String(r.error).slice(0, 400)) : null;
+
+            if (r.status === 'APPLIED') {
+                const resUpdate = await prisma.managerDirective.updateMany({
+                    where: { id, shopId, status: 'PENDING_DESKTOP' },
+                    data: {
+                        status: 'APPLIED',
+                        error: null,
+                        appliedAt: new Date(),
+                        attemptCount: nextAttempts,
+                    } as any,
+                });
+                if ((resUpdate as any)?.count === 0) skippedCount++;
+                else updatedCount++;
+            } else if (r.retryable === true && nextAttempts < 3) {
+                const resUpdate = await prisma.managerDirective.updateMany({
+                    where: { id, shopId, status: 'PENDING_DESKTOP' },
+                    data: {
+                        status: 'PENDING_DESKTOP',
+                        error: errText || 'Transient Shop PC error — will retry on next sync',
+                        attemptCount: nextAttempts,
+                    } as any,
+                });
+                if ((resUpdate as any)?.count === 0) skippedCount++;
+                else updatedCount++;
+            } else {
+                const resUpdate = await prisma.managerDirective.updateMany({
+                    where: { id, shopId, status: 'PENDING_DESKTOP' },
+                    data: {
+                        status: 'FAILED',
+                        error: errText || 'Failed to apply on Shop PC',
+                        appliedAt: null,
+                        attemptCount: nextAttempts,
+                    } as any,
+                });
+                if ((resUpdate as any)?.count === 0) skippedCount++;
+                else updatedCount++;
+            }
         }
-        res.json({ success: true, updated: results.length });
+        invalidateCloudOverviewCache();
+        res.json({ success: true, updated: updatedCount, skipped: skippedCount });
     } catch (error: any) {
         console.error('Ack manager directives error:', error);
         res.status(500).json({ success: false, error: error.message });
@@ -2016,10 +2093,10 @@ router.post('/operations', async (req, res) => {
             const sKey = String(p.supplierKey || p.supplierName).trim().toLowerCase();
             const sup = sKey
                 ? await prisma.supplier.upsert({
-                      where: { supplierKey: sKey },
-                      update: { name: String(p.supplierName).trim() },
-                      create: { name: String(p.supplierName).trim(), supplierKey: sKey },
-                  })
+                    where: { supplierKey: sKey },
+                    update: { name: String(p.supplierName).trim() },
+                    create: { name: String(p.supplierName).trim(), supplierKey: sKey },
+                })
                 : null;
             const lines = Array.isArray(p.lines) ? p.lines : [];
             await prisma.purchaseInvoiceSummary.upsert({
@@ -2145,6 +2222,7 @@ router.post('/operations', async (req, res) => {
             creditCount++;
         }
 
+        invalidateCloudOverviewCache();
         res.json({ success: true, supplierCount, purchaseCount, expenseCount, creditCount });
     } catch (error: any) {
         console.error('Operations sync error:', error);

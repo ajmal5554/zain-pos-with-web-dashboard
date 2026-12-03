@@ -1,12 +1,35 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, type AuthRequest } from '../middleware/auth';
+import { requireAnyPermission } from '../lib/rbac';
 
 const router = Router();
 router.use(authMiddleware);
 
+const requireCustomerRead = async (req: AuthRequest, res: any, next: any) => {
+    const actor = await requireAnyPermission(
+        req,
+        res,
+        (u) => Boolean(u.permViewSales || u.permViewReports || u.permEditSales || u.permManageUsers || u.permViewInsights),
+        'Missing permission to view customers'
+    );
+    if (!actor) return;
+    return next();
+};
+
+const requireCustomerWrite = async (req: AuthRequest, res: any, next: any) => {
+    const actor = await requireAnyPermission(
+        req,
+        res,
+        (u) => Boolean(u.permEditSales || u.permViewSales || u.permManageUsers),
+        'Missing permission to modify customers'
+    );
+    if (!actor) return;
+    return next();
+};
+
 // Get customer analytics stats
-router.get('/stats', async (req, res) => {
+router.get('/stats', requireCustomerRead, async (req, res) => {
     try {
         const [total, gstinCount, sales] = await Promise.all([
             prisma.customer.count(),
@@ -56,7 +79,7 @@ router.get('/stats', async (req, res) => {
 });
 
 // Get all customers
-router.get('/', async (req, res) => {
+router.get('/', requireCustomerRead, async (req, res) => {
     try {
         const { search, page = '1', limit = '10', sortBy = 'newest' } = req.query;
         const pageNum = parseInt(page as string);
@@ -103,9 +126,9 @@ router.get('/', async (req, res) => {
 });
 
 // Get single customer by ID
-router.get('/:id', async (req, res) => {
+router.get('/:id', requireCustomerRead, async (req, res) => {
     try {
-        const { id } = req.params;
+        const id = String(req.params.id);
         const customer = await prisma.customer.findUnique({
             where: { id }
         });
@@ -142,7 +165,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // Create new customer
-router.post('/', async (req, res) => {
+router.post('/', requireCustomerWrite, async (req, res) => {
     try {
         const { name, phone, email, address, gstin } = req.body;
 
@@ -180,9 +203,9 @@ router.post('/', async (req, res) => {
 });
 
 // Update customer
-router.put('/:id', async (req, res) => {
+router.put('/:id', requireCustomerWrite, async (req, res) => {
     try {
-        const { id } = req.params;
+        const id = String(req.params.id);
         const { name, phone, email, address, gstin } = req.body;
 
         if (!name || typeof name !== 'string' || !name.trim()) {
@@ -222,9 +245,16 @@ router.put('/:id', async (req, res) => {
 });
 
 // Delete customer
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', async (req: AuthRequest, res) => {
+    const actor = await requireAnyPermission(
+        req,
+        res,
+        (u) => Boolean(u.permManageUsers || u.permEditSales || u.permDeleteProduct),
+        'Missing permission to delete customers'
+    );
+    if (!actor) return;
+    const id = String(req.params.id);
     try {
-        const { id } = req.params;
         await prisma.customer.delete({
             where: { id }
         });
