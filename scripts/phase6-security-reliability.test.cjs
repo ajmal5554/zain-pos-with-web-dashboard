@@ -150,6 +150,8 @@ function buildPhase6CloudMock(seed) {
                 directives.filter((d) => (!where?.status ? true : d.status === where.status)),
             findUnique: async ({ where }) =>
                 directives.find((d) => (where.id ? d.id === where.id : d.operationId === where.operationId)) || null,
+            findFirst: async ({ where } = {}) =>
+                directives.find((d) => (!where?.operationId || d.operationId === where.operationId) && (!where?.id || d.id === where.id)) || null,
             create: async ({ data }) => {
                 const row = { id: crypto.randomUUID(), attemptCount: 0, createdAt: new Date(), ...data };
                 directives.push(row);

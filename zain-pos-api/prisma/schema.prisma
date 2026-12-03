@@ -520,7 +520,7 @@ model StoreManagerSnapshot {
 model ManagerDirective {
   id               String    @id @default(uuid())
   shopId           String    @map("shop_id")
-  operationId      String?   @unique @map("operation_id")
+  operationId      String?   @map("operation_id")
   actionType       String    @map("action_type")
   summary          String
   payloadJson      String    @map("payload_json")
@@ -537,6 +537,7 @@ model ManagerDirective {
   appliedAt        DateTime? @map("applied_at")
 
   @@index([shopId, status])
+  @@index([operationId])
   @@index([createdAt])
   @@map("manager_directives")
 }

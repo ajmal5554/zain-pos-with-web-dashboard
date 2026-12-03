@@ -994,7 +994,7 @@ export async function callMcpTool(
                 : '';
         if (requestedOpId) {
             const existingOp = await (prisma as any).managerDirective
-                .findUnique?.({ where: { operationId: requestedOpId } })
+                .findFirst?.({ where: { operationId: requestedOpId } })
                 .catch(() => null);
             if (existingOp) {
                 return {
@@ -1071,7 +1071,7 @@ export async function callMcpTool(
                 : '';
         if (requestedOpId) {
             const existingOp = await (prisma as any).managerDirective
-                .findUnique?.({ where: { operationId: requestedOpId } })
+                .findFirst?.({ where: { operationId: requestedOpId } })
                 .catch(() => null);
             if (existingOp) {
                 return {

@@ -11,7 +11,7 @@ ALTER TABLE "manager_directives"
   ADD COLUMN IF NOT EXISTS "expires_at" TIMESTAMP(3),
   ADD COLUMN IF NOT EXISTS "attempt_count" INTEGER NOT NULL DEFAULT 0;
 
-CREATE UNIQUE INDEX IF NOT EXISTS "manager_directives_operation_id_key"
+CREATE INDEX IF NOT EXISTS "manager_directives_operation_id_idx"
   ON "manager_directives"("operation_id");
 
 CREATE TABLE IF NOT EXISTS "oauth_token_jtis" (

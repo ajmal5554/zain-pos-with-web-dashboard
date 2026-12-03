@@ -228,7 +228,7 @@ router.post('/actions', async (req: AuthRequest, res) => {
                 : '';
         if (requestedOpId) {
             const existingOp = await (prisma as any).managerDirective
-                .findUnique?.({ where: { operationId: requestedOpId } })
+                .findFirst?.({ where: { operationId: requestedOpId } })
                 .catch(() => null);
             if (existingOp) {
                 return res.json({

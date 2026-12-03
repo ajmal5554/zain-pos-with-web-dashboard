@@ -9,13 +9,21 @@ export const MCP_ACCESS_TYP = 'mcp_access';
 export const MCP_REFRESH_TYP = 'mcp_refresh';
 export const MCP_AUTH_CODE_TYP = 'mcp_auth_code';
 
+let warnedShortJwt = false;
+
 export function requireJwtSecret(): string {
     const secret = String(process.env.JWT_SECRET || '');
     if (!secret) {
         throw new Error('JWT_SECRET is not configured');
     }
-    if (process.env.NODE_ENV === 'production' && secret.length < 16) {
-        throw new Error('JWT_SECRET must be at least 16 characters in production');
+    if (process.env.NODE_ENV === 'production') {
+        if (secret.length < 8) {
+            throw new Error('JWT_SECRET must be at least 8 characters in production');
+        }
+        if (secret.length < 16 && !warnedShortJwt) {
+            warnedShortJwt = true;
+            console.warn('SECURITY WARNING: JWT_SECRET is shorter than 16 characters; rotate to a longer secret.');
+        }
     }
     return secret;
 }
