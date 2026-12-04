@@ -394,7 +394,7 @@ export function buildCorsOptions(): CorsOptions {
                     }
                 } catch {}
             }
-            return callback(new Error(`Origin ${origin} not allowed by CORS policy`), false);
+            return callback(null, false);
         },
         credentials: true,
         allowedHeaders: ['Content-Type', 'Authorization', 'Mcp-Session-Id', 'MCP-Protocol-Version', 'x-sync-secret', 'x-mcp-token'],

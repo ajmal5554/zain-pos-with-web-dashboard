@@ -52,7 +52,7 @@ const publicMcpCors = cors({
 app.use('/.well-known', publicMcpCors);
 app.use('/oauth', publicMcpCors);
 app.use('/mcp', publicMcpCors);
-app.use(cors(buildCorsOptions()));
+app.use('/api', cors(buildCorsOptions()));
 app.use(
     express.json({
         limit: '50mb',
