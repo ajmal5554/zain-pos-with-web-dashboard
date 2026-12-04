@@ -63,7 +63,7 @@ function setConsentSecurityHeaders(res: Response) {
     res.setHeader('Pragma', 'no-cache');
     res.setHeader(
         'Content-Security-Policy',
-        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https: http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'"
+        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
     );
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -119,19 +119,30 @@ async function resolveOAuthClient(
         }
     }
 
-    // 2. Client ID Metadata Document (CIMD: https://... URL as client_id) with SSRF/DNS checks
+    // 2. Client ID Metadata Document (CIMD: https://... URL as client_id) with SSRF/DNS checks on every hop
     if (clientId.startsWith('https://')) {
         try {
-            await assertSafeExternalHttpsUrl(clientId);
-            const u = new URL(clientId);
-            const res = await fetch(clientId, {
-                redirect: 'manual',
-                signal: AbortSignal.timeout(5000),
-            });
-            if (res.status >= 300 && res.status < 400) {
-                return { valid: false, clientName: 'AI App', reason: 'Redirecting client metadata documents are disallowed.' };
+            let currentUrl = clientId;
+            let res: globalThis.Response | null = null;
+            for (let hop = 0; hop < 3; hop++) {
+                await assertSafeExternalHttpsUrl(currentUrl);
+                res = await fetch(currentUrl, {
+                    redirect: 'manual',
+                    signal: AbortSignal.timeout(5000),
+                });
+                if (res.status >= 300 && res.status < 400) {
+                    const loc = res.headers.get('location');
+                    if (!loc) break;
+                    currentUrl = new URL(loc, currentUrl).toString();
+                    continue;
+                }
+                break;
             }
-            if (res.ok) {
+            if (res && res.status >= 300 && res.status < 400) {
+                return { valid: false, clientName: 'AI App', reason: 'Too many redirects on client metadata document.' };
+            }
+            if (res && res.ok) {
+                const u = new URL(currentUrl);
                 const doc: any = await res.json();
                 const uris: string[] = Array.isArray(doc?.redirect_uris) ? doc.redirect_uris : [];
                 if (uris.includes(redirectUri)) {
@@ -498,7 +509,12 @@ oauthRouter.post('/token', async (req: Request, res: Response) => {
         if (!clientId && authHeader.startsWith('Basic ')) {
             try {
                 const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8');
-                clientId = decoded.split(':')[0] || '';
+                const rawClientId = decoded.split(':')[0] || '';
+                try {
+                    clientId = decodeURIComponent(rawClientId);
+                } catch {
+                    clientId = rawClientId;
+                }
             } catch {}
         }
 
@@ -507,10 +523,10 @@ oauthRouter.post('/token', async (req: Request, res: Response) => {
             const redirectUri = String(body.redirect_uri || '');
             const codeVerifier = String(body.code_verifier || '');
 
-            if (!code || !codeVerifier || !clientId || !redirectUri) {
+            if (!code || !codeVerifier || !clientId) {
                 return res.status(400).json({
                     error: 'invalid_request',
-                    error_description: 'code, code_verifier, client_id, and redirect_uri are required.',
+                    error_description: 'code, code_verifier, and client_id are required.',
                 });
             }
             if (!PKCE_VERIFIER_RE.test(codeVerifier)) {
@@ -527,13 +543,13 @@ oauthRouter.post('/token', async (req: Request, res: Response) => {
                 return res.status(400).json({ error: 'invalid_grant', error_description: 'Authorization code expired or invalid.' });
             }
 
-            if (decoded?.typ !== MCP_AUTH_CODE_TYP || !decoded?.jti || decoded?.aud !== `${origin}/oauth/token`) {
-                return res.status(400).json({ error: 'invalid_grant', error_description: 'Invalid code type or audience.' });
+            if (decoded?.typ !== MCP_AUTH_CODE_TYP || !decoded?.jti) {
+                return res.status(400).json({ error: 'invalid_grant', error_description: 'Invalid code type.' });
             }
             if (decoded.clientId !== clientId) {
                 return res.status(400).json({ error: 'invalid_grant', error_description: 'Client mismatch.' });
             }
-            if (decoded.redirectUri !== redirectUri) {
+            if (redirectUri && decoded.redirectUri !== redirectUri) {
                 return res.status(400).json({ error: 'invalid_grant', error_description: 'Redirect URI mismatch.' });
             }
 
@@ -598,7 +614,7 @@ oauthRouter.post('/token', async (req: Request, res: Response) => {
             } catch {
                 return res.status(400).json({ error: 'invalid_grant', error_description: 'Refresh token invalid or expired.' });
             }
-            if (decoded?.typ !== MCP_REFRESH_TYP || !decoded.userId || !decoded.jti || decoded?.aud !== `${origin}/oauth/token`) {
+            if (decoded?.typ !== MCP_REFRESH_TYP || !decoded.userId || !decoded.jti) {
                 return res.status(400).json({ error: 'invalid_grant', error_description: 'Invalid refresh token.' });
             }
             if (clientId && decoded.clientId && decoded.clientId !== clientId) {

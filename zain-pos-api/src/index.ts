@@ -42,6 +42,16 @@ app.use(helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
     contentSecurityPolicy: false,
 }));
+const publicMcpCors = cors({
+    origin: '*',
+    credentials: false,
+    allowedHeaders: ['Content-Type', 'Authorization', 'Mcp-Session-Id', 'MCP-Protocol-Version', 'x-mcp-token'],
+    exposedHeaders: ['Mcp-Session-Id', 'WWW-Authenticate'],
+});
+
+app.use('/.well-known', publicMcpCors);
+app.use('/oauth', publicMcpCors);
+app.use('/mcp', publicMcpCors);
 app.use(cors(buildCorsOptions()));
 app.use(
     express.json({

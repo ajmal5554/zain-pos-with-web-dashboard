@@ -49,13 +49,19 @@ async function authenticateMcpRequest(req: Request): Promise<AuthenticatedMcpCon
         // Strictly reject non-MCP tokens (e.g. dashboard_session, mcp_refresh, mcp_auth_code)
         if (decoded?.typ !== MCP_ACCESS_TYP) return null;
 
-        const expectedAud = `${getPublicOrigin(req)}/mcp`;
+        const expectedHost = new URL(getPublicOrigin(req)).host.toLowerCase();
         const audList = Array.isArray(decoded?.aud) ? decoded.aud : [decoded?.aud];
         const audMatches = audList.some((a: unknown) => {
             const val = String(a || '').replace(/\/+$/, '');
-            if (val === expectedAud) return true;
+            if (!val) return false;
             try {
-                return new URL(val).pathname.replace(/\/+$/, '') === '/mcp' && val.startsWith('https://') && val === String(process.env.PUBLIC_API_BASE_URL || '').replace(/\/+$/, '') + '/mcp';
+                const parsed = new URL(val);
+                return (
+                    parsed.pathname.replace(/\/+$/, '') === '/mcp' &&
+                    (parsed.host.toLowerCase() === expectedHost ||
+                        (process.env.PUBLIC_API_BASE_URL &&
+                            parsed.host.toLowerCase() === new URL(process.env.PUBLIC_API_BASE_URL).host.toLowerCase()))
+                );
             } catch {
                 return false;
             }
