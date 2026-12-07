@@ -61,20 +61,23 @@ function getIstDayKey(date: Date): string {
 export function computeNextSocialSlot(
     existingDates: Date[],
     postTimeIst: string = '18:30',
-    now: Date = new Date()
+    now: Date = new Date(),
+    notBeforeDate?: Date
 ): Date {
     const { hour, minute } = parseIstTime(postTimeIst);
     const occupiedDays = new Set(existingDates.map((d) => getIstDayKey(d)));
 
-    const istNow = new Date(now.getTime() + IST_OFFSET_MS);
-    const baseUtcMidnight = Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate());
+    const anchorDate = notBeforeDate && notBeforeDate.getTime() > now.getTime() ? notBeforeDate : now;
+    const istAnchor = new Date(anchorDate.getTime() + IST_OFFSET_MS);
+    const baseUtcMidnight = Date.UTC(istAnchor.getUTCFullYear(), istAnchor.getUTCMonth(), istAnchor.getUTCDate());
+    const minMs = Math.max(now.getTime() + 120_000, notBeforeDate ? notBeforeDate.getTime() - 60_000 : 0);
 
     for (let offsetDays = 0; offsetDays < 365; offsetDays++) {
         const candidateUtcMs =
             baseUtcMidnight + offsetDays * 24 * 60 * 60 * 1000 + (hour * 60 + minute) * 60 * 1000 - IST_OFFSET_MS;
         const candidate = new Date(candidateUtcMs);
-        // Require at least 2 minutes lead time if scheduling for today
-        if (candidate.getTime() <= now.getTime() + 120_000) {
+        // Require at least 2 minutes lead time if scheduling for today, and respect requested start date
+        if (candidate.getTime() <= minMs) {
             continue;
         }
         const dayKey = getIstDayKey(candidate);
@@ -83,7 +86,7 @@ export function computeNextSocialSlot(
         }
     }
 
-    return new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    return new Date(anchorDate.getTime() + 24 * 60 * 60 * 1000);
 }
 
 export async function loadSocialConfig(prisma: PrismaClient): Promise<SocialAutoPostConfig> {

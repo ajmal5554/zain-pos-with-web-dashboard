@@ -323,12 +323,90 @@ router.post('/publish-now/:id', requireSyncOrJwtAuth, async (req, res) => {
     }
 });
 
+router.post('/queue-batch', requireSyncOrJwtAuth, async (req, res) => {
+    try {
+        const body = req.body || {};
+        const items: any[] = Array.isArray(body.items) ? body.items : [];
+        if (!items.length || items.length > 30) {
+            return res.status(400).json({ success: false, error: 'Please provide between 1 and 30 posts in the batch.' });
+        }
+
+        const config = await loadSocialConfig(prisma);
+        const existingScheduled = await prisma.socialQueueItem.findMany({
+            where: { status: { in: ['QUEUED', 'PUBLISHING', 'PUBLISHED', 'PARTIAL'] } },
+            select: { scheduledFor: true },
+        });
+        const occupiedDates: Date[] = existingScheduled.map((i) => i.scheduledFor);
+        const createdItems: any[] = [];
+
+        for (const item of items) {
+            const photos: Array<{ base64Data: string; mimeType?: string }> = Array.isArray(item?.photos) ? item.photos : [];
+            if (!photos.length || photos.length > 10) {
+                return res.status(400).json({ success: false, error: 'Each scheduled day post needs 1 to 10 photos.' });
+            }
+
+            let scheduledFor: Date;
+            if (item.scheduledFor) {
+                const parsed = new Date(item.scheduledFor);
+                scheduledFor = Number.isNaN(parsed.getTime())
+                    ? computeNextSocialSlot(occupiedDates, config.postTimeIst)
+                    : parsed;
+            } else {
+                scheduledFor = computeNextSocialSlot(occupiedDates, config.postTimeIst);
+            }
+            occupiedDates.push(scheduledFor);
+
+            const mediaRows = photos.map((p, idx) => ({
+                sortOrder: idx,
+                mimeType: p.mimeType || 'image/jpeg',
+                imageBase64: stripDataUrlPrefix(p.base64Data),
+            }));
+
+            const rawFormat = String(item.postFormat || '').toUpperCase();
+            const postFormat = rawFormat === 'REEL' ? 'REEL' : photos.length > 1 ? 'CAROUSEL' : 'SINGLE';
+
+            const created = await prisma.socialQueueItem.create({
+                data: {
+                    category: String(item.category || 'Shirt').trim(),
+                    fabric: String(item.fabric || 'Pure Cotton').trim(),
+                    sizes: String(item.sizes || '').trim(),
+                    caption: String(item.caption || '').trim(),
+                    postFormat,
+                    aiHookStyle: typeof item.aiHookStyle === 'string' ? item.aiHookStyle.trim() || null : null,
+                    aiVisualSummary: typeof item.aiVisualSummary === 'string' ? item.aiVisualSummary.trim() || null : null,
+                    targetFacebook: item.targetFacebook !== false,
+                    targetInstagram: item.targetInstagram !== false,
+                    scheduledFor,
+                    status: 'QUEUED',
+                    media: { create: mediaRows },
+                },
+                include: {
+                    media: {
+                        orderBy: { sortOrder: 'asc' },
+                        select: { id: true, sortOrder: true, mimeType: true },
+                    },
+                },
+            });
+            createdItems.push(created);
+        }
+
+        res.json({ success: true, count: createdItems.length, data: createdItems });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
 router.patch('/queue/:id', requireSyncOrJwtAuth, async (req, res) => {
     try {
         const id = String(req.params.id);
         const body = req.body || {};
         const data: any = {};
         if (typeof body.caption === 'string') data.caption = body.caption.trim();
+        if (typeof body.category === 'string' && body.category.trim()) data.category = body.category.trim();
+        if (typeof body.fabric === 'string' && body.fabric.trim()) data.fabric = body.fabric.trim();
+        if (typeof body.sizes === 'string') data.sizes = body.sizes.trim();
+        if (typeof body.targetFacebook === 'boolean') data.targetFacebook = body.targetFacebook;
+        if (typeof body.targetInstagram === 'boolean') data.targetInstagram = body.targetInstagram;
         if (body.scheduledFor) data.scheduledFor = new Date(body.scheduledFor);
         if (typeof body.status === 'string') data.status = body.status;
 

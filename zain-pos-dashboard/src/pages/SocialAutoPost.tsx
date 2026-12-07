@@ -4,6 +4,7 @@ import {
     AlertCircle,
     BarChart3,
     CalendarClock,
+    CalendarDays,
     Camera,
     CheckCircle2,
     ChevronLeft,
@@ -11,6 +12,7 @@ import {
     Layers,
     Megaphone,
     MessageCircle,
+    Pencil,
     RefreshCw,
     Send,
     Settings2,
@@ -29,9 +31,15 @@ import {
     SOCIAL_FABRICS,
     SOCIAL_SIZE_PRESETS,
     buildBrowserReelMp4,
+    computeClientUpcomingSlots,
     formatIstDateTime,
     generateSocialCaption,
+    istDateAndTimeToIso,
     normalizeSocialImageForMeta,
+    recalculateDailyDraftDates,
+    toIstDateInputValue,
+    toIstTimeInputValue,
+    type DailyPostDraftItem,
     type NormalizedSocialImage,
     type SocialAnalyticsData,
     type SocialCommentMode,
@@ -77,7 +85,13 @@ export default function SocialAutoPost() {
     } | null>(null);
 
     // Composer state
+    const [composeMode, setComposeMode] = useState<'SINGLE_POST' | 'DAILY_BATCH'>('SINGLE_POST');
     const [photos, setPhotos] = useState<NormalizedSocialImage[]>([]);
+    const [dailyDrafts, setDailyDrafts] = useState<DailyPostDraftItem[]>([]);
+    const [batchStartDateIst, setBatchStartDateIst] = useState('');
+    const [batchAiRunning, setBatchAiRunning] = useState(false);
+    const [singleCustomDateIst, setSingleCustomDateIst] = useState('');
+    const [singleCustomTimeIst, setSingleCustomTimeIst] = useState('');
     const [processingPhotos, setProcessingPhotos] = useState(false);
     const [postFormat, setPostFormat] = useState<SocialPostFormat>('CAROUSEL');
     const [category, setCategory] = useState<string>('Shirt');
@@ -92,7 +106,7 @@ export default function SocialAutoPost() {
     const [showCaptionEditor, setShowCaptionEditor] = useState(false);
     const [targetInstagram, setTargetInstagram] = useState(true);
     const [targetFacebook, setTargetFacebook] = useState(true);
-    const [submittingMode, setSubmittingMode] = useState<'QUEUE' | 'NOW' | null>(null);
+    const [submittingMode, setSubmittingMode] = useState<'QUEUE' | 'NOW' | 'BATCH' | null>(null);
 
     // Queue & AI Manager Analytics state
     const [queue, setQueue] = useState<SocialQueueItemData[]>([]);
@@ -104,8 +118,34 @@ export default function SocialAutoPost() {
     const [publishingId, setPublishingId] = useState<string | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<SocialQueueItemData | null>(null);
     const [deleting, setDeleting] = useState(false);
+    const [editTarget, setEditTarget] = useState<SocialQueueItemData | null>(null);
+    const [editCaption, setEditCaption] = useState('');
+    const [editDateIst, setEditDateIst] = useState('');
+    const [editTimeIst, setEditTimeIst] = useState('18:30');
+    const [editTargetIg, setEditTargetIg] = useState(true);
+    const [editTargetFb, setEditTargetFb] = useState(true);
+    const [savingEdit, setSavingEdit] = useState(false);
 
     const activeFabric = customFabric.trim() || fabric;
+
+    const occupiedScheduledIsos = useMemo(
+        () =>
+            queue
+                .filter((i) => ['QUEUED', 'PUBLISHING', 'PUBLISHED', 'PARTIAL'].includes(i.status))
+                .map((i) => i.scheduledFor),
+        [queue]
+    );
+
+    const nextOpenSlotIso = useMemo(
+        () =>
+            computeClientUpcomingSlots(
+                occupiedScheduledIsos,
+                postTimeIst || '18:30',
+                1,
+                singleCustomDateIst || undefined
+            )[0] || new Date().toISOString(),
+        [occupiedScheduledIsos, postTimeIst, singleCustomDateIst]
+    );
 
     const generatedCaption = useMemo(
         () =>
@@ -199,14 +239,70 @@ export default function SocialAutoPost() {
         [category, activeFabric, selectedSizes]
     );
 
+    const createDailyDraftFromPhoto = useCallback(
+        (photo: NormalizedSocialImage, idx: number, dateIso?: string): DailyPostDraftItem => ({
+            id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+            photo,
+            category,
+            fabric: activeFabric,
+            sizes: [...selectedSizes],
+            caption: generateSocialCaption(
+                { category, fabric: activeFabric, sizes: selectedSizes },
+                captionSeed + idx
+            ),
+            dateIst: dateIso ? toIstDateInputValue(dateIso) : toIstDateInputValue(new Date()),
+            timeIst: postTimeIst || '18:30',
+            aiHookStyle: null,
+            aiVisualSummary: null,
+        }),
+        [category, activeFabric, selectedSizes, captionSeed, postTimeIst]
+    );
+
+    const switchComposeMode = (nextMode: 'SINGLE_POST' | 'DAILY_BATCH') => {
+        if (nextMode === composeMode) return;
+        if (nextMode === 'DAILY_BATCH') {
+            if (photos.length > 0 && dailyDrafts.length === 0) {
+                const slots = computeClientUpcomingSlots(
+                    occupiedScheduledIsos,
+                    postTimeIst || '18:30',
+                    photos.length,
+                    batchStartDateIst || undefined
+                );
+                setDailyDrafts(photos.map((p, idx) => createDailyDraftFromPhoto(p, idx, slots[idx])));
+            }
+            setComposeMode('DAILY_BATCH');
+        } else {
+            if (dailyDrafts.length > 0 && photos.length === 0) {
+                setPhotos(dailyDrafts.slice(0, 10).map((d) => d.photo));
+                if (dailyDrafts.length > 10) {
+                    toast.success('Carousel mode supports up to 10 slides (kept first 10).');
+                }
+            }
+            setComposeMode('SINGLE_POST');
+        }
+    };
+
     const handlePickPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = Array.from(e.target.files || []);
         e.target.value = '';
         if (!files.length) return;
 
-        const remainingSlots = 10 - photos.length;
+        // Auto-switch to Daily Batch if > 10 photos picked at once
+        const targetMode = files.length > 10 && composeMode === 'SINGLE_POST' ? 'DAILY_BATCH' : composeMode;
+        if (targetMode !== composeMode) {
+            setComposeMode('DAILY_BATCH');
+            toast.success(`${files.length} photos picked — switched to Daily Series (1 post/day).`);
+        }
+
+        const maxAllowed = targetMode === 'DAILY_BATCH' ? 30 : 10;
+        const currentCount = targetMode === 'DAILY_BATCH' ? dailyDrafts.length : photos.length;
+        const remainingSlots = maxAllowed - currentCount;
         if (remainingSlots <= 0) {
-            toast.error('Maximum 10 carousel photos per post.');
+            toast.error(
+                targetMode === 'DAILY_BATCH'
+                    ? 'Maximum 30 daily posts per batch.'
+                    : 'Maximum 10 carousel photos per post.'
+            );
             return;
         }
 
@@ -217,19 +313,139 @@ export default function SocialAutoPost() {
             for (const f of batch) {
                 normalized.push(await normalizeSocialImageForMeta(f, '4:5'));
             }
-            const nextPhotos = [...photos, ...normalized];
-            setPhotos(nextPhotos);
-            if (files.length > remainingSlots) {
-                toast.success(`Added ${batch.length} photos (10 max per carousel).`);
-            }
-            if (config?.hasGeminiKey && aiAutoCaptions && customCaption === null) {
-                void runAiVisionCaption(nextPhotos);
+
+            if (targetMode === 'DAILY_BATCH') {
+                const combined = [
+                    ...dailyDrafts,
+                    ...normalized.map((photo, i) => createDailyDraftFromPhoto(photo, dailyDrafts.length + i)),
+                ];
+                const slotted = recalculateDailyDraftDates(
+                    combined,
+                    occupiedScheduledIsos,
+                    postTimeIst || '18:30',
+                    batchStartDateIst || undefined
+                );
+                setDailyDrafts(slotted);
+                if (files.length > remainingSlots) {
+                    toast.success(`Added ${batch.length} daily photos (30 max per batch).`);
+                }
+            } else {
+                const nextPhotos = [...photos, ...normalized];
+                setPhotos(nextPhotos);
+                if (files.length > remainingSlots) {
+                    toast.success(`Added ${batch.length} photos (10 max per carousel).`);
+                }
+                if (config?.hasGeminiKey && aiAutoCaptions && customCaption === null) {
+                    void runAiVisionCaption(nextPhotos);
+                }
             }
         } catch (err: any) {
             toast.error(err.message || 'Failed to prepare selected photos.');
         } finally {
             setProcessingPhotos(false);
         }
+    };
+
+    const handleBatchStartDateChange = (nextDate: string) => {
+        setBatchStartDateIst(nextDate);
+        if (dailyDrafts.length) {
+            setDailyDrafts((prev) =>
+                recalculateDailyDraftDates(prev, occupiedScheduledIsos, postTimeIst || '18:30', nextDate || undefined)
+            );
+        }
+    };
+
+    const applyTagsToAllDailyDrafts = () => {
+        setDailyDrafts((prev) =>
+            prev.map((d, idx) => ({
+                ...d,
+                category,
+                fabric: activeFabric,
+                sizes: [...selectedSizes],
+                aiHookStyle: null,
+                aiVisualSummary: null,
+                caption: generateSocialCaption({ category, fabric: activeFabric, sizes: selectedSizes }, idx),
+            }))
+        );
+        toast.success('Updated category, fabric, sizes & captions across all daily posts.');
+    };
+
+    const runAiForSingleDraft = async (draftId: string) => {
+        const target = dailyDrafts.find((d) => d.id === draftId);
+        if (!target) return;
+        setDailyDrafts((prev) => prev.map((d) => (d.id === draftId ? { ...d, analyzingAi: true } : d)));
+        try {
+            const res = await api.post(
+                '/social/ai/generate-caption',
+                {
+                    category: target.category,
+                    fabric: target.fabric,
+                    sizes: target.sizes.join(', '),
+                    photos: [{ base64Data: target.photo.base64Data, mimeType: target.photo.mimeType }],
+                },
+                { timeout: 90000 }
+            );
+            const result = res.data?.data;
+            if (result?.caption) {
+                setDailyDrafts((prev) =>
+                    prev.map((d) =>
+                        d.id === draftId
+                            ? {
+                                  ...d,
+                                  analyzingAi: false,
+                                  caption: result.caption,
+                                  aiHookStyle: result.hookStyle || null,
+                                  aiVisualSummary: result.visualSummary || null,
+                              }
+                            : d
+                    )
+                );
+                return;
+            }
+        } catch (err: any) {
+            toast.error(err?.response?.data?.error || 'AI caption failed for this photo.');
+        }
+        setDailyDrafts((prev) => prev.map((d) => (d.id === draftId ? { ...d, analyzingAi: false } : d)));
+    };
+
+    const runAiForAllDailyDrafts = async () => {
+        if (!dailyDrafts.length || batchAiRunning) return;
+        setBatchAiRunning(true);
+        try {
+            for (const draft of dailyDrafts) {
+                await runAiForSingleDraft(draft.id);
+            }
+            toast.success(`Finished writing AI captions for all ${dailyDrafts.length} days!`);
+        } finally {
+            setBatchAiRunning(false);
+        }
+    };
+
+    const moveDailyDraft = (index: number, delta: -1 | 1) => {
+        const nextIdx = index + delta;
+        if (nextIdx < 0 || nextIdx >= dailyDrafts.length) return;
+        setDailyDrafts((prev) => {
+            const copy = [...prev];
+            const [item] = copy.splice(index, 1);
+            copy.splice(nextIdx, 0, item);
+            return recalculateDailyDraftDates(
+                copy,
+                occupiedScheduledIsos,
+                postTimeIst || '18:30',
+                batchStartDateIst || undefined
+            );
+        });
+    };
+
+    const removeDailyDraft = (draftId: string) => {
+        setDailyDrafts((prev) =>
+            recalculateDailyDraftDates(
+                prev.filter((d) => d.id !== draftId),
+                occupiedScheduledIsos,
+                postTimeIst || '18:30',
+                batchStartDateIst || undefined
+            )
+        );
     };
 
     const movePhoto = (index: number, delta: -1 | 1) => {
@@ -351,6 +567,13 @@ export default function SocialAutoPost() {
             }
 
             const effectiveFormat = postFormat === 'REEL' ? 'REEL' : photos.length > 1 ? 'CAROUSEL' : 'SINGLE';
+            const explicitScheduleIso =
+                !publishNow && (singleCustomDateIst || singleCustomTimeIst)
+                    ? istDateAndTimeToIso(
+                          singleCustomDateIst || toIstDateInputValue(nextOpenSlotIso),
+                          singleCustomTimeIst || postTimeIst || '18:30'
+                      )
+                    : undefined;
 
             const res = await api.post('/social/queue', {
                 category,
@@ -364,6 +587,7 @@ export default function SocialAutoPost() {
                 targetFacebook,
                 targetInstagram,
                 publishNow,
+                ...(explicitScheduleIso ? { scheduledFor: explicitScheduleIso } : {}),
                 photos: photos.map((p) => ({ base64Data: p.base64Data, mimeType: p.mimeType })),
             }, { timeout: 120000 });
 
@@ -384,6 +608,8 @@ export default function SocialAutoPost() {
                 setCustomCaption(null);
                 setAiHookStyle(null);
                 setAiVisualSummary(null);
+                setSingleCustomDateIst('');
+                setSingleCustomTimeIst('');
                 setCaptionSeed((s) => s + 1);
                 await loadAll();
             }
@@ -393,6 +619,79 @@ export default function SocialAutoPost() {
             await loadAll();
         } finally {
             setSubmittingMode(null);
+        }
+    };
+
+    const handleQueueDailyBatch = async () => {
+        if (!dailyDrafts.length) {
+            toast.error('Pick photos first to create your daily schedule.');
+            return;
+        }
+        if (!targetFacebook && !targetInstagram) {
+            toast.error('Select at least Instagram or Facebook.');
+            return;
+        }
+
+        setSubmittingMode('BATCH');
+        try {
+            const payloadItems = dailyDrafts.map((d) => ({
+                category: d.category,
+                fabric: d.fabric,
+                sizes: d.sizes.join(', '),
+                caption: d.caption,
+                postFormat: 'SINGLE',
+                aiHookStyle: d.aiHookStyle || null,
+                aiVisualSummary: d.aiVisualSummary || null,
+                targetFacebook,
+                targetInstagram,
+                scheduledFor: istDateAndTimeToIso(d.dateIst, d.timeIst || postTimeIst || '18:30'),
+                photos: [{ base64Data: d.photo.base64Data, mimeType: d.photo.mimeType }],
+            }));
+
+            const res = await api.post('/social/queue-batch', { items: payloadItems }, { timeout: 180000 });
+            if (res.data?.success) {
+                toast.success(`Scheduled ${res.data.count || payloadItems.length} daily posts!`);
+                setDailyDrafts([]);
+                setPhotos([]);
+                setBatchStartDateIst('');
+                await loadAll();
+            }
+        } catch (err: any) {
+            toast.error(err?.response?.data?.error || err?.message || 'Could not schedule daily batch.');
+        } finally {
+            setSubmittingMode(null);
+        }
+    };
+
+    const openEditQueueItem = (item: SocialQueueItemData) => {
+        setEditTarget(item);
+        setEditCaption(item.caption || '');
+        setEditDateIst(toIstDateInputValue(item.scheduledFor));
+        setEditTimeIst(toIstTimeInputValue(item.scheduledFor) || postTimeIst || '18:30');
+        setEditTargetIg(item.targetInstagram);
+        setEditTargetFb(item.targetFacebook);
+    };
+
+    const handleSaveQueueEdit = async () => {
+        if (!editTarget) return;
+        setSavingEdit(true);
+        try {
+            const scheduledFor = istDateAndTimeToIso(editDateIst, editTimeIst);
+            const res = await api.patch(`/social/queue/${editTarget.id}`, {
+                caption: editCaption,
+                scheduledFor,
+                targetInstagram: editTargetIg,
+                targetFacebook: editTargetFb,
+            });
+            if (res.data?.success) {
+                toast.success('Updated scheduled post!');
+                setEditTarget(null);
+                await loadAll();
+            }
+        } catch (err: any) {
+            toast.error(err?.response?.data?.error || 'Could not update scheduled post.');
+        } finally {
+            setSavingEdit(false);
         }
     };
 
@@ -758,8 +1057,43 @@ export default function SocialAutoPost() {
                     className="hidden"
                 />
 
-                {/* Photo Picker / Carousel Preview */}
-                {photos.length === 0 ? (
+                {/* Mode Switcher: Single Carousel/Reel vs Everyday Bulk Queue */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 p-2 dark:border-slate-800 dark:bg-slate-900/60">
+                    <div className="grid w-full grid-cols-2 gap-1.5 sm:w-auto">
+                        <button
+                            type="button"
+                            onClick={() => switchComposeMode('SINGLE_POST')}
+                            className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                                composeMode === 'SINGLE_POST'
+                                    ? 'bg-slate-900 text-white shadow-sm dark:bg-white dark:text-slate-900'
+                                    : 'text-slate-600 hover:bg-white dark:text-slate-300'
+                            }`}
+                        >
+                            <Layers className="h-3.5 w-3.5" />
+                            <span>1 Post (Carousel / Reel)</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => switchComposeMode('DAILY_BATCH')}
+                            className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                                composeMode === 'DAILY_BATCH'
+                                    ? 'bg-emerald-600 text-white shadow-sm'
+                                    : 'text-slate-600 hover:bg-white dark:text-slate-300'
+                            }`}
+                        >
+                            <CalendarDays className="h-3.5 w-3.5" />
+                            <span>Everyday Queue (1 Photo/Day)</span>
+                        </button>
+                    </div>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {composeMode === 'DAILY_BATCH'
+                            ? 'Dump up to 30 photos — each schedules for its own day'
+                            : `Next auto slot: ${formatIstDateTime(nextOpenSlotIso)} IST`}
+                    </span>
+                </div>
+
+                {/* Photo Picker / Preview */}
+                {(composeMode === 'DAILY_BATCH' ? dailyDrafts.length === 0 : photos.length === 0) ? (
                     <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
@@ -770,12 +1104,261 @@ export default function SocialAutoPost() {
                             <Camera className="h-6 w-6" />
                         </div>
                         <div className="text-sm font-bold text-slate-900 dark:text-white">
-                            {processingPhotos ? 'Preparing photos...' : 'Tap to Pick Product Photos'}
+                            {processingPhotos
+                                ? 'Preparing photos...'
+                                : composeMode === 'DAILY_BATCH'
+                                  ? 'Tap to Dump Daily Product Photos (Up to 30)'
+                                  : 'Tap to Pick Product Photos'}
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400">
-                            Pick 1 photo or 2–10 color photos (automatically posted as a swipeable Carousel)
+                            {composeMode === 'DAILY_BATCH'
+                                ? 'Pick multiple photos at once — Day 1, Day 2, Day 3... with custom captions for each day'
+                                : 'Pick 1 photo or 2–10 color photos (automatically switches to Daily Series if you pick 11+)'}
                         </div>
                     </button>
+                ) : composeMode === 'DAILY_BATCH' ? (
+                    <div className="space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <span className="font-bold text-slate-800 dark:text-slate-200">
+                                    {dailyDrafts.length} Day{dailyDrafts.length === 1 ? '' : 's'} Ready
+                                </span>
+                                <label className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                                    <span>Start Day:</span>
+                                    <Input
+                                        type="date"
+                                        value={batchStartDateIst}
+                                        onChange={(e) => handleBatchStartDateChange(e.target.value)}
+                                        className="h-7 w-36 px-2 text-xs"
+                                    />
+                                </label>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={applyTagsToAllDailyDrafts}
+                                    className="h-7 px-2 text-[11px]"
+                                >
+                                    Apply Tags Below to All
+                                </Button>
+                                {config?.hasGeminiKey && (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        disabled={batchAiRunning}
+                                        onClick={runAiForAllDailyDrafts}
+                                        className="h-7 px-2 text-[11px] border-emerald-300 text-emerald-700"
+                                    >
+                                        <Wand2 className={`mr-1 h-3 w-3 ${batchAiRunning ? 'animate-pulse' : ''}`} />
+                                        {batchAiRunning ? 'Writing AI...' : 'AI Write All'}
+                                    </Button>
+                                )}
+                                {dailyDrafts.length < 30 && (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => fileInputRef.current?.click()}
+                                        disabled={processingPhotos}
+                                        className="h-7 px-2 text-[11px]"
+                                    >
+                                        + Add More
+                                    </Button>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+                            {dailyDrafts.map((draft, idx) => (
+                                <div
+                                    key={draft.id}
+                                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2 dark:border-slate-800 dark:bg-slate-900/40"
+                                >
+                                    <div className="flex items-start gap-3">
+                                        <div className="relative w-16 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                                            <img
+                                                src={draft.photo.dataUrl}
+                                                alt={`Day ${idx + 1}`}
+                                                className="aspect-[4/5] w-full object-cover"
+                                            />
+                                            <span className="absolute left-1 top-1 rounded bg-slate-900/80 px-1 py-0.5 text-[10px] font-bold text-white">
+                                                Day {idx + 1}
+                                            </span>
+                                        </div>
+
+                                        <div className="min-w-0 flex-1 space-y-2">
+                                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <Input
+                                                        type="date"
+                                                        value={draft.dateIst}
+                                                        onChange={(e) =>
+                                                            setDailyDrafts((prev) =>
+                                                                prev.map((d) =>
+                                                                    d.id === draft.id ? { ...d, dateIst: e.target.value } : d
+                                                                )
+                                                            )
+                                                        }
+                                                        className="h-7 w-36 px-2 text-xs bg-white"
+                                                    />
+                                                    <Input
+                                                        type="time"
+                                                        value={draft.timeIst}
+                                                        onChange={(e) =>
+                                                            setDailyDrafts((prev) =>
+                                                                prev.map((d) =>
+                                                                    d.id === draft.id ? { ...d, timeIst: e.target.value } : d
+                                                                )
+                                                            )
+                                                        }
+                                                        className="h-7 w-24 px-2 text-xs bg-white"
+                                                    />
+                                                </div>
+                                                <div className="flex items-center gap-1">
+                                                    <button
+                                                        type="button"
+                                                        disabled={idx === 0}
+                                                        onClick={() => moveDailyDraft(idx, -1)}
+                                                        className="rounded border bg-white p-1 text-slate-600 disabled:opacity-30"
+                                                        title="Move to earlier day"
+                                                    >
+                                                        <ChevronLeft className="h-3.5 w-3.5" />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={idx === dailyDrafts.length - 1}
+                                                        onClick={() => moveDailyDraft(idx, 1)}
+                                                        className="rounded border bg-white p-1 text-slate-600 disabled:opacity-30"
+                                                        title="Move to later day"
+                                                    >
+                                                        <ChevronRight className="h-3.5 w-3.5" />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => removeDailyDraft(draft.id)}
+                                                        className="rounded border bg-white p-1 text-red-600"
+                                                        title="Remove day"
+                                                    >
+                                                        <Trash2 className="h-3.5 w-3.5" />
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            <div className="grid grid-cols-2 gap-1.5">
+                                                <select
+                                                    value={draft.category}
+                                                    onChange={(e) => {
+                                                        const nextCat = e.target.value;
+                                                        setDailyDrafts((prev) =>
+                                                            prev.map((d) =>
+                                                                d.id === draft.id
+                                                                    ? {
+                                                                          ...d,
+                                                                          category: nextCat,
+                                                                          caption: generateSocialCaption(
+                                                                              { category: nextCat, fabric: d.fabric, sizes: d.sizes },
+                                                                              idx
+                                                                          ),
+                                                                      }
+                                                                    : d
+                                                            )
+                                                        );
+                                                    }}
+                                                    className="h-7 rounded-md border border-slate-200 bg-white px-2 text-xs"
+                                                >
+                                                    {SOCIAL_CATEGORIES.map((c) => (
+                                                        <option key={c} value={c}>{c}</option>
+                                                    ))}
+                                                </select>
+                                                <select
+                                                    value={SOCIAL_FABRICS.includes(draft.fabric as any) ? draft.fabric : 'Pure Cotton'}
+                                                    onChange={(e) => {
+                                                        const nextFab = e.target.value;
+                                                        setDailyDrafts((prev) =>
+                                                            prev.map((d) =>
+                                                                d.id === draft.id
+                                                                    ? {
+                                                                          ...d,
+                                                                          fabric: nextFab,
+                                                                          caption: generateSocialCaption(
+                                                                              { category: d.category, fabric: nextFab, sizes: d.sizes },
+                                                                              idx
+                                                                          ),
+                                                                      }
+                                                                    : d
+                                                            )
+                                                        );
+                                                    }}
+                                                    className="h-7 rounded-md border border-slate-200 bg-white px-2 text-xs"
+                                                >
+                                                    {SOCIAL_FABRICS.map((f) => (
+                                                        <option key={f} value={f}>{f}</option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-1">
+                                        <div className="flex items-center justify-between text-[11px]">
+                                            <span className="font-semibold text-slate-600 dark:text-slate-300">
+                                                Day {idx + 1} Caption
+                                            </span>
+                                            <div className="flex items-center gap-2">
+                                                {config?.hasGeminiKey && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={Boolean(draft.analyzingAi)}
+                                                        onClick={() => void runAiForSingleDraft(draft.id)}
+                                                        className="flex items-center gap-1 font-bold text-emerald-700 disabled:opacity-40"
+                                                    >
+                                                        <Wand2 className={`h-3 w-3 ${draft.analyzingAi ? 'animate-pulse' : ''}`} />
+                                                        {draft.analyzingAi ? 'Writing...' : 'AI Write'}
+                                                    </button>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setDailyDrafts((prev) =>
+                                                            prev.map((d) =>
+                                                                d.id === draft.id
+                                                                    ? {
+                                                                          ...d,
+                                                                          caption: generateSocialCaption(
+                                                                              { category: d.category, fabric: d.fabric, sizes: d.sizes },
+                                                                              Math.floor(Math.random() * 8)
+                                                                          ),
+                                                                      }
+                                                                    : d
+                                                            )
+                                                        )
+                                                    }
+                                                    className="flex items-center gap-1 font-semibold text-slate-600"
+                                                >
+                                                    <Shuffle className="h-3 w-3" /> Shuffle
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <textarea
+                                            rows={3}
+                                            value={draft.caption}
+                                            onChange={(e) =>
+                                                setDailyDrafts((prev) =>
+                                                    prev.map((d) =>
+                                                        d.id === draft.id ? { ...d, caption: e.target.value } : d
+                                                    )
+                                                )
+                                            }
+                                            className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                                        />
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
                 ) : (
                     <div className="space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -950,64 +1533,97 @@ export default function SocialAutoPost() {
                     </div>
                 </div>
 
-                {/* AI + Template Caption Preview */}
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/60">
-                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                                {aiHookStyle ? `AI Vision Caption (${aiHookStyle.replace('_', ' ')})` : 'Auto-Generated Caption'}
-                            </span>
+                {/* AI + Template Caption Preview (for Single / Carousel Mode) */}
+                {composeMode === 'SINGLE_POST' && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                                    {aiHookStyle ? `AI Vision Caption (${aiHookStyle.replace('_', ' ')})` : 'Auto-Generated Caption'}
+                                </span>
+                            </div>
+                            <div className="flex items-center gap-2.5">
+                                <button
+                                    type="button"
+                                    disabled={!photos.length || aiGenerating}
+                                    onClick={() => runAiVisionCaption(photos)}
+                                    className="flex items-center gap-1 rounded-md bg-emerald-600/10 px-2 py-0.5 text-xs font-bold text-emerald-700 disabled:opacity-40 dark:text-emerald-400"
+                                >
+                                    <Wand2 className={`h-3.5 w-3.5 ${aiGenerating ? 'animate-pulse' : ''}`} />
+                                    {aiGenerating ? 'Analyzing...' : 'AI Vision Write'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setCustomCaption(null);
+                                        setAiHookStyle(null);
+                                        setAiVisualSummary(null);
+                                        setCaptionSeed((s) => s + 1);
+                                    }}
+                                    className="flex items-center gap-1 text-xs font-semibold text-emerald-600"
+                                >
+                                    <Shuffle className="h-3.5 w-3.5" />
+                                    Shuffle
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowCaptionEditor((v) => !v)}
+                                    className="text-xs font-semibold text-slate-500"
+                                >
+                                    {showCaptionEditor ? 'Hide' : 'Edit'}
+                                </button>
+                            </div>
                         </div>
-                        <div className="flex items-center gap-2.5">
-                            <button
-                                type="button"
-                                disabled={!photos.length || aiGenerating}
-                                onClick={() => runAiVisionCaption(photos)}
-                                className="flex items-center gap-1 rounded-md bg-emerald-600/10 px-2 py-0.5 text-xs font-bold text-emerald-700 disabled:opacity-40 dark:text-emerald-400"
-                            >
-                                <Wand2 className={`h-3.5 w-3.5 ${aiGenerating ? 'animate-pulse' : ''}`} />
-                                {aiGenerating ? 'Analyzing...' : 'AI Vision Write'}
-                            </button>
+                        {aiVisualSummary && (
+                            <div className="mb-1.5 rounded-lg bg-white/80 px-2 py-1 text-[11px] text-slate-500 dark:bg-slate-950/60 dark:text-slate-400">
+                                AI saw: {aiVisualSummary}
+                            </div>
+                        )}
+                        {showCaptionEditor ? (
+                            <textarea
+                                rows={6}
+                                value={finalCaption}
+                                onChange={(e) => setCustomCaption(e.target.value)}
+                                className="w-full rounded-lg border border-slate-300 bg-white p-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                            />
+                        ) : (
+                            <p className="line-clamp-3 whitespace-pre-line text-xs text-slate-600 dark:text-slate-400">
+                                {finalCaption}
+                            </p>
+                        )}
+                    </div>
+                )}
+
+                {/* Optional Custom Date/Time Picker for Single / Carousel */}
+                {composeMode === 'SINGLE_POST' && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900/40">
+                        <span className="font-semibold text-slate-700 dark:text-slate-300">Schedule Day (IST):</span>
+                        <Input
+                            type="date"
+                            value={singleCustomDateIst}
+                            onChange={(e) => setSingleCustomDateIst(e.target.value)}
+                            className="h-7 w-36 bg-white px-2 text-xs"
+                        />
+                        <Input
+                            type="time"
+                            value={singleCustomTimeIst || postTimeIst || '18:30'}
+                            onChange={(e) => setSingleCustomTimeIst(e.target.value)}
+                            className="h-7 w-24 bg-white px-2 text-xs"
+                        />
+                        {singleCustomDateIst && (
                             <button
                                 type="button"
                                 onClick={() => {
-                                    setCustomCaption(null);
-                                    setAiHookStyle(null);
-                                    setAiVisualSummary(null);
-                                    setCaptionSeed((s) => s + 1);
+                                    setSingleCustomDateIst('');
+                                    setSingleCustomTimeIst('');
                                 }}
-                                className="flex items-center gap-1 text-xs font-semibold text-emerald-600"
+                                className="text-[11px] font-semibold text-emerald-700 hover:underline"
                             >
-                                <Shuffle className="h-3.5 w-3.5" />
-                                Shuffle
+                                Reset to Auto Next Day
                             </button>
-                            <button
-                                type="button"
-                                onClick={() => setShowCaptionEditor((v) => !v)}
-                                className="text-xs font-semibold text-slate-500"
-                            >
-                                {showCaptionEditor ? 'Hide' : 'Edit'}
-                            </button>
-                        </div>
+                        )}
                     </div>
-                    {aiVisualSummary && (
-                        <div className="mb-1.5 rounded-lg bg-white/80 px-2 py-1 text-[11px] text-slate-500 dark:bg-slate-950/60 dark:text-slate-400">
-                            AI saw: {aiVisualSummary}
-                        </div>
-                    )}
-                    {showCaptionEditor ? (
-                        <textarea
-                            rows={6}
-                            value={finalCaption}
-                            onChange={(e) => setCustomCaption(e.target.value)}
-                            className="w-full rounded-lg border border-slate-300 bg-white p-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
-                        />
-                    ) : (
-                        <p className="line-clamp-3 whitespace-pre-line text-xs text-slate-600 dark:text-slate-400">
-                            {finalCaption}
-                        </p>
-                    )}
-                </div>
+                )}
 
                 {/* Platform Switches + Action Buttons */}
                 <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
@@ -1031,29 +1647,48 @@ export default function SocialAutoPost() {
                     </label>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {composeMode === 'DAILY_BATCH' ? (
                     <Button
-                        onClick={() => handleSubmitPost(false)}
-                        disabled={submittingMode !== null || !photos.length}
-                        className="h-11 gap-2 bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700"
+                        onClick={() => void handleQueueDailyBatch()}
+                        disabled={submittingMode !== null || !dailyDrafts.length}
+                        className="h-11 w-full gap-2 bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700"
                     >
-                        <CalendarClock className="h-4 w-4" />
+                        <CalendarDays className="h-4 w-4" />
                         <span>
-                            {submittingMode === 'QUEUE'
-                                ? 'Scheduling...'
-                                : `Add to Daily Queue (${postTimeIst} IST)`}
+                            {submittingMode === 'BATCH'
+                                ? `Scheduling ${dailyDrafts.length} Daily Posts...`
+                                : `Queue All ${dailyDrafts.length} Daily Posts (1 Per Day)`}
                         </span>
                     </Button>
-                    <Button
-                        variant="outline"
-                        onClick={() => handleSubmitPost(true)}
-                        disabled={submittingMode !== null || !photos.length}
-                        className="h-11 gap-2 text-sm font-bold"
-                    >
-                        <Send className="h-4 w-4" />
-                        <span>{submittingMode === 'NOW' ? 'Posting Live...' : 'Post Now'}</span>
-                    </Button>
-                </div>
+                ) : (
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <Button
+                            onClick={() => handleSubmitPost(false)}
+                            disabled={submittingMode !== null || !photos.length}
+                            className="h-11 gap-2 bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700"
+                        >
+                            <CalendarClock className="h-4 w-4" />
+                            <span>
+                                {submittingMode === 'QUEUE'
+                                    ? 'Scheduling...'
+                                    : `Add to Queue (${formatIstDateTime(
+                                          singleCustomDateIst
+                                              ? istDateAndTimeToIso(singleCustomDateIst, singleCustomTimeIst || postTimeIst || '18:30')
+                                              : nextOpenSlotIso
+                                      )})`}
+                            </span>
+                        </Button>
+                        <Button
+                            variant="outline"
+                            onClick={() => handleSubmitPost(true)}
+                            disabled={submittingMode !== null || !photos.length}
+                            className="h-11 gap-2 text-sm font-bold"
+                        >
+                            <Send className="h-4 w-4" />
+                            <span>{submittingMode === 'NOW' ? 'Posting Live...' : 'Post Now'}</span>
+                        </Button>
+                    </div>
+                )}
             </Card>
 
             {/* AI Growth Strategist, Insights & Comment Manager */}
@@ -1281,17 +1916,33 @@ export default function SocialAutoPost() {
                                                 <span>Live on socials</span>
                                             </div>
                                         )}
+                                        {item.caption && (
+                                            <p className="line-clamp-2 whitespace-pre-line text-[11px] text-slate-600 dark:text-slate-400">
+                                                {item.caption}
+                                            </p>
+                                        )}
                                         <div className="flex flex-wrap gap-2 pt-1">
                                             {(item.status === 'QUEUED' || item.status === 'FAILED' || item.status === 'PARTIAL') && (
-                                                <Button
-                                                    variant="outline"
-                                                    size="sm"
-                                                    className="h-7 px-2.5 text-[11px]"
-                                                    disabled={publishingId === item.id}
-                                                    onClick={() => handlePublishNowExisting(item.id)}
-                                                >
-                                                    {publishingId === item.id ? 'Posting...' : 'Post Now'}
-                                                </Button>
+                                                <>
+                                                    <Button
+                                                        variant="outline"
+                                                        size="sm"
+                                                        className="h-7 px-2.5 text-[11px]"
+                                                        onClick={() => openEditQueueItem(item)}
+                                                    >
+                                                        <Pencil className="mr-1 h-3 w-3" />
+                                                        Edit Caption / Date
+                                                    </Button>
+                                                    <Button
+                                                        variant="outline"
+                                                        size="sm"
+                                                        className="h-7 px-2.5 text-[11px]"
+                                                        disabled={publishingId === item.id}
+                                                        onClick={() => handlePublishNowExisting(item.id)}
+                                                    >
+                                                        {publishingId === item.id ? 'Posting...' : 'Post Now'}
+                                                    </Button>
+                                                </>
                                             )}
                                             <Button
                                                 variant="ghost"
@@ -1310,6 +1961,98 @@ export default function SocialAutoPost() {
                     </div>
                 )}
             </div>
+
+            {/* Edit Caption & Schedule Modal */}
+            <Dialog open={Boolean(editTarget)} onOpenChange={(open) => !open && setEditTarget(null)}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Edit Scheduled Post</DialogTitle>
+                    </DialogHeader>
+                    <div className="space-y-3 text-xs">
+                        <div className="grid grid-cols-2 gap-2">
+                            <div>
+                                <label className="mb-1 block font-semibold text-slate-600">Date (IST)</label>
+                                <Input
+                                    type="date"
+                                    value={editDateIst}
+                                    onChange={(e) => setEditDateIst(e.target.value)}
+                                />
+                            </div>
+                            <div>
+                                <label className="mb-1 block font-semibold text-slate-600">Time (IST)</label>
+                                <Input
+                                    type="time"
+                                    value={editTimeIst}
+                                    onChange={(e) => setEditTimeIst(e.target.value)}
+                                />
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-4 font-semibold">
+                            <label className="flex items-center gap-1.5 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={editTargetIg}
+                                    onChange={(e) => setEditTargetIg(e.target.checked)}
+                                />
+                                <span>Instagram</span>
+                            </label>
+                            <label className="flex items-center gap-1.5 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={editTargetFb}
+                                    onChange={(e) => setEditTargetFb(e.target.checked)}
+                                />
+                                <span>Facebook</span>
+                            </label>
+                        </div>
+                        <div>
+                            <div className="mb-1 flex items-center justify-between">
+                                <label className="font-semibold text-slate-600">Caption</label>
+                                {editTarget && (
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setEditCaption(
+                                                generateSocialCaption(
+                                                    {
+                                                        category: editTarget.category,
+                                                        fabric: editTarget.fabric,
+                                                        sizes: editTarget.sizes
+                                                            ? editTarget.sizes.split(',').map((s) => s.trim())
+                                                            : [],
+                                                    },
+                                                    Math.floor(Math.random() * 8)
+                                                )
+                                            )
+                                        }
+                                        className="flex items-center gap-1 font-semibold text-emerald-700"
+                                    >
+                                        <Shuffle className="h-3 w-3" /> Shuffle Caption
+                                    </button>
+                                )}
+                            </div>
+                            <textarea
+                                rows={7}
+                                value={editCaption}
+                                onChange={(e) => setEditCaption(e.target.value)}
+                                className="w-full rounded-lg border border-slate-300 bg-white p-2.5 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                            />
+                        </div>
+                    </div>
+                    <DialogFooter>
+                        <Button variant="outline" onClick={() => setEditTarget(null)}>
+                            Cancel
+                        </Button>
+                        <Button
+                            onClick={() => void handleSaveQueueEdit()}
+                            disabled={savingEdit}
+                            className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                        >
+                            {savingEdit ? 'Saving...' : 'Save Changes'}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
 
             {/* In-App Confirmation Dialog (No native window.confirm) */}
             <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>

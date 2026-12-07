@@ -297,6 +297,111 @@ export function formatIstDateTime(iso: string): string {
     }
 }
 
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+export function toIstDateInputValue(isoOrDate: string | Date = new Date()): string {
+    const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
+    if (Number.isNaN(d.getTime())) return '';
+    return new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+export function toIstTimeInputValue(isoOrDate: string | Date = new Date()): string {
+    const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
+    if (Number.isNaN(d.getTime())) return '18:30';
+    return new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(11, 16);
+}
+
+export function istDateAndTimeToIso(dateStr: string, timeIst: string = '18:30'): string {
+    const dateMatch = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const timeMatch = String(timeIst || '18:30').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!dateMatch) {
+        return new Date().toISOString();
+    }
+    const year = Number(dateMatch[1]);
+    const month = Number(dateMatch[2]);
+    const day = Number(dateMatch[3]);
+    const hour = timeMatch ? Math.max(0, Math.min(23, Number(timeMatch[1]))) : 18;
+    const minute = timeMatch ? Math.max(0, Math.min(59, Number(timeMatch[2]))) : 30;
+    const utcMs = Date.UTC(year, month - 1, day, hour, minute, 0, 0) - IST_OFFSET_MS;
+    return new Date(utcMs).toISOString();
+}
+
+export function computeClientUpcomingSlots(
+    existingScheduledIsoList: string[],
+    postTimeIst: string = '18:30',
+    count: number = 1,
+    startDateIst?: string
+): string[] {
+    const timeMatch = String(postTimeIst || '18:30').trim().match(/^(\d{1,2}):(\d{2})$/);
+    const hour = timeMatch ? Math.max(0, Math.min(23, Number(timeMatch[1]))) : 18;
+    const minute = timeMatch ? Math.max(0, Math.min(59, Number(timeMatch[2]))) : 30;
+
+    const occupiedDays = new Set(
+        existingScheduledIsoList
+            .map((iso) => toIstDateInputValue(iso))
+            .filter(Boolean)
+    );
+
+    const now = new Date();
+    const minAnchorMs = startDateIst
+        ? new Date(istDateAndTimeToIso(startDateIst, `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`)).getTime() - 1
+        : now.getTime() + 120_000;
+
+    const istBase = new Date((startDateIst ? new Date(`${startDateIst}T00:00:00Z`).getTime() : now.getTime() + IST_OFFSET_MS));
+    const baseUtcMidnight = Date.UTC(istBase.getUTCFullYear(), istBase.getUTCMonth(), istBase.getUTCDate());
+
+    const slots: string[] = [];
+    for (let offsetDays = 0; offsetDays < 365 && slots.length < count; offsetDays++) {
+        const candidateMs =
+            baseUtcMidnight + offsetDays * 24 * 60 * 60 * 1000 + (hour * 60 + minute) * 60 * 1000 - IST_OFFSET_MS;
+        if (candidateMs <= minAnchorMs) continue;
+        const candidateIso = new Date(candidateMs).toISOString();
+        const dayKey = toIstDateInputValue(candidateIso);
+        if (!occupiedDays.has(dayKey)) {
+            occupiedDays.add(dayKey);
+            slots.push(candidateIso);
+        }
+    }
+    return slots;
+}
+
+export interface DailyPostDraftItem {
+    id: string;
+    photo: NormalizedSocialImage;
+    category: string;
+    fabric: string;
+    sizes: string[];
+    caption: string;
+    dateIst: string;
+    timeIst: string;
+    aiHookStyle?: string | null;
+    aiVisualSummary?: string | null;
+    analyzingAi?: boolean;
+}
+
+export function recalculateDailyDraftDates(
+    drafts: DailyPostDraftItem[],
+    occupiedScheduledIsos: string[],
+    defaultTimeIst: string = '18:30',
+    startDateIst?: string
+): DailyPostDraftItem[] {
+    if (!drafts.length) return drafts;
+    const upcomingSlots = computeClientUpcomingSlots(
+        occupiedScheduledIsos,
+        defaultTimeIst,
+        drafts.length,
+        startDateIst || undefined
+    );
+    return drafts.map((d, idx) => {
+        const slotIso = upcomingSlots[idx];
+        return {
+            ...d,
+            dateIst: slotIso ? toIstDateInputValue(slotIso) : d.dateIst,
+            timeIst: defaultTimeIst || d.timeIst || '18:30',
+        };
+    });
+}
+
 function uint8ArrayToBase64(bytes: Uint8Array): string {
     let binary = '';
     const chunkSize = 0x8000;
