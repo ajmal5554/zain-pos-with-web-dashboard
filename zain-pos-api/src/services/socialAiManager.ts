@@ -251,8 +251,8 @@ RULES:
 2. NEVER use generic repetitive openers like "Fresh off the rack" or "New Arrival at Zain Gents Palace".
 3. Choose a hookStyle from ["bold_drop","styling_tip","detail_spotlight","question_hook","lifestyle_vibe"], avoiding recent hooks: [${avoidHooks}].
 4. Include "Available Sizes: ${params.sizes || 'S, M, L, XL'}" clearly.
-5. End cleanly with a short call-to-action to DM or WhatsApp: https://wa.me/919037106449 and store line: Zain Gents Palace | Chirammal Tower, Raja Road, Nileshwar, plus 8-12 targeted Instagram hashtags (mixing Nileshwar/Kasaragod/Kerala menswear tags + garment/fabric tags).
-6. Keep total caption under 950 characters, well-spaced, crisp, natural, no excessive emojis (max 3-4).
+5. End cleanly with a short call-to-action to save/share or DM/WhatsApp: https://wa.me/919037106449 and store line: Zain Gents Palace | Chirammal Tower, Raja Road, Nileshwar, plus **4 to 5 focused high-discovery Instagram hashtags ONLY** (never exceed 5 hashtags). NEVER include brand vanity tags like #ZainGentsPalace or joined words nobody searches. Mix 1-2 regional Kerala/Malabar buyer tags (#KeralaMensWear, #KasaragodShopping, #KannurFashion, #NileshwarShopping), 2 specific garment/pattern tags (#MensShirts, #StripedShirt, #CheckedShirt, etc.), and 1 occasion/styling tag (#SmartCasualMen, #MensOutfitIdeas).
+6. Weave natural searchable phrases into the first two lines (e.g. "men's casual shirt", "cotton checks shirt"). Keep total caption under 950 characters, well-spaced, crisp, natural, no excessive emojis (max 3-4).
 
 ${topSummary ? `RECENT TOP PERFORMING POSTS TO LEARN FROM:\n${topSummary}\n` : ''}
 Return strict JSON with keys:

@@ -61,8 +61,71 @@ function toHashtag(text: string): string {
     return cleaned ? `#${cleaned}` : '';
 }
 
+const LOCAL_REACH_PAIRS: ReadonlyArray<[string, string]> = [
+    ['#KeralaMensWear', '#KasaragodShopping'],
+    ['#KeralaMensStyle', '#KannurFashion'],
+    ['#MensWearKerala', '#NileshwarShopping'],
+    ['#MalabarMensWear', '#KasaragodStyle'],
+    ['#MensFashionKerala', '#KannurMensWear'],
+];
+
+const CATEGORY_REACH_TAGS: Record<string, string[]> = {
+    Shirt: ['#MensShirts', '#CasualShirtsForMen', '#MensCasualShirt'],
+    'T-Shirt': ['#MensTShirts', '#CasualTeesMen', '#MensStreetwearIndia'],
+    Trouser: ['#MensTrousers', '#ChinosForMen', '#MensFormalWear'],
+    Jeans: ['#MensJeans', '#DenimForMen', '#CasualMensWear'],
+    Kurta: ['#MensKurtas', '#MensEthnicWear', '#FestiveWearMen'],
+    'Formal Set': ['#MensFormalWear', '#OfficeWearMen', '#ClassicMensStyle'],
+    'Casual Wear': ['#MensCasualWear', '#MensEverydayStyle', '#WeekendLookMen'],
+};
+
+const FABRIC_REACH_TAGS: Record<string, string[]> = {
+    'Pure Cotton': ['#CottonShirts', '#PureCottonWear', '#BreathableShirts'],
+    'Pure Linen': ['#PureLinen', '#LinenShirts', '#SummerShirtsMen'],
+    Satin: ['#SatinShirt', '#EveningWearMen', '#PartyWearMen'],
+    Denim: ['#DenimStyle', '#IndigoWear', '#RuggedMensWear'],
+    'Oxford Cotton': ['#OxfordShirt', '#SmartCasualShirt', '#MensButtonDown'],
+    'Cotton Blend': ['#DailyWearMen', '#EasyCareShirts', '#ComfortFitMen'],
+    Twill: ['#TwillShirt', '#TexturedShirt', '#WinterLayeringMen'],
+    Rayon: ['#BreezyWear', '#ResortWearMen', '#RelaxedFitShirt'],
+};
+
+const OCCASION_REACH_TAGS = [
+    '#SmartCasualMen',
+    '#MensOutfitIdeas',
+    '#WeekendLookMen',
+    '#MensStyleIndia',
+    '#MinimalMensWear',
+];
+
 /**
- * Builds varied, zero-typing social captions centered on Fabric & Sizes for Zain Gents Palace.
+ * Picks 5 focused, high-discovery hashtags (local Kerala/Malabar intent + garment + fabric + style)
+ * without zero-reach brand vanity tags.
+ */
+export function buildReachHashtags(input: SocialCaptionInput, variantSeed: number = 0): string[] {
+    const seed = Math.abs(Math.floor(variantSeed));
+    const category = (input.category || 'Shirt').trim();
+    const fabric = (input.fabric || 'Pure Cotton').trim();
+
+    const [localPrimary, localSecondary] = LOCAL_REACH_PAIRS[seed % LOCAL_REACH_PAIRS.length];
+    const catPool = CATEGORY_REACH_TAGS[category] || [toHashtag(`Mens${category}`) || '#MensWear'];
+    const fabPool = FABRIC_REACH_TAGS[fabric] || [toHashtag(fabric) || '#MensFashion'];
+
+    const catTag = catPool[seed % catPool.length];
+    const fabTag = fabPool[seed % fabPool.length];
+    const occasionTag = OCCASION_REACH_TAGS[(seed + 2) % OCCASION_REACH_TAGS.length];
+
+    const picked: string[] = [];
+    for (const tag of [localPrimary, localSecondary, catTag, fabTag, occasionTag]) {
+        if (tag && !picked.includes(tag)) {
+            picked.push(tag);
+        }
+    }
+    return picked.slice(0, 5);
+}
+
+/**
+ * Builds varied, engagement-focused social captions with searchable keywords and 5 targeted reach tags.
  */
 export function generateSocialCaption(input: SocialCaptionInput, variantSeed: number = 0): string {
     const category = (input.category || 'Shirt').trim();
@@ -76,42 +139,37 @@ export function generateSocialCaption(input: SocialCaptionInput, variantSeed: nu
         `Premium ${fabric.toLowerCase()} finish tailored for clean fit and everyday comfort.`;
 
     const openers = [
-        `Fresh off the rack — ${fabric} ${category} Collection.`,
-        `New Arrival at Zain Gents Palace: ${fabric} ${category}.`,
-        `Step into effortless style with our ${fabric} ${category}.`,
-        `Just landed in store — crisp ${fabric} ${category} pieces.`,
-        `Upgrade your wardrobe with timeless ${fabric} ${category}.`,
-        `Handpicked ${fabric} ${category} — tailored for a sharp silhouette.`,
-        `Elevate your everyday look in breathable ${fabric}.`,
-        `Now available in store: ${fabric} ${category} editions.`,
+        `Men's ${fabric} ${category} — clean silhouette built for daily comfort & sharp looks.`,
+        `Searching for crisp ${fabric} ${category} fits in Nileshwar & Kasaragod? This one stays sharp all day.`,
+        `Smart-casual upgrade: breathable ${fabric} ${category} crafted for Kerala weather.`,
+        `Clean, versatile ${fabric} ${category} — wear it buttoned up for work or relaxed on weekends.`,
+        `Everyday favorite in store now: ${fabric} ${category} with effortless drape and clean finish.`,
+        `Sharp proportions, soft ${fabric.toLowerCase()} feel — made to pair effortlessly with chinos or denim.`,
     ];
 
-    const idx = Math.abs(Math.floor(variantSeed)) % openers.length;
-    const lines: string[] = [openers[idx], ''];
+    const engagementCues = [
+        'Save this post for your next outfit pick or DM us with your size:',
+        'Would you style this for work or weekend outings? Message us on WhatsApp to check stock:',
+        'Send this to a friend who wears clean casuals, or WhatsApp us to reserve yours:',
+        'Check colour & size availability straight on WhatsApp:',
+    ];
+
+    const seed = Math.abs(Math.floor(variantSeed));
+    const lines: string[] = [openers[seed % openers.length], ''];
     lines.push(fabricBlurb);
     if (note) {
-        lines.push(`Style: ${note}`);
+        lines.push(`Style highlight: ${note}`);
     }
     lines.push(`Available Sizes: ${sizesLabel}`);
     lines.push('');
-    lines.push('DM us or message on WhatsApp to check color availability & reserve yours:');
+    lines.push(engagementCues[seed % engagementCues.length]);
     lines.push('https://wa.me/919037106449');
     lines.push('');
     lines.push('Zain Gents Palace | Chirammal Tower, Raja Road, Nileshwar');
 
-    const tags = [
-        '#ZainGentsPalace',
-        '#Nileshwar',
-        '#Kasaragod',
-        '#MensWear',
-        '#MensFashionIndia',
-        toHashtag(fabric),
-        toHashtag(`${fabric}${category}`),
-        toHashtag(category),
-    ].filter(Boolean);
-
+    const tags = buildReachHashtags(input, seed);
     lines.push('');
-    lines.push(Array.from(new Set(tags)).join(' '));
+    lines.push(tags.join(' '));
 
     return lines.join('\n');
 }

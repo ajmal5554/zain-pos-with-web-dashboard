@@ -59,7 +59,7 @@ const insightsMod = loadTsModule(
     commonStubs
 );
 
-test('generateSocialCaption highlights fabric and sizes without requiring price and rotates openers', () => {
+test('generateSocialCaption highlights fabric, engagement cues, and 5 focused reach hashtags without vanity brand tags', () => {
     const c1 = captionsMod.generateSocialCaption(
         { category: 'Shirt', fabric: 'Pure Linen', sizes: ['M', 'L', 'XL'] },
         0
@@ -69,11 +69,17 @@ test('generateSocialCaption highlights fabric and sizes without requiring price 
         1
     );
 
+    const tags1 = c1.match(/#[A-Za-z0-9_]+/g) || [];
+    const tags2 = c2.match(/#[A-Za-z0-9_]+/g) || [];
+
     assert.notEqual(c1, c2);
     assert.ok(c1.includes('Pure Linen'));
     assert.ok(c1.includes('Available Sizes: M, L, XL'));
     assert.ok(c1.includes('https://wa.me/919037106449'));
-    assert.ok(c1.includes('#PureLinen'));
+    assert.ok(!c1.includes('#ZainGentsPalace'));
+    assert.ok(tags1.length >= 4 && tags1.length <= 5);
+    assert.ok(tags2.length >= 4 && tags2.length <= 5);
+    assert.ok(tags1.some((t) => t === '#PureLinen' || t === '#LinenShirts' || t === '#SummerShirtsMen'));
     assert.ok(!c1.includes('₹'));
 });
 
@@ -243,8 +249,8 @@ test('draftOrClassifyComment handles fallback buying inquiries cleanly without G
     assert.ok(res.replyText.includes('wa.me/919037106449'));
 });
 
-test('testGeminiConnection uses gemini-3.8-flash and auto-discovers active Flash model if deprecated', async () => {
-    assert.equal(aiManagerMod.DEFAULT_GEMINI_MODEL, 'gemini-3.8-flash');
+test('testGeminiConnection uses gemini-2.5-flash and auto-discovers active Flash model if deprecated', async () => {
+    assert.equal(aiManagerMod.DEFAULT_GEMINI_MODEL, 'gemini-2.5-flash');
 
     const requestedUrls = [];
     const mockFetch = async (url) => {
@@ -281,7 +287,7 @@ test('testGeminiConnection uses gemini-3.8-flash and auto-discovers active Flash
     const res = await aiManagerMod.testGeminiConnection('AIzaTest', mockFetch);
     assert.equal(res.connected, true);
     assert.equal(res.model, 'gemini-3.9-flash');
-    assert.ok(requestedUrls[0].includes('models/gemini-3.8-flash:generateContent'));
+    assert.ok(requestedUrls[0].includes('models/gemini-2.5-flash:generateContent'));
 });
 
 test('fetchInstagramMediaMetrics & reconcileDeletedSocialPosts detect posts deleted on Instagram/Facebook', async () => {
