@@ -163,7 +163,7 @@ export function generateSocialCaption(input: SocialCaptionInput, variantSeed: nu
     lines.push(`Available Sizes: ${sizesLabel}`);
     lines.push('');
     lines.push(engagementCues[seed % engagementCues.length]);
-    lines.push('https://wa.me/919037106449');
+    lines.push('https://wa.me/917907814523');
     lines.push('');
     lines.push('Zain Gents Palace | Chirammal Tower, Raja Road, Nileshwar');
 

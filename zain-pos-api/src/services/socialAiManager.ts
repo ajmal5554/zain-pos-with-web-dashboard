@@ -56,6 +56,8 @@ const EXCLUDED_MODEL_KEYWORDS = [
     'embedding',
     'aqa',
     'bisect',
+    'omni',
+    'preview',
 ];
 
 async function discoverFlashModelCandidates(apiKey: string, fetcher: typeof fetch = fetch): Promise<string[]> {
@@ -121,6 +123,7 @@ async function callGeminiGenerate(
         return (
             res.status === 404 ||
             res.status === 400 ||
+            (res.status === 429 && msg.includes('limit: 0')) ||
             msg.includes('update your code') ||
             msg.includes('no longer available') ||
             msg.includes('deprecated') ||
@@ -251,7 +254,7 @@ RULES:
 2. NEVER use generic repetitive openers like "Fresh off the rack" or "New Arrival at Zain Gents Palace".
 3. Choose a hookStyle from ["bold_drop","styling_tip","detail_spotlight","question_hook","lifestyle_vibe"], avoiding recent hooks: [${avoidHooks}].
 4. Include "Available Sizes: ${params.sizes || 'S, M, L, XL'}" clearly.
-5. End cleanly with a short call-to-action to save/share or DM/WhatsApp: https://wa.me/919037106449 and store line: Zain Gents Palace | Chirammal Tower, Raja Road, Nileshwar, plus **4 to 5 focused high-discovery Instagram hashtags ONLY** (never exceed 5 hashtags). NEVER include brand vanity tags like #ZainGentsPalace or joined words nobody searches. Mix 1-2 regional Kerala/Malabar buyer tags (#KeralaMensWear, #KasaragodShopping, #KannurFashion, #NileshwarShopping), 2 specific garment/pattern tags (#MensShirts, #StripedShirt, #CheckedShirt, etc.), and 1 occasion/styling tag (#SmartCasualMen, #MensOutfitIdeas).
+5. End cleanly with a short call-to-action to save/share or DM/WhatsApp: https://wa.me/917907814523 and store line: Zain Gents Palace | Chirammal Tower, Raja Road, Nileshwar, plus **4 to 5 focused high-discovery Instagram hashtags ONLY** (never exceed 5 hashtags). NEVER include brand vanity tags like #ZainGentsPalace or joined words nobody searches. Mix 1-2 regional Kerala/Malabar buyer tags (#KeralaMensWear, #KasaragodShopping, #KannurFashion, #NileshwarShopping), 2 specific garment/pattern tags (#MensShirts, #StripedShirt, #CheckedShirt, etc.), and 1 occasion/styling tag (#SmartCasualMen, #MensOutfitIdeas).
 6. Weave natural searchable phrases into the first two lines (e.g. "men's casual shirt", "cotton checks shirt"). Keep total caption under 950 characters, well-spaced, crisp, natural, no excessive emojis (max 3-4).
 
 ${topSummary ? `RECENT TOP PERFORMING POSTS TO LEARN FROM:\n${topSummary}\n` : ''}
@@ -396,7 +399,7 @@ export async function draftOrClassifyComment(
             const prompt = `Classify this Instagram comment on a Zain Gents Palace post (${params.fabric} ${params.category}, Sizes: ${params.sizes || 'M, L, XL'}) and write a friendly reply under 160 characters.
 Comment by @${params.username || 'customer'}: "${text}"
 Rules:
-- For buying questions (price, size, color, delivery, location): category="BUYING_INQUIRY", tell them available sizes/store (Chirammal Tower, Nileshwar) and invite them to WhatsApp https://wa.me/919037106449 for instant price & booking. Do not invent prices.
+- For buying questions (price, size, color, delivery, location): category="BUYING_INQUIRY", tell them available sizes/store (Chirammal Tower, Nileshwar) and invite them to WhatsApp https://wa.me/917907814523 for instant price & booking. Do not invent prices.
 - For compliments/emojis: category="PRAISE", write a short warm thank-you inviting them to visit.
 - For spam/bots/rude comments: category="SPAM_OR_NEGATIVE", replyText="".
 Return JSON: {"category": "BUYING_INQUIRY | PRAISE | SPAM_OR_NEGATIVE", "replyText": "..."}`;
@@ -422,11 +425,11 @@ Return JSON: {"category": "BUYING_INQUIRY | PRAISE | SPAM_OR_NEGATIVE", "replyTe
     if (/(price|pp|cost|rate|size|xl|xxl|avail|delivery|location|where|shop|dm|book|color)/i.test(lower) || lower.includes('?')) {
         return {
             category: 'BUYING_INQUIRY',
-            replyText: `Hi! Available in ${params.sizes || 'regular sizes'} at Zain Gents Palace, Nileshwar. WhatsApp us for price & instant booking: https://wa.me/919037106449`,
+            replyText: `Hi! Available in ${params.sizes || 'regular sizes'} at Zain Gents Palace, Nileshwar. WhatsApp us for price & instant booking: https://wa.me/917907814523`,
         };
     }
     return {
         category: 'PRAISE',
-        replyText: 'Thank you so much! Visit Zain Gents Palace, Raja Road, Nileshwar or WhatsApp https://wa.me/919037106449 anytime.',
+        replyText: 'Thank you so much! Visit Zain Gents Palace, Raja Road, Nileshwar or WhatsApp https://wa.me/917907814523 anytime.',
     };
 }

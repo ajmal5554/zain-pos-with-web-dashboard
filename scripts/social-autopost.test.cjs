@@ -75,7 +75,7 @@ test('generateSocialCaption highlights fabric, engagement cues, and 5 focused re
     assert.notEqual(c1, c2);
     assert.ok(c1.includes('Pure Linen'));
     assert.ok(c1.includes('Available Sizes: M, L, XL'));
-    assert.ok(c1.includes('https://wa.me/919037106449'));
+    assert.ok(c1.includes('https://wa.me/917907814523'));
     assert.ok(!c1.includes('#ZainGentsPalace'));
     assert.ok(tags1.length >= 4 && tags1.length <= 5);
     assert.ok(tags2.length >= 4 && tags2.length <= 5);
@@ -246,7 +246,7 @@ test('draftOrClassifyComment handles fallback buying inquiries cleanly without G
         sizes: 'M, L, XL',
     });
     assert.equal(res.category, 'BUYING_INQUIRY');
-    assert.ok(res.replyText.includes('wa.me/919037106449'));
+    assert.ok(res.replyText.includes('wa.me/917907814523'));
 });
 
 test('testGeminiConnection uses gemini-2.5-flash and auto-discovers active Flash model if deprecated', async () => {
