@@ -345,7 +345,7 @@ function parseLogExplanation(log: AuditLog): ParsedLogInfo {
                 amount = afterTotal !== undefined ? String(afterTotal) : undefined;
                 
                 const delta = (afterTotal !== undefined && beforeTotal !== undefined) ? afterTotal - beforeTotal : 0;
-                const deltaStr = delta !== 0 ? ` (${delta > 0 ? '+' : '-'}₹${Math.abs(delta).toFixed(2)})` : '';
+                const deltaStr = delta !== 0 ? ` (${delta > 0 ? '+' : '-'}₹${fmtIn(Math.abs(delta))})` : '';
                 const itemsDeltaStr = parsedJson.itemChanges?.length
                     ? ` • ${parsedJson.itemChanges.map((c: any) => {
                         if (c.type === 'ADDED') return `+${c.name}${c.variant ? ` (${c.variant})` : ''} x${c.newQty || 1}`;
@@ -382,7 +382,7 @@ function parseLogExplanation(log: AuditLog): ParsedLogInfo {
                 const returnedSummary = (parsedJson.returnedItems || []).map((i: any) => `${i.name} x${i.qty}`).join(', ');
                 const replacementSummary = (parsedJson.replacementItems || []).map((i: any) => `${i.name} x${i.qty}`).join(', ');
                 const diffAmt = parsedJson.differenceAmount || 0;
-                const diffStr = diffAmt > 0 ? ` (+₹${diffAmt.toFixed(2)} paid)` : diffAmt < 0 ? ` (-₹${Math.abs(diffAmt).toFixed(2)} refunded)` : ' (Equal Value: ₹0.00)';
+                const diffStr = diffAmt > 0 ? ` (+₹${fmtIn(diffAmt)} paid)` : diffAmt < 0 ? ` (-₹${fmtIn(Math.abs(diffAmt))} refunded)` : ' (Equal Value: ₹0.00)';
 
                 narrative = `Item exchange processed by ${operator}: Returned ${returnedSummary || 'items'} (Bill #${parsedJson.originalBillNo || '?'}) for ${replacementSummary || 'items'}${parsedJson.replacementBillNo ? ` (Replacement Bill #${parsedJson.replacementBillNo})` : ''}${diffStr}.`;
             } else if (parsedJson.type === 'REFUND' || parsedJson.refundedItems) {
@@ -439,8 +439,8 @@ function parseLogExplanation(log: AuditLog): ParsedLogInfo {
                     let diffStr = '';
                     if (diffNum !== undefined) {
                         if (diffNum === 0) diffStr = ' (Exact match: ₹0.00 difference)';
-                        else if (diffNum > 0) diffStr = ` (+₹${diffNum.toFixed(2)} surplus)`;
-                        else diffStr = ` (-₹${Math.abs(diffNum).toFixed(2)} shortage)`;
+                        else if (diffNum > 0) diffStr = ` (+₹${fmtIn(diffNum)} surplus)`;
+                        else diffStr = ` (-₹${fmtIn(Math.abs(diffNum))} shortage)`;
                     }
 
                     cashDetails = {
@@ -599,7 +599,7 @@ function parseLogExplanation(log: AuditLog): ParsedLogInfo {
             }
 
             const diffStr = diffVal !== undefined
-                ? (diffVal > 0 ? ` (+₹${diffVal.toFixed(2)} paid)` : diffVal < 0 ? ` (-₹${Math.abs(diffVal).toFixed(2)} refunded)` : ' (Equal Value: ₹0.00)')
+                ? (diffVal > 0 ? ` (+₹${fmtIn(diffVal)} paid)` : diffVal < 0 ? ` (-₹${fmtIn(Math.abs(diffVal))} refunded)` : ' (Equal Value: ₹0.00)')
                 : '';
 
             narrative = replBillNo
@@ -649,7 +649,7 @@ function parseLogExplanation(log: AuditLog): ParsedLogInfo {
             };
 
             const delta = (newTotal !== undefined && oldTotal !== undefined) ? newTotal - oldTotal : 0;
-            const deltaStr = delta !== 0 ? ` (${delta > 0 ? '+' : '-'}₹${Math.abs(delta).toFixed(2)})` : '';
+            const deltaStr = delta !== 0 ? ` (${delta > 0 ? '+' : '-'}₹${fmtIn(Math.abs(delta))})` : '';
             const itemsStr = changesText ? ` • ${changesText}` : '';
             narrative = `Bill #${invoiceNo || ''} was modified by ${operator}: Total ₹${oldTotal?.toFixed(2) || '?'} → ₹${newTotal?.toFixed(2) || '?'}${deltaStr}${itemsStr}`;
         } else if (act === 'PAYMENT_UPDATE') {
@@ -714,6 +714,8 @@ function parseLogExplanation(log: AuditLog): ParsedLogInfo {
         diff
     };
 }
+
+const fmtIn = (n: number | undefined | null): string => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const ActivityPage: React.FC = () => {
     const [rawLogs, setRawLogs] = useState<AuditLog[]>([]);
@@ -1466,16 +1468,16 @@ export const ActivityPage: React.FC = () => {
                                                     {parsed.diff.totals.before.grandTotal !== undefined && parsed.diff.totals.after.grandTotal !== undefined && (
                                                         <tr>
                                                             <td className="py-2 font-semibold text-gray-700 dark:text-gray-300">Grand Total</td>
-                                                            <td className="py-2 text-gray-500 font-mono">₹{parsed.diff.totals.before.grandTotal.toFixed(2)}</td>
-                                                            <td className="py-2 font-bold text-gray-900 dark:text-white font-mono">₹{parsed.diff.totals.after.grandTotal.toFixed(2)}</td>
+                                                            <td className="py-2 text-gray-500 font-mono">₹{fmtIn(parsed.diff.totals.before.grandTotal)}</td>
+                                                            <td className="py-2 font-bold text-gray-900 dark:text-white font-mono">₹{fmtIn(parsed.diff.totals.after.grandTotal)}</td>
                                                             <td className="py-2 text-right font-semibold font-mono">
                                                                 {(() => {
                                                                     const diffVal = (parsed.diff.totals.after.grandTotal || 0) - (parsed.diff.totals.before.grandTotal || 0);
                                                                     if (diffVal === 0) return <span className="text-gray-400">₹0.00</span>;
                                                                     return diffVal > 0 ? (
-                                                                        <span className="text-emerald-600 font-bold">+₹{diffVal.toFixed(2)}</span>
+                                                                        <span className="text-emerald-600 font-bold">+₹{fmtIn(diffVal)}</span>
                                                                     ) : (
-                                                                        <span className="text-rose-600 font-bold">-₹{Math.abs(diffVal).toFixed(2)}</span>
+                                                                        <span className="text-rose-600 font-bold">-₹{fmtIn(Math.abs(diffVal))}</span>
                                                                     );
                                                                 })()}
                                                             </td>
@@ -1503,11 +1505,11 @@ export const ActivityPage: React.FC = () => {
                                                     ) && (
                                                         <tr>
                                                             <td className="py-2 text-gray-600 dark:text-gray-400">Discount Applied</td>
-                                                            <td className="py-2 text-gray-500 font-mono">₹{(parsed.diff.totals.before.discount || 0).toFixed(2)}</td>
-                                                            <td className="py-2 font-semibold text-amber-600 font-mono">₹{(parsed.diff.totals.after.discount || 0).toFixed(2)}</td>
+                                                            <td className="py-2 text-gray-500 font-mono">₹{fmtIn((parsed.diff.totals.before.discount || 0))}</td>
+                                                            <td className="py-2 font-semibold text-amber-600 font-mono">₹{fmtIn((parsed.diff.totals.after.discount || 0))}</td>
                                                             <td className="py-2 text-right text-amber-600 font-mono">
                                                                 {(parsed.diff.totals.after.discount || 0) > (parsed.diff.totals.before.discount || 0) ? '+' : ''}
-                                                                ₹{((parsed.diff.totals.after.discount || 0) - (parsed.diff.totals.before.discount || 0)).toFixed(2)}
+                                                                ₹{fmtIn(((parsed.diff.totals.after.discount || 0) - (parsed.diff.totals.before.discount || 0)))}
                                                             </td>
                                                         </tr>
                                                     )}
@@ -1548,7 +1550,7 @@ export const ActivityPage: React.FC = () => {
                                             <span className="font-bold text-indigo-600">{parsed.diff.payment.after.method}</span>
                                             {parsed.diff.payment.after.paidAmount && (
                                                 <span className="ml-auto font-mono font-semibold text-emerald-600 text-xs">
-                                                    Paid: ₹{parsed.diff.payment.after.paidAmount.toFixed(2)}
+                                                    Paid: ₹{fmtIn(parsed.diff.payment.after.paidAmount)}
                                                 </span>
                                             )}
                                         </div>
@@ -1631,7 +1633,7 @@ export const ActivityPage: React.FC = () => {
                                                         <span className="flex items-center gap-1">
                                                             <ArrowDownRight className="w-3.5 h-3.5" /> Items Returned by Customer
                                                         </span>
-                                                        <span className="font-mono">Total: ₹{(parsed.diff.returnedTotal || 0).toFixed(2)}</span>
+                                                        <span className="font-mono">Total: ₹{fmtIn((parsed.diff.returnedTotal || 0))}</span>
                                                     </div>
                                                     <div className="space-y-1">
                                                         {parsed.diff.returnedItems.map((item, idx) => (
@@ -1641,7 +1643,7 @@ export const ActivityPage: React.FC = () => {
                                                                     {item.variant && <span className="text-[10px] opacity-75 ml-1">({item.variant})</span>}
                                                                     <span className="ml-2 font-mono text-[11px] font-medium">x{item.qty}</span>
                                                                 </div>
-                                                                <span className="font-mono font-semibold">₹{(item.total || (item.rate || 0) * item.qty).toFixed(2)}</span>
+                                                                <span className="font-mono font-semibold">₹{fmtIn((item.total || (item.rate || 0) * item.qty))}</span>
                                                             </div>
                                                         ))}
                                                     </div>
@@ -1655,7 +1657,7 @@ export const ActivityPage: React.FC = () => {
                                                         <span className="flex items-center gap-1">
                                                             <ArrowUpRight className="w-3.5 h-3.5" /> New Items Given in Exchange
                                                         </span>
-                                                        <span className="font-mono">Total: ₹{(parsed.diff.replacementTotal || 0).toFixed(2)}</span>
+                                                        <span className="font-mono">Total: ₹{fmtIn((parsed.diff.replacementTotal || 0))}</span>
                                                     </div>
                                                     <div className="space-y-1">
                                                         {parsed.diff.replacementItems.map((item, idx) => (
@@ -1665,7 +1667,7 @@ export const ActivityPage: React.FC = () => {
                                                                     {item.variant && <span className="text-[10px] opacity-75 ml-1">({item.variant})</span>}
                                                                     <span className="ml-2 font-mono text-[11px] font-medium">x{item.qty}</span>
                                                                 </div>
-                                                                <span className="font-mono font-semibold">₹{(item.total || (item.rate || 0) * item.qty).toFixed(2)}</span>
+                                                                <span className="font-mono font-semibold">₹{fmtIn((item.total || (item.rate || 0) * item.qty))}</span>
                                                             </div>
                                                         ))}
                                                     </div>
@@ -1677,20 +1679,20 @@ export const ActivityPage: React.FC = () => {
                                                 <div className="p-2 rounded-lg bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border">
                                                     <span className="text-[10px] text-gray-500 block">Returned Credit</span>
                                                     <span className="font-mono font-semibold text-gray-700 dark:text-gray-300 text-xs">
-                                                        ₹{(parsed.diff.returnedTotal || 0).toFixed(2)}
+                                                        ₹{fmtIn((parsed.diff.returnedTotal || 0))}
                                                     </span>
                                                 </div>
                                                 <div className="p-2 rounded-lg bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border">
                                                     <span className="text-[10px] text-gray-500 block">New Goods Value</span>
                                                     <span className="font-mono font-semibold text-gray-700 dark:text-gray-300 text-xs">
-                                                        ₹{(parsed.diff.replacementTotal || 0).toFixed(2)}
+                                                        ₹{fmtIn((parsed.diff.replacementTotal || 0))}
                                                     </span>
                                                 </div>
                                                 <div className="p-2 rounded-lg bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border">
                                                     <span className="text-[10px] text-gray-500 block">Difference Settled</span>
                                                     <span className={`font-mono font-bold text-xs ${(parsed.diff.differenceAmount || 0) > 0 ? 'text-amber-600' : (parsed.diff.differenceAmount || 0) < 0 ? 'text-blue-600' : 'text-emerald-600'}`}>
-                                                        {(parsed.diff.differenceAmount || 0) > 0 ? `+₹${parsed.diff.differenceAmount?.toFixed(2)} (Customer Paid)` :
-                                                         (parsed.diff.differenceAmount || 0) < 0 ? `-₹${Math.abs(parsed.diff.differenceAmount || 0).toFixed(2)} (Refunded)` :
+                                                        {(parsed.diff.differenceAmount || 0) > 0 ? `+₹${fmtIn(parsed.diff.differenceAmount)} (Customer Paid)` :
+                                                         (parsed.diff.differenceAmount || 0) < 0 ? `-₹${fmtIn(Math.abs(parsed.diff.differenceAmount || 0))} (Refunded)` :
                                                          '₹0.00 (Equal Value)'}
                                                     </span>
                                                 </div>
@@ -1721,7 +1723,7 @@ export const ActivityPage: React.FC = () => {
                                                                 {item.variant && <span className="text-[10px] opacity-75 ml-1">({item.variant})</span>}
                                                                 <span className="ml-2 font-mono text-[11px] font-medium">x{item.qty}</span>
                                                             </div>
-                                                            <span className="font-mono font-semibold">₹{(item.amount || 0).toFixed(2)}</span>
+                                                            <span className="font-mono font-semibold">₹{fmtIn((item.amount || 0))}</span>
                                                         </div>
                                                     ))}
                                                 </div>
@@ -1729,7 +1731,7 @@ export const ActivityPage: React.FC = () => {
 
                                             <div className="flex items-center justify-between p-2 rounded-lg bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border text-xs">
                                                 <span className="text-gray-500">Total Refund Amount:</span>
-                                                <span className="font-mono font-bold text-rose-600 text-sm">₹{(parsed.diff.refundAmount || 0).toFixed(2)}</span>
+                                                <span className="font-mono font-bold text-rose-600 text-sm">₹{fmtIn((parsed.diff.refundAmount || 0))}</span>
                                             </div>
                                         </div>
                                     )}
@@ -1768,7 +1770,7 @@ export const ActivityPage: React.FC = () => {
                                                 <div className="p-2.5 rounded-lg bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border">
                                                     <span className="text-[10px] text-gray-400 block font-medium">Difference</span>
                                                     <span className={`font-mono font-bold ${(parsed.cashDetails.difference ?? 0) === 0 ? 'text-emerald-600' : (parsed.cashDetails.difference ?? 0) > 0 ? 'text-blue-600' : 'text-rose-600'}`}>
-                                                        {(parsed.cashDetails.difference ?? 0) === 0 ? '₹0.00 (Match)' : (parsed.cashDetails.difference ?? 0) > 0 ? `+₹${(parsed.cashDetails.difference ?? 0).toFixed(2)}` : `-₹${Math.abs(parsed.cashDetails.difference ?? 0).toFixed(2)}`}
+                                                        {(parsed.cashDetails.difference ?? 0) === 0 ? '₹0.00 (Match)' : (parsed.cashDetails.difference ?? 0) > 0 ? `+₹${fmtIn((parsed.cashDetails.difference ?? 0))}` : `-₹${fmtIn(Math.abs(parsed.cashDetails.difference ?? 0))}`}
                                                     </span>
                                                 </div>
                                             </div>

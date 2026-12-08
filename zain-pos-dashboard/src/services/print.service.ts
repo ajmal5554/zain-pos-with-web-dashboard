@@ -1,6 +1,9 @@
 import { format } from 'date-fns';
 import { generateQrSvg } from '@/lib/qrCode';
 
+const fmtIn = (n: number | undefined | null): string =>
+  Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
 export interface ReceiptBlock {
   id: string;
   type:
@@ -228,13 +231,13 @@ export function generateReceiptInnerHtml(
             <td style="text-align: left; padding: 4px 2px; font-weight: ${tableRowBold ? 'bold' : 'normal'}; vertical-align: top;">
               <div>${item.name}</div>
               ${showVariantInfo && item.variantInfo ? `<div style="font-size: 9px; color: #555; font-weight: ${tableRowBold ? 'bold' : 'normal'};">${item.variantInfo}</div>` : ''}
-              ${showRateSubline && qty > 1 ? `<div style="font-size: 9px; color: #555; font-weight: normal; margin-top: 1px;">${qty} @ ₹${rateVal.toFixed(2)}</div>` : ''}
+              ${showRateSubline && qty > 1 ? `<div style="font-size: 9px; color: #555; font-weight: normal; margin-top: 1px;">${qty} @ ₹${fmtIn(rateVal)}</div>` : ''}
             </td>
-            ${showMRP ? `<td style="text-align: right; padding: 4px 2px; font-weight: ${tableRowBold ? 'bold' : 'normal'}; vertical-align: top;">${Number(item.mrp || 0).toFixed(2)}</td>` : ''}
-            ${showRate ? `<td style="text-align: right; padding: 4px 2px; font-weight: ${tableRowBold ? 'bold' : 'normal'}; vertical-align: top;">${rateVal.toFixed(2)}</td>` : ''}
+            ${showMRP ? `<td style="text-align: right; padding: 4px 2px; font-weight: ${tableRowBold ? 'bold' : 'normal'}; vertical-align: top;">${fmtIn(item.mrp)}</td>` : ''}
+            ${showRate ? `<td style="text-align: right; padding: 4px 2px; font-weight: ${tableRowBold ? 'bold' : 'normal'}; vertical-align: top;">${fmtIn(rateVal)}</td>` : ''}
             <td style="text-align: center; padding: 4px 2px; font-weight: ${tableRowBold ? 'bold' : 'normal'}; vertical-align: top;">${qty}</td>
-            ${showItemDiscount ? `<td style="text-align: right; padding: 4px 2px; font-weight: ${tableRowBold ? 'bold' : 'normal'}; vertical-align: top;">${Number(item.discount || 0).toFixed(2)}</td>` : ''}
-            <td style="text-align: right; padding: 4px 2px; font-weight: ${tableRowBold ? 'bold' : 'normal'}; vertical-align: top;">${Number(item.total || 0).toFixed(2)}</td>
+            ${showItemDiscount ? `<td style="text-align: right; padding: 4px 2px; font-weight: ${tableRowBold ? 'bold' : 'normal'}; vertical-align: top;">${fmtIn(item.discount)}</td>` : ''}
+            <td style="text-align: right; padding: 4px 2px; font-weight: ${tableRowBold ? 'bold' : 'normal'}; vertical-align: top;">${fmtIn(item.total)}</td>
           </tr>
         `;
         }).join('');
@@ -291,35 +294,35 @@ export function generateReceiptInnerHtml(
           <div style="${styleStr}; font-size: 11px;">
             <table style="width: 100%; font-size: inherit;">
               <tr><td align="right">Total Items:</td><td align="right" width="80">${data.items.length}</td></tr>
-              <tr style="font-weight: bold;"><td align="right">Gross Subtotal (incl. GST):</td><td align="right" width="80">${(data.subtotal || 0).toFixed(2)}</td></tr>
-              <tr><td align="right">Discount:</td><td align="right" width="80">${data.discount.toFixed(2)}</td></tr>
+              <tr style="font-weight: bold;"><td align="right">Gross Subtotal (incl. GST):</td><td align="right" width="80">${fmtIn(data.subtotal)}</td></tr>
+              <tr><td align="right">Discount:</td><td align="right" width="80">${fmtIn(data.discount)}</td></tr>
               ${hasExchangeCredit ? `
-              <tr><td align="right" style="padding: 2px 0;">Less Exchange Credit:</td><td align="right" style="padding: 2px 0;">-${exchangeCredit.toFixed(2)}</td></tr>
-              <tr style="font-weight: bold;"><td align="right">Net Amt (incl. GST):</td><td align="right" width="80">${Math.max(0, netPaidToday).toFixed(2)}</td></tr>
+              <tr><td align="right" style="padding: 2px 0;">Less Exchange Credit:</td><td align="right" style="padding: 2px 0;">-${fmtIn(exchangeCredit)}</td></tr>
+              <tr style="font-weight: bold;"><td align="right">Net Amt (incl. GST):</td><td align="right" width="80">${fmtIn(Math.max(0, netPaidToday))}</td></tr>
               ` : ''}
-              <tr><td align="right">Taxable Amount (Excl. GST):</td><td align="right" width="80">${basicAmt.toFixed(2)}</td></tr>
-              <tr><td align="right">CGST @2.5%:</td><td align="right" width="80">${displayCgst.toFixed(2)}</td></tr>
-              <tr><td align="right">SGST @2.5%:</td><td align="right" width="80">${displaySgst.toFixed(2)}</td></tr>
+              <tr><td align="right">Taxable Amount (Excl. GST):</td><td align="right" width="80">${fmtIn(basicAmt)}</td></tr>
+              <tr><td align="right">CGST @2.5%:</td><td align="right" width="80">${fmtIn(displayCgst)}</td></tr>
+              <tr><td align="right">SGST @2.5%:</td><td align="right" width="80">${fmtIn(displaySgst)}</td></tr>
               <tr style="font-weight: bold; font-size: ${hasExchangeCredit ? '14' : '13'}px; border-top: 1px dashed #000;">
                 <td align="right" style="padding: 5px 0;">${hasExchangeCredit ? 'NET AMOUNT PAID:' : 'TOTAL:'}</td>
-                <td align="right" style="padding: 5px 0;">₹${hasExchangeCredit ? Math.max(0, netPaidToday).toFixed(2) : data.grandTotal.toFixed(2)}</td>
+                <td align="right" style="padding: 5px 0;">₹${hasExchangeCredit ? fmtIn(Math.max(0, netPaidToday)) : fmtIn(data.grandTotal)}</td>
               </tr>
               ${!hasExchangeCredit ? `
               ${printerConfig.showPaidLine
                 ? (data.payments && data.payments.length > 1
-                  ? data.payments.map(p => `<tr><td align="right">${p.paymentMode}:</td><td align="right">${p.amount.toFixed(2)}</td></tr>`).join('')
-                  : `<tr><td align="right" style="padding-top: 5px;">Paid (${data.paymentMethod}):</td><td align="right" style="padding-top: 5px;">${data.paidAmount?.toFixed(2) || '0.00'}</td></tr>`)
+                  ? data.payments.map(p => `<tr><td align="right">${p.paymentMode}:</td><td align="right">${fmtIn(p.amount)}</td></tr>`).join('')
+                  : `<tr><td align="right" style="padding-top: 5px;">Paid (${data.paymentMethod}):</td><td align="right" style="padding-top: 5px;">${fmtIn(data.paidAmount)}</td></tr>`)
                 : ''}
-              ${printerConfig.showChangeLine ? `<tr><td align="right">Change:</td><td align="right">${data.changeAmount?.toFixed(2) || '0.00'}</td></tr>` : ''}
+              ${printerConfig.showChangeLine ? `<tr><td align="right">Change:</td><td align="right">${fmtIn(data.changeAmount)}</td></tr>` : ''}
               ` : ''}
             </table>
             ${hasExchangeCredit ? `
             <div style="border-top: 1px dashed #000; margin-top: 5px; padding-top: 5px; font-size: 11px;">
               <div style="font-weight: bold; font-size: 10px; margin-bottom: 3px;">PAYMENT BREAKDOWN:</div>
               <table style="width: 100%; font-size: inherit;">
-                <tr><td>Exchange Credit:</td><td align="right">₹${exchangeCredit.toFixed(2)}</td></tr>
-                ${freshPayments.map(p => `<tr><td>${p.paymentMode}:</td><td align="right">₹${p.amount.toFixed(2)}</td></tr>`).join('')}
-                ${freshPayments.length === 0 && netPaidToday > 0 ? `<tr><td>${data.paymentMethod}:</td><td align="right">₹${netPaidToday.toFixed(2)}</td></tr>` : ''}
+                <tr><td>Exchange Credit:</td><td align="right">₹${fmtIn(exchangeCredit)}</td></tr>
+                ${freshPayments.map(p => `<tr><td>${p.paymentMode}:</td><td align="right">₹${fmtIn(p.amount)}</td></tr>`).join('')}
+                ${freshPayments.length === 0 && netPaidToday > 0 ? `<tr><td>${data.paymentMethod}:</td><td align="right">₹${fmtIn(netPaidToday)}</td></tr>` : ''}
                 ${netPaidToday <= 0 ? `<tr><td colspan="2" style="font-size: 10px;">No additional payment required</td></tr>` : ''}
               </table>
             </div>

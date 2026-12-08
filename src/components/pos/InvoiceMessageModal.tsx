@@ -3,6 +3,7 @@ import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { showToast } from '../ui/Toast';
 import { messagingService } from '../../services/messaging.service';
+import { formatIndianCurrency } from '../../lib/format';
 import type { InvoiceMessagePayload, MessageResult, MessagingConfig } from '../../types/messaging';
 import { db } from '../../lib/db';
 import { useAuthStore } from '../../store/authStore';
@@ -399,7 +400,7 @@ export const InvoiceMessageModal: React.FC<InvoiceMessageModalProps> = ({
                                     )}
                                 </div>
                                 <div className="text-xs text-gray-500 dark:text-gray-400">
-                                    Total Bill: <span className="font-bold text-gray-900 dark:text-white">₹{Number(sale.grandTotal).toFixed(2)}</span> ({sale.paymentMethod || 'CASH'})
+                                    Total Bill: <span className="font-bold text-gray-900 dark:text-white">{formatIndianCurrency(Number(sale.grandTotal))}</span> ({sale.paymentMethod || 'CASH'})
                                 </div>
                             </div>
                         </div>
@@ -599,14 +600,14 @@ export const InvoiceMessageModal: React.FC<InvoiceMessageModalProps> = ({
                         <div className="flex flex-wrap gap-4 pl-6 text-gray-700 dark:text-gray-300">
                             {appliedCredits && appliedCredits.length > 0 && (
                                 <div>
-                                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">Redeemed:</span> ₹
-                                    {appliedCredits.reduce((s, c) => s + c.amount, 0).toFixed(2)} ({appliedCredits.map(c => c.code).join(', ')})
+                                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">Redeemed:</span>{' '}
+                                    {formatIndianCurrency(appliedCredits.reduce((s, c) => s + c.amount, 0))} ({appliedCredits.map(c => c.code).join(', ')})
                                 </div>
                             )}
                             {effectiveActiveCredit > 0 && (
                                 <div>
-                                    <span className="font-semibold text-indigo-600 dark:text-indigo-400">Available Balance:</span> ₹
-                                    {effectiveActiveCredit.toFixed(2)}
+                                    <span className="font-semibold text-indigo-600 dark:text-indigo-400">Available Balance:</span>{' '}
+                                    {formatIndianCurrency(effectiveActiveCredit)}
                                     {effectiveCreditCodes.length > 0 && (
                                         <span className="text-gray-500"> (Code: {effectiveCreditCodes.join(', ')})</span>
                                     )}

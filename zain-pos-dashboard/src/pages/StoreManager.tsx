@@ -927,32 +927,40 @@ export default function StoreManagerPage() {
                             <label className="font-semibold block mb-1">Min Margin %</label>
                             <Input
                                 type="number"
-                                value={cfgForm.minGrossMarginPercent}
-                                onChange={(e) => setCfgForm((p) => ({ ...p, minGrossMarginPercent: Number(e.target.value) }))}
+                                placeholder="0"
+                                value={Number.isNaN(cfgForm.minGrossMarginPercent) ? '' : cfgForm.minGrossMarginPercent}
+                                onChange={(e) => setCfgForm((p) => ({ ...p, minGrossMarginPercent: e.target.value === '' ? NaN : Number(e.target.value) }))}
+                                onBlur={() => { if (Number.isNaN(cfgForm.minGrossMarginPercent)) setCfgForm((p) => ({ ...p, minGrossMarginPercent: 0 })); }}
                             />
                         </div>
                         <div>
                             <label className="font-semibold block mb-1">Dead Stock Days</label>
                             <Input
                                 type="number"
-                                value={cfgForm.deadStockDays}
-                                onChange={(e) => setCfgForm((p) => ({ ...p, deadStockDays: Number(e.target.value) }))}
+                                placeholder="0"
+                                value={Number.isNaN(cfgForm.deadStockDays) ? '' : cfgForm.deadStockDays}
+                                onChange={(e) => setCfgForm((p) => ({ ...p, deadStockDays: e.target.value === '' ? NaN : Number(e.target.value) }))}
+                                onBlur={() => { if (Number.isNaN(cfgForm.deadStockDays)) setCfgForm((p) => ({ ...p, deadStockDays: 0 })); }}
                             />
                         </div>
                         <div>
                             <label className="font-semibold block mb-1">Lead Time (Days)</label>
                             <Input
                                 type="number"
-                                value={cfgForm.leadTimeDays}
-                                onChange={(e) => setCfgForm((p) => ({ ...p, leadTimeDays: Number(e.target.value) }))}
+                                placeholder="0"
+                                value={Number.isNaN(cfgForm.leadTimeDays) ? '' : cfgForm.leadTimeDays}
+                                onChange={(e) => setCfgForm((p) => ({ ...p, leadTimeDays: e.target.value === '' ? NaN : Number(e.target.value) }))}
+                                onBlur={() => { if (Number.isNaN(cfgForm.leadTimeDays)) setCfgForm((p) => ({ ...p, leadTimeDays: 0 })); }}
                             />
                         </div>
                         <div>
                             <label className="font-semibold block mb-1">Buffer (Days)</label>
                             <Input
                                 type="number"
-                                value={cfgForm.bufferDays}
-                                onChange={(e) => setCfgForm((p) => ({ ...p, bufferDays: Number(e.target.value) }))}
+                                placeholder="1"
+                                value={Number.isNaN(cfgForm.bufferDays) ? '' : cfgForm.bufferDays}
+                                onChange={(e) => setCfgForm((p) => ({ ...p, bufferDays: e.target.value === '' ? NaN : Number(e.target.value) }))}
+                                onBlur={() => { if (Number.isNaN(cfgForm.bufferDays)) setCfgForm((p) => ({ ...p, bufferDays: 1 })); }}
                             />
                         </div>
                         <div className="col-span-2">

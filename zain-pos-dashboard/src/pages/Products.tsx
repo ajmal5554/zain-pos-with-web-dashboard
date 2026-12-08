@@ -629,8 +629,10 @@ export default function ProductsPage() {
                                                     className="h-8 text-xs"
                                                     type="number"
                                                     min={0}
-                                                    value={variant.sellingPrice}
-                                                    onChange={(e) => updateVariant(index, { sellingPrice: Number(e.target.value) })}
+                                                    placeholder="0"
+                                                    value={Number.isNaN(variant.sellingPrice) ? '' : variant.sellingPrice}
+                                                    onChange={(e) => updateVariant(index, { sellingPrice: e.target.value === '' ? NaN : Number(e.target.value) })}
+                                                    onBlur={() => { if (Number.isNaN(variant.sellingPrice)) updateVariant(index, { sellingPrice: 0 }); }}
                                                 />
                                             </div>
                                             <div className="space-y-1">
@@ -639,8 +641,10 @@ export default function ProductsPage() {
                                                     className="h-8 text-xs"
                                                     type="number"
                                                     min={0}
-                                                    value={variant.mrp}
-                                                    onChange={(e) => updateVariant(index, { mrp: Number(e.target.value) })}
+                                                    placeholder="0"
+                                                    value={Number.isNaN(variant.mrp) ? '' : variant.mrp}
+                                                    onChange={(e) => updateVariant(index, { mrp: e.target.value === '' ? NaN : Number(e.target.value) })}
+                                                    onBlur={() => { if (Number.isNaN(variant.mrp)) updateVariant(index, { mrp: 0 }); }}
                                                 />
                                             </div>
                                             <div className="space-y-1">
@@ -649,8 +653,10 @@ export default function ProductsPage() {
                                                     className="h-8 text-xs"
                                                     type="number"
                                                     min={0}
-                                                    value={variant.stock}
-                                                    onChange={(e) => updateVariant(index, { stock: Number(e.target.value) })}
+                                                    placeholder="0"
+                                                    value={Number.isNaN(variant.stock) ? '' : variant.stock}
+                                                    onChange={(e) => updateVariant(index, { stock: e.target.value === '' ? NaN : Number(e.target.value) })}
+                                                    onBlur={() => { if (Number.isNaN(variant.stock)) updateVariant(index, { stock: 0 }); }}
                                                 />
                                             </div>
                                             <div className="space-y-1">
@@ -659,8 +665,10 @@ export default function ProductsPage() {
                                                     className="h-8 text-xs"
                                                     type="number"
                                                     min={0}
-                                                    value={variant.minStock}
-                                                    onChange={(e) => updateVariant(index, { minStock: Number(e.target.value) })}
+                                                    placeholder="0"
+                                                    value={Number.isNaN(variant.minStock) ? '' : variant.minStock}
+                                                    onChange={(e) => updateVariant(index, { minStock: e.target.value === '' ? NaN : Number(e.target.value) })}
+                                                    onBlur={() => { if (Number.isNaN(variant.minStock)) updateVariant(index, { minStock: 0 }); }}
                                                 />
                                             </div>
                                         </div>

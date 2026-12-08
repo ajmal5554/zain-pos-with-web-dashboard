@@ -184,7 +184,7 @@ export const DiscountSimulatorModal: React.FC<DiscountSimulatorModalProps> = ({
                             )}
                             <div className="space-y-1 text-sm">
                                 <p className="font-semibold">
-                                    New Price: ₹{newSellingRupees} (down from ₹{currentSellingRupees}) · Unlocks ₹
+                                    New Price: ₹{newSellingRupees.toLocaleString('en-IN')} (down from ₹{currentSellingRupees.toLocaleString('en-IN')}) · Unlocks ₹
                                     {cashUnlockRupees.toLocaleString('en-IN')} cash across {plan.stock} pcs
                                 </p>
                                 <p className="text-xs opacity-90">{sim.message}</p>
@@ -222,7 +222,7 @@ export const DiscountSimulatorModal: React.FC<DiscountSimulatorModalProps> = ({
                                 disabled={!canSubmit || newSellingRupees === currentSellingRupees}
                                 onClick={() => setConfirmOpen(true)}
                             >
-                                Apply ₹{newSellingRupees} Price
+                                Apply ₹{newSellingRupees.toLocaleString('en-IN')} Price
                             </Button>
                         </div>
                     </div>
@@ -236,8 +236,8 @@ export const DiscountSimulatorModal: React.FC<DiscountSimulatorModalProps> = ({
                 loading={saving}
                 variant={sim.safe ? 'primary' : 'warning'}
                 title="Confirm New Selling Price"
-                message={`Update selling price of "${plan.name}${plan.size ? ` (${plan.size})` : ''}" from ₹${currentSellingRupees} to ₹${newSellingRupees} (${discountPct}% off)?\n\nThis immediately applies at the billing counter and logs an audit record.`}
-                confirmText={`Confirm ₹${newSellingRupees}`}
+                message={`Update selling price of "${plan.name}${plan.size ? ` (${plan.size})` : ''}" from ₹${currentSellingRupees.toLocaleString('en-IN')} to ₹${newSellingRupees.toLocaleString('en-IN')} (${discountPct}% off)?\n\nThis immediately applies at the billing counter and logs an audit record.`}
+                confirmText={`Confirm ₹${newSellingRupees.toLocaleString('en-IN')}`}
             />
         </>
     );

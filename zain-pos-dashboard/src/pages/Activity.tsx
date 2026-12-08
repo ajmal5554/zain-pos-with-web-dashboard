@@ -316,7 +316,7 @@ function parseLogExplanation(log: AuditLog): ParsedLogInfo {
                 amount = afterTotal !== undefined ? String(afterTotal) : undefined;
                 
                 const delta = (afterTotal !== undefined && beforeTotal !== undefined) ? afterTotal - beforeTotal : 0;
-                const deltaStr = delta !== 0 ? ` (${delta > 0 ? '+' : '-'}₹${Math.abs(delta).toFixed(2)})` : '';
+                const deltaStr = delta !== 0 ? ` (${delta > 0 ? '+' : '-'}₹${fmtIn(Math.abs(delta))})` : '';
                 const itemsDeltaStr = parsedJson.itemChanges?.length
                     ? ` • ${parsedJson.itemChanges.map((c: any) => {
                         if (c.type === 'ADDED') return `+${c.name}${c.variant ? ` (${c.variant})` : ''} x${c.newQty || 1}`;
@@ -343,7 +343,7 @@ function parseLogExplanation(log: AuditLog): ParsedLogInfo {
                 const returnedSummary = (parsedJson.returnedItems || []).map((i: any) => `${i.name} x${i.qty}`).join(', ');
                 const replacementSummary = (parsedJson.replacementItems || []).map((i: any) => `${i.name} x${i.qty}`).join(', ');
                 const diffAmt = parsedJson.differenceAmount || 0;
-                const diffStr = diffAmt > 0 ? ` (+₹${diffAmt.toFixed(2)} paid)` : diffAmt < 0 ? ` (+₹${Math.abs(diffAmt).toFixed(2)} Store Credit Issued)` : ' (Equal Value: ₹0.00)';
+                const diffStr = diffAmt > 0 ? ` (+₹${fmtIn(diffAmt)} paid)` : diffAmt < 0 ? ` (+₹${fmtIn(Math.abs(diffAmt))} Store Credit Issued)` : ' (Equal Value: ₹0.00)';
 
                 narrative = `Item exchange processed by ${operator}: Returned ${returnedSummary || 'items'} (Bill #${parsedJson.originalBillNo || '?'}) for ${replacementSummary || 'items'}${parsedJson.replacementBillNo ? ` (Replacement Bill #${parsedJson.replacementBillNo})` : ''}${diffStr}.`;
             } else if (parsedJson.type === 'REFUND' || parsedJson.refundedItems) {
@@ -396,7 +396,7 @@ function parseLogExplanation(log: AuditLog): ParsedLogInfo {
             }
 
             const diffStr = diffVal !== undefined
-                ? (diffVal > 0 ? ` (+₹${diffVal.toFixed(2)} paid)` : diffVal < 0 ? ` (-₹${Math.abs(diffVal).toFixed(2)} refunded)` : ' (Equal Value: ₹0.00)')
+                ? (diffVal > 0 ? ` (+₹${fmtIn(diffVal)} paid)` : diffVal < 0 ? ` (-₹${fmtIn(Math.abs(diffVal))} refunded)` : ' (Equal Value: ₹0.00)')
                 : '';
 
             narrative = replBillNo
@@ -446,7 +446,7 @@ function parseLogExplanation(log: AuditLog): ParsedLogInfo {
             };
 
             const delta = (newTotal !== undefined && oldTotal !== undefined) ? newTotal - oldTotal : 0;
-            const deltaStr = delta !== 0 ? ` (${delta > 0 ? '+' : '-'}₹${Math.abs(delta).toFixed(2)})` : '';
+            const deltaStr = delta !== 0 ? ` (${delta > 0 ? '+' : '-'}₹${fmtIn(Math.abs(delta))})` : '';
             const itemsStr = changesText ? ` • ${changesText}` : '';
             narrative = `Bill #${invoiceNo || ''} was modified by ${operator}: Total ₹${oldTotal?.toFixed(2) || '?'} → ₹${newTotal?.toFixed(2) || '?'}${deltaStr}${itemsStr}`;
         } else if (act === 'PAYMENT_UPDATE') {
@@ -515,6 +515,8 @@ function parseLogExplanation(log: AuditLog): ParsedLogInfo {
         diff
     };
 }
+
+const fmtIn = (n: number | undefined | null): string => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function ActivityPage() {
     const [rawLogs, setRawLogs] = useState<AuditLog[]>([]);
@@ -1293,13 +1295,13 @@ export default function ActivityPage() {
                                                         {parsed.diff.totals.before.grandTotal !== undefined && parsed.diff.totals.after.grandTotal !== undefined && (
                                                             <tr className="font-medium bg-slate-50/50 dark:bg-slate-900/30">
                                                                 <td className="py-2 px-3 text-slate-800 dark:text-slate-200 font-semibold">Grand Total</td>
-                                                                <td className="py-2 px-3 text-slate-500 font-mono">₹{parsed.diff.totals.before.grandTotal.toFixed(2)}</td>
-                                                                <td className="py-2 px-3 font-bold text-indigo-600 font-mono">₹{parsed.diff.totals.after.grandTotal.toFixed(2)}</td>
+                                                                <td className="py-2 px-3 text-slate-500 font-mono">₹{fmtIn(parsed.diff.totals.before.grandTotal)}</td>
+                                                                <td className="py-2 px-3 font-bold text-indigo-600 font-mono">₹{fmtIn(parsed.diff.totals.after.grandTotal)}</td>
                                                                 <td className="py-2 px-3 text-right font-mono font-semibold">
                                                                     {parsed.diff.totals.after.grandTotal !== parsed.diff.totals.before.grandTotal ? (
                                                                         <span className={parsed.diff.totals.after.grandTotal > parsed.diff.totals.before.grandTotal ? 'text-emerald-600' : 'text-rose-600'}>
                                                                             {parsed.diff.totals.after.grandTotal > parsed.diff.totals.before.grandTotal ? '+' : ''}
-                                                                            ₹{(parsed.diff.totals.after.grandTotal - parsed.diff.totals.before.grandTotal).toFixed(2)}
+                                                                            ₹{fmtIn((parsed.diff.totals.after.grandTotal - parsed.diff.totals.before.grandTotal))}
                                                                         </span>
                                                                     ) : (
                                                                         <span className="text-slate-400">No change</span>
@@ -1310,22 +1312,22 @@ export default function ActivityPage() {
                                                         {parsed.diff.totals.before.subtotal !== undefined && parsed.diff.totals.after.subtotal !== undefined && (
                                                             <tr>
                                                                 <td className="py-1.5 px-3 text-slate-600 dark:text-slate-400">Subtotal</td>
-                                                                <td className="py-1.5 px-3 text-slate-500 font-mono">₹{parsed.diff.totals.before.subtotal.toFixed(2)}</td>
-                                                                <td className="py-1.5 px-3 text-slate-700 dark:text-slate-300 font-mono">₹{parsed.diff.totals.after.subtotal.toFixed(2)}</td>
+                                                                <td className="py-1.5 px-3 text-slate-500 font-mono">₹{fmtIn(parsed.diff.totals.before.subtotal)}</td>
+                                                                <td className="py-1.5 px-3 text-slate-700 dark:text-slate-300 font-mono">₹{fmtIn(parsed.diff.totals.after.subtotal)}</td>
                                                                 <td className="py-1.5 px-3 text-right text-slate-500 font-mono">
                                                                     {parsed.diff.totals.after.subtotal > parsed.diff.totals.before.subtotal ? '+' : ''}
-                                                                    ₹{(parsed.diff.totals.after.subtotal - parsed.diff.totals.before.subtotal).toFixed(2)}
+                                                                    ₹{fmtIn((parsed.diff.totals.after.subtotal - parsed.diff.totals.before.subtotal))}
                                                                 </td>
                                                             </tr>
                                                         )}
                                                         {(parsed.diff.totals.before.discount !== undefined || parsed.diff.totals.after.discount !== undefined) && (
                                                             <tr>
                                                                 <td className="py-1.5 px-3 text-slate-600 dark:text-slate-400">Discount Applied</td>
-                                                                <td className="py-1.5 px-3 text-slate-500 font-mono">₹{(parsed.diff.totals.before.discount || 0).toFixed(2)}</td>
-                                                                <td className="py-1.5 px-3 font-semibold text-amber-600 font-mono">₹{(parsed.diff.totals.after.discount || 0).toFixed(2)}</td>
+                                                                <td className="py-1.5 px-3 text-slate-500 font-mono">₹{fmtIn((parsed.diff.totals.before.discount || 0))}</td>
+                                                                <td className="py-1.5 px-3 font-semibold text-amber-600 font-mono">₹{fmtIn((parsed.diff.totals.after.discount || 0))}</td>
                                                                 <td className="py-1.5 px-3 text-right text-amber-600 font-mono">
                                                                     {(parsed.diff.totals.after.discount || 0) > (parsed.diff.totals.before.discount || 0) ? '+' : ''}
-                                                                    ₹{((parsed.diff.totals.after.discount || 0) - (parsed.diff.totals.before.discount || 0)).toFixed(2)}
+                                                                    ₹{fmtIn(((parsed.diff.totals.after.discount || 0) - (parsed.diff.totals.before.discount || 0)))}
                                                                 </td>
                                                             </tr>
                                                         )}
@@ -1354,7 +1356,7 @@ export default function ActivityPage() {
                                                 <span className="font-bold text-indigo-600">{parsed.diff.payment.after.method}</span>
                                                 {parsed.diff.payment.after.paidAmount && (
                                                     <span className="ml-auto font-mono font-semibold text-emerald-600 text-xs">
-                                                        Paid: ₹{parsed.diff.payment.after.paidAmount.toFixed(2)}
+                                                        Paid: ₹{fmtIn(parsed.diff.payment.after.paidAmount)}
                                                     </span>
                                                 )}
                                             </div>
@@ -1437,7 +1439,7 @@ export default function ActivityPage() {
                                                             <span className="flex items-center gap-1">
                                                                 <ArrowDownRight className="w-3.5 h-3.5" /> Items Returned by Customer
                                                             </span>
-                                                            <span className="font-mono">Total: ₹{(parsed.diff.returnedTotal || 0).toFixed(2)}</span>
+                                                            <span className="font-mono">Total: ₹{fmtIn((parsed.diff.returnedTotal || 0))}</span>
                                                         </div>
                                                         <div className="space-y-1">
                                                             {parsed.diff.returnedItems.map((item, idx) => (
@@ -1447,7 +1449,7 @@ export default function ActivityPage() {
                                                                         {item.variant && <span className="text-[10px] opacity-75 ml-1">({item.variant})</span>}
                                                                         <span className="ml-2 font-mono text-[11px] font-medium">x{item.qty}</span>
                                                                     </div>
-                                                                    <span className="font-mono font-semibold">₹{(item.total || (item.rate || 0) * item.qty).toFixed(2)}</span>
+                                                                    <span className="font-mono font-semibold">₹{fmtIn((item.total || (item.rate || 0) * item.qty))}</span>
                                                                 </div>
                                                             ))}
                                                         </div>
@@ -1461,7 +1463,7 @@ export default function ActivityPage() {
                                                             <span className="flex items-center gap-1">
                                                                 <ArrowUpRight className="w-3.5 h-3.5" /> New Items Given in Exchange
                                                             </span>
-                                                            <span className="font-mono">Total: ₹{(parsed.diff.replacementTotal || 0).toFixed(2)}</span>
+                                                            <span className="font-mono">Total: ₹{fmtIn((parsed.diff.replacementTotal || 0))}</span>
                                                         </div>
                                                         <div className="space-y-1">
                                                             {parsed.diff.replacementItems.map((item, idx) => (
@@ -1471,7 +1473,7 @@ export default function ActivityPage() {
                                                                         {item.variant && <span className="text-[10px] opacity-75 ml-1">({item.variant})</span>}
                                                                         <span className="ml-2 font-mono text-[11px] font-medium">x{item.qty}</span>
                                                                     </div>
-                                                                    <span className="font-mono font-semibold">₹{(item.total || (item.rate || 0) * item.qty).toFixed(2)}</span>
+                                                                    <span className="font-mono font-semibold">₹{fmtIn((item.total || (item.rate || 0) * item.qty))}</span>
                                                                 </div>
                                                             ))}
                                                         </div>
@@ -1483,20 +1485,20 @@ export default function ActivityPage() {
                                                     <div className="p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                                                         <span className="text-[10px] text-muted-foreground block">Returned Credit</span>
                                                         <span className="font-mono font-semibold text-slate-700 dark:text-slate-300 text-xs">
-                                                            ₹{(parsed.diff.returnedTotal || 0).toFixed(2)}
+                                                            ₹{fmtIn((parsed.diff.returnedTotal || 0))}
                                                         </span>
                                                     </div>
                                                     <div className="p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                                                         <span className="text-[10px] text-muted-foreground block">New Goods Value</span>
                                                         <span className="font-mono font-semibold text-slate-700 dark:text-slate-300 text-xs">
-                                                            ₹{(parsed.diff.replacementTotal || 0).toFixed(2)}
+                                                            ₹{fmtIn((parsed.diff.replacementTotal || 0))}
                                                         </span>
                                                     </div>
                                                     <div className="p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                                                         <span className="text-[10px] text-muted-foreground block">Difference Settled</span>
                                                         <span className={`font-mono font-bold text-xs ${(parsed.diff.differenceAmount || 0) > 0 ? 'text-amber-600' : (parsed.diff.differenceAmount || 0) < 0 ? 'text-blue-600' : 'text-emerald-600'}`}>
-                                                            {(parsed.diff.differenceAmount || 0) > 0 ? `+₹${parsed.diff.differenceAmount?.toFixed(2)} (Customer Paid)` :
-                                                             (parsed.diff.differenceAmount || 0) < 0 ? `+₹${Math.abs(parsed.diff.differenceAmount || 0).toFixed(2)} (Store Credit Issued)` :
+                                                            {(parsed.diff.differenceAmount || 0) > 0 ? `+₹${fmtIn(parsed.diff.differenceAmount)} (Customer Paid)` :
+                                                             (parsed.diff.differenceAmount || 0) < 0 ? `+₹${fmtIn(Math.abs(parsed.diff.differenceAmount || 0))} (Store Credit Issued)` :
                                                              '₹0.00 (Equal Value)'}
                                                         </span>
                                                     </div>
@@ -1527,7 +1529,7 @@ export default function ActivityPage() {
                                                                     {item.variant && <span className="text-[10px] opacity-75 ml-1">({item.variant})</span>}
                                                                     <span className="ml-2 font-mono text-[11px] font-medium">x{item.qty}</span>
                                                                 </div>
-                                                                <span className="font-mono font-semibold">₹{(item.amount || 0).toFixed(2)}</span>
+                                                                <span className="font-mono font-semibold">₹{fmtIn((item.amount || 0))}</span>
                                                             </div>
                                                         ))}
                                                     </div>
@@ -1535,7 +1537,7 @@ export default function ActivityPage() {
 
                                                 <div className="flex items-center justify-between p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs">
                                                     <span className="text-muted-foreground">Total Refund Amount:</span>
-                                                    <span className="font-mono font-bold text-rose-600 text-sm">₹{(parsed.diff.refundAmount || 0).toFixed(2)}</span>
+                                                    <span className="font-mono font-bold text-rose-600 text-sm">₹{fmtIn((parsed.diff.refundAmount || 0))}</span>
                                                 </div>
                                             </div>
                                         )}

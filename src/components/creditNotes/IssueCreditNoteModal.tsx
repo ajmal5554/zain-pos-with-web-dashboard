@@ -3,6 +3,7 @@ import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { showToast } from '../ui/Toast';
 import { printService } from '../../services/print.service';
+import { formatIndianCurrency } from '../../lib/format';
 import { messagingService } from '../../services/messaging.service';
 import { db } from '../../lib/db';
 import {
@@ -321,7 +322,7 @@ export const IssueCreditNoteModal: React.FC<IssueCreditNoteModalProps> = ({
             });
 
             if (res.success && res.data) {
-                showToast(`Store Credit ${res.data.code} issued for ₹${numAmount.toFixed(2)}`, 'success');
+                showToast(`Store Credit ${res.data.code} issued for ${formatIndianCurrency(numAmount)}`, 'success');
                 setCreatedCreditNote(res.data);
                 if (onIssued) onIssued(res.data);
             } else {
@@ -370,7 +371,7 @@ export const IssueCreditNoteModal: React.FC<IssueCreditNoteModalProps> = ({
                             {createdCreditNote.code}
                         </div>
                         <div className="text-3xl font-extrabold text-emerald-600 dark:text-emerald-400 my-1">
-                            ₹{createdCreditNote.remainingAmount.toFixed(2)}
+                            {formatIndianCurrency(createdCreditNote.remainingAmount)}
                         </div>
                         {createdCreditNote.customerName && (
                             <div className="text-sm font-medium text-gray-700 dark:text-gray-300 mt-1">
@@ -442,7 +443,7 @@ export const IssueCreditNoteModal: React.FC<IssueCreditNoteModalProps> = ({
                                         type="button"
                                         onClick={() => handlePickRecentBill(bill)}
                                         className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 transition-colors"
-                                        title={`Use ₹${bill.grandTotal.toFixed(2)} from Bill #${bill.billNo}`}
+                                        title={`Use ${formatIndianCurrency(bill.grandTotal)} from Bill #${bill.billNo}`}
                                     >
                                         Bill #{bill.billNo} · ₹{bill.grandTotal.toLocaleString('en-IN')}
                                     </button>
@@ -518,7 +519,7 @@ export const IssueCreditNoteModal: React.FC<IssueCreditNoteModalProps> = ({
                                         </div>
                                         {cust.activeCredit > 0 && (
                                             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300 shrink-0">
-                                                Credit: ₹{cust.activeCredit.toFixed(0)}
+                                                Credit: ₹{Math.round(cust.activeCredit).toLocaleString('en-IN')}
                                             </span>
                                         )}
                                     </button>
@@ -549,7 +550,7 @@ export const IssueCreditNoteModal: React.FC<IssueCreditNoteModalProps> = ({
                         {/* Active Credit Balance Indicator for Selected Phone */}
                         {activeMatchedCustomer && activeMatchedCustomer.activeCredit > 0 && (
                             <div className="mt-2 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/30 px-3 py-1.5 text-[11px] text-indigo-800 dark:text-indigo-300 font-medium">
-                                Existing active credit balance: <strong>₹{activeMatchedCustomer.activeCredit.toFixed(2)}</strong> ({activeMatchedCustomer.activeNoteCount} active note{activeMatchedCustomer.activeNoteCount === 1 ? '' : 's'}).
+                                Existing active credit balance: <strong>{formatIndianCurrency(activeMatchedCustomer.activeCredit)}</strong> ({activeMatchedCustomer.activeNoteCount} active note{activeMatchedCustomer.activeNoteCount === 1 ? '' : 's'}).
                             </div>
                         )}
                     </div>

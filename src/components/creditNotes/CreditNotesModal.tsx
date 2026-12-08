@@ -5,6 +5,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { IssueCreditNoteModal } from './IssueCreditNoteModal';
 import { showToast } from '../ui/Toast';
 import { printService } from '../../services/print.service';
+import { formatIndianCurrency } from '../../lib/format';
 import type { CreditNoteRecord } from '../../types/creditNote';
 import {
     Search, Plus, Printer, RefreshCw, AlertCircle,
@@ -106,7 +107,7 @@ export const CreditNotesModal: React.FC<CreditNotesModalProps> = ({ isOpen, onCl
                         <div className="h-8 w-px bg-gray-200 dark:bg-gray-700" />
                         <div>
                             <span className="text-xs uppercase font-bold text-emerald-600 dark:text-emerald-400">Active Outstanding</span>
-                            <div className="text-xl font-black text-emerald-600 dark:text-emerald-400">₹{activeTotal.toFixed(2)}</div>
+                            <div className="text-xl font-black text-emerald-600 dark:text-emerald-400">{formatIndianCurrency(activeTotal)}</div>
                         </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -232,13 +233,13 @@ export const CreditNotesModal: React.FC<CreditNotesModalProps> = ({ isOpen, onCl
                                                 )}
                                             </td>
                                             <td className="p-3 text-right font-medium text-gray-600 dark:text-gray-400 whitespace-nowrap">
-                                                ₹{cn.amount.toFixed(2)}
+                                                {formatIndianCurrency(cn.amount)}
                                             </td>
                                             <td className="p-3 text-right whitespace-nowrap">
                                                 <span className={`font-bold ${
                                                     isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-400'
                                                 }`}>
-                                                    ₹{cn.remainingAmount.toFixed(2)}
+                                                    {formatIndianCurrency(cn.remainingAmount)}
                                                 </span>
                                             </td>
                                             <td className="p-3 text-center whitespace-nowrap">
@@ -327,7 +328,7 @@ export const CreditNotesModal: React.FC<CreditNotesModalProps> = ({ isOpen, onCl
                 >
                     <div className="space-y-3">
                         <div className="text-xs text-gray-500">
-                            Credit Note total ₹{selectedForRedemptions.amount.toFixed(2)}, remaining ₹{selectedForRedemptions.remainingAmount.toFixed(2)}.
+                            Credit Note total {formatIndianCurrency(selectedForRedemptions.amount)}, remaining {formatIndianCurrency(selectedForRedemptions.remainingAmount)}.
                         </div>
                         <div className="divide-y divide-gray-100 dark:divide-gray-800 border rounded-lg overflow-hidden">
                             {(selectedForRedemptions.redemptions || []).map((r) => (
@@ -343,7 +344,7 @@ export const CreditNotesModal: React.FC<CreditNotesModalProps> = ({ isOpen, onCl
                                     </div>
                                     <div className="text-right">
                                         <div className="font-bold text-emerald-600 dark:text-emerald-400">
-                                            -₹{r.amount.toFixed(2)}
+                                            -{formatIndianCurrency(r.amount)}
                                         </div>
                                     </div>
                                 </div>
@@ -365,7 +366,7 @@ export const CreditNotesModal: React.FC<CreditNotesModalProps> = ({ isOpen, onCl
                     onClose={() => { setSelectedForCancel(null); setCancelReason(''); }}
                     onConfirm={handleConfirmCancel}
                     title={`Cancel Credit Note ${selectedForCancel.code}?`}
-                    message={`Are you sure you want to cancel Credit Note ${selectedForCancel.code} for ₹${selectedForCancel.amount.toFixed(2)}? This action cannot be undone.`}
+                    message={`Are you sure you want to cancel Credit Note ${selectedForCancel.code} for ${formatIndianCurrency(selectedForCancel.amount)}? This action cannot be undone.`}
                     confirmText="Yes, Cancel Note"
                     variant="danger"
                     loading={isCancelling}

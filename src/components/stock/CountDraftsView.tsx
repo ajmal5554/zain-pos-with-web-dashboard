@@ -1104,7 +1104,7 @@ export const CountDraftsView: React.FC<CountDraftsViewProps> = ({ canManageProdu
                                                         </div>
                                                         <div className="text-right">
                                                             <div className="font-mono text-gray-700 dark:text-gray-300">
-                                                                ₹{v.sellingPrice}
+                                                                ₹{Number(v.sellingPrice).toLocaleString('en-IN')}
                                                             </div>
                                                             <div className="text-[10px] text-amber-600 font-medium">
                                                                 {v.isPrepared ? 'Not ready for billing' : 'Ready for billing'}
@@ -1167,7 +1167,7 @@ export const CountDraftsView: React.FC<CountDraftsViewProps> = ({ canManageProdu
                                                                 </div>
                                                                 <div className="text-[11px] text-gray-500 dark:text-gray-400">
                                                                     Saved: {l.snapshot.description}
-                                                                    {l.snapshot.sellingPrice !== null && <span> · ₹{l.snapshot.sellingPrice}</span>}
+                                                                    {l.snapshot.sellingPrice !== null && <span> · ₹{Number(l.snapshot.sellingPrice).toLocaleString('en-IN')}</span>}
                                                                 </div>
                                                                 {(l.snapshot.size || l.snapshot.color) && (
                                                                     <div className="text-[11px] text-gray-500 dark:text-gray-400">
@@ -1190,7 +1190,7 @@ export const CountDraftsView: React.FC<CountDraftsViewProps> = ({ canManageProdu
                                                                     <div className="mt-1 rounded border border-amber-200 p-1.5 text-[11px] text-gray-700 dark:text-gray-300">
                                                                         <div className="font-semibold">Current item: {l.currentLiveDetails.productName}</div>
                                                                         <div>{l.currentLiveDetails.formattedDescription}</div>
-                                                                        <div>Barcode: {l.currentLiveDetails.barcode} · SKU: {l.currentLiveDetails.sku} · ₹{l.currentLiveDetails.sellingPrice}</div>
+                                                                        <div>Barcode: {l.currentLiveDetails.barcode} · SKU: {l.currentLiveDetails.sku} · ₹{Number(l.currentLiveDetails.sellingPrice).toLocaleString('en-IN')}</div>
                                                                         {(l.currentLiveDetails.size || l.currentLiveDetails.color) && (
                                                                             <div>{[l.currentLiveDetails.size && `Size: ${l.currentLiveDetails.size}`, l.currentLiveDetails.color && `Color: ${l.currentLiveDetails.color}`].filter(Boolean).join(' · ')}</div>
                                                                         )}
