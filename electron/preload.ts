@@ -49,6 +49,7 @@ const api = {
         getNextBillNo: (dateStr?: string) => ipcRenderer.invoke('sales:getNextBillNo', dateStr),
         checkout: (data: any) => ipcRenderer.invoke('sales:checkout', data),
         getSaleById: (saleId: string) => ipcRenderer.invoke('sales:getSaleById', saleId),
+        canResumeActiveSession: (saleId: string) => ipcRenderer.invoke('sales:canResumeActiveSession', saleId),
         updatePayment: (data: { saleId: string, paymentData: any, userId: string }) =>
             ipcRenderer.invoke('sales:updatePayment', data),
         updateSale: (data: { saleId: string, saleData: any, userId: string }) =>

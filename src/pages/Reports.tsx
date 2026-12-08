@@ -766,7 +766,7 @@ export const Reports: React.FC = () => {
     const [startDate, setStartDate] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'));
     const [endDate, setEndDate] = useState(format(endOfMonth(new Date()), 'yyyy-MM-dd'));
     const [loading, setLoading] = useState(false);
-    const [reportType, setReportType] = useState<'detailed' | 'summary'>('summary');
+    const [reportType, setReportType] = useState<'detailed' | 'summary'>('detailed');
     const [sortBy, setSortBy] = useState<'date' | 'billNo'>('date');
 
 
@@ -1512,7 +1512,8 @@ export const Reports: React.FC = () => {
                         const netCollected = reportData.exchangeReplacementTotals.payment.cash +
                             reportData.exchangeReplacementTotals.payment.upi +
                             reportData.exchangeReplacementTotals.payment.card;
-                        const offsetAmount = Math.max(0, reportData.exchangeReplacementTotals.grandTotal - netCollected);
+                        const offsetAmount = Math.max(0, reportData.exchangeReplacementTotals.exchangeCredit || 0);
+                        const replacementValue = netCollected + offsetAmount;
                         return (
                             <div className="card p-4 border-l-4 border-amber-500 bg-amber-50/40 dark:bg-amber-900/10">
                                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1529,7 +1530,7 @@ export const Reports: React.FC = () => {
                                         </div>
                                         <div>
                                             <span className="text-xs text-amber-700/80 dark:text-amber-400/80 block">Replacement Value</span>
-                                            <span className="font-bold">{formatIndianCurrency(reportData.exchangeReplacementTotals.grandTotal)}</span>
+                                            <span className="font-bold">{formatIndianCurrency(replacementValue)}</span>
                                         </div>
                                         <div>
                                             <span className="text-xs text-amber-700/80 dark:text-amber-400/80 block">Net Added to GST</span>
@@ -1550,8 +1551,8 @@ export const Reports: React.FC = () => {
                             <p className="text-2xl font-bold">{a.count}</p>
                         </div>
                         <div className="card p-4">
-                            <p className="text-xs text-gray-500 dark:text-gray-400">Taxable Value</p>
-                            <p className="text-2xl font-bold">{formatIndianCurrency(a.taxableValue)}</p>
+                            <p className="text-xs text-gray-500 dark:text-gray-400">Taxable Value (excl. GST)</p>
+                            <p className="text-2xl font-bold">{formatIndianCurrency(Math.max(0, a.taxableValue - a.totalTax))}</p>
                         </div>
                         <div className="card p-4">
                             <p className="text-xs text-gray-500 dark:text-gray-400">Total GST</p>

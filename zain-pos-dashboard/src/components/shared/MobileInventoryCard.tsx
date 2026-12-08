@@ -1,5 +1,6 @@
 import { Package, AlertTriangle, CheckCircle } from 'lucide-react';
 import type { Product } from '@/features/inventory/services/inventory.service';
+import { formatCurrency } from '@/lib/format';
 
 interface MobileInventoryCardProps {
     product: Product;
@@ -30,7 +31,7 @@ export function MobileInventoryCard({ product }: MobileInventoryCardProps) {
                     <span className="font-medium">{product.stock} Units</span>
                 </div>
                 <p className="text-lg font-bold text-primary-600 dark:text-primary-400">
-                    ₹{product.price.toLocaleString()}
+                    {formatCurrency(product.price || 0)}
                 </p>
             </div>
         </div>

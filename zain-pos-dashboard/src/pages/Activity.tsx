@@ -343,7 +343,7 @@ function parseLogExplanation(log: AuditLog): ParsedLogInfo {
                 const returnedSummary = (parsedJson.returnedItems || []).map((i: any) => `${i.name} x${i.qty}`).join(', ');
                 const replacementSummary = (parsedJson.replacementItems || []).map((i: any) => `${i.name} x${i.qty}`).join(', ');
                 const diffAmt = parsedJson.differenceAmount || 0;
-                const diffStr = diffAmt > 0 ? ` (+₹${diffAmt.toFixed(2)} paid)` : diffAmt < 0 ? ` (-₹${Math.abs(diffAmt).toFixed(2)} refunded)` : ' (Equal Value: ₹0.00)';
+                const diffStr = diffAmt > 0 ? ` (+₹${diffAmt.toFixed(2)} paid)` : diffAmt < 0 ? ` (+₹${Math.abs(diffAmt).toFixed(2)} Store Credit Issued)` : ' (Equal Value: ₹0.00)';
 
                 narrative = `Item exchange processed by ${operator}: Returned ${returnedSummary || 'items'} (Bill #${parsedJson.originalBillNo || '?'}) for ${replacementSummary || 'items'}${parsedJson.replacementBillNo ? ` (Replacement Bill #${parsedJson.replacementBillNo})` : ''}${diffStr}.`;
             } else if (parsedJson.type === 'REFUND' || parsedJson.refundedItems) {
@@ -1496,7 +1496,7 @@ export default function ActivityPage() {
                                                         <span className="text-[10px] text-muted-foreground block">Difference Settled</span>
                                                         <span className={`font-mono font-bold text-xs ${(parsed.diff.differenceAmount || 0) > 0 ? 'text-amber-600' : (parsed.diff.differenceAmount || 0) < 0 ? 'text-blue-600' : 'text-emerald-600'}`}>
                                                             {(parsed.diff.differenceAmount || 0) > 0 ? `+₹${parsed.diff.differenceAmount?.toFixed(2)} (Customer Paid)` :
-                                                             (parsed.diff.differenceAmount || 0) < 0 ? `-₹${Math.abs(parsed.diff.differenceAmount || 0).toFixed(2)} (Refunded)` :
+                                                             (parsed.diff.differenceAmount || 0) < 0 ? `+₹${Math.abs(parsed.diff.differenceAmount || 0).toFixed(2)} (Store Credit Issued)` :
                                                              '₹0.00 (Equal Value)'}
                                                         </span>
                                                     </div>

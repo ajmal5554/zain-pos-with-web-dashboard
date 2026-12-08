@@ -646,10 +646,15 @@ export const Forecasting: React.FC = () => {
                                     type="number"
                                     min={0}
                                     max={90}
-                                    value={leadDays}
+                                    placeholder="0"
+                                    value={Number.isNaN(leadDays) ? '' : leadDays}
                                     className="input text-sm py-2"
                                     onWheel={(e) => e.currentTarget.blur()}
-                                    onChange={(e) => setLeadDays(Math.max(0, Math.min(90, Math.trunc(Number(e.target.value)) || 0)))}
+                                    onChange={(e) => {
+                                        if (e.target.value === '') { setLeadDays(NaN); return; }
+                                        setLeadDays(Math.max(0, Math.min(90, Math.trunc(Number(e.target.value)) || 0)));
+                                    }}
+                                    onBlur={() => { if (Number.isNaN(leadDays)) setLeadDays(0); }}
                                 />
                             </div>
                             <div>
@@ -659,10 +664,15 @@ export const Forecasting: React.FC = () => {
                                     type="number"
                                     min={1}
                                     max={90}
-                                    value={bufferDays}
+                                    placeholder="1"
+                                    value={Number.isNaN(bufferDays) ? '' : bufferDays}
                                     className="input text-sm py-2"
                                     onWheel={(e) => e.currentTarget.blur()}
-                                    onChange={(e) => setBufferDays(Math.max(1, Math.min(90, Math.trunc(Number(e.target.value)) || 1)))}
+                                    onChange={(e) => {
+                                        if (e.target.value === '') { setBufferDays(NaN); return; }
+                                        setBufferDays(Math.max(1, Math.min(90, Math.trunc(Number(e.target.value)) || 1)));
+                                    }}
+                                    onBlur={() => { if (Number.isNaN(bufferDays)) setBufferDays(1); }}
                                 />
                             </div>
                             <div>

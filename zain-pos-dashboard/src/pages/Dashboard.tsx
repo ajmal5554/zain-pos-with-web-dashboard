@@ -141,7 +141,7 @@ export default function DashboardPage() {
                 <StatCard
                     title={`Total Bills (${dateRange.label})`}
                     value={stats?.summary.totalOrders.toString() || '0'}
-                    subtitle={stats?.summary.totalOrders ? `₹${(stats.summary.totalSales / stats.summary.totalOrders).toFixed(0)} avg` : undefined}
+                    subtitle={stats?.summary.totalOrders ? `₹${Math.round(stats.summary.totalSales / stats.summary.totalOrders).toLocaleString('en-IN')} avg` : undefined}
                     icon={<ShoppingBag className="h-4 w-4" />}
                     loading={loading}
                 />

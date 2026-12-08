@@ -17,6 +17,51 @@ export function getSaleEditLockReason(sale: {
 }
 
 /**
+ * Checks whether a saved invoice belongs to the device's current local business day.
+ * Use the invoice date (actualSaleDate/createdAt), not updatedAt, so a next-day edit
+ * cannot make an old invoice look current on the next POS launch.
+ */
+export function isSameLocalBusinessDay(
+    value: Date | string | number | null | undefined,
+    now: Date = new Date(),
+): boolean {
+    if (value === null || value === undefined || value === '') return false;
+    const date = value instanceof Date ? value : new Date(value);
+    if (!Number.isFinite(date.getTime())) return false;
+
+    return date.getFullYear() === now.getFullYear() &&
+        date.getMonth() === now.getMonth() &&
+        date.getDate() === now.getDate();
+}
+
+/**
+ * A persisted POS edit session is resumable only while its invoice is still the
+ * newest saved invoice for that business day. This prevents an old cart from
+ * becoming the active bill after a newer sale has already been completed.
+ */
+export function hasLaterSaleOnBusinessDay(
+    sale: { id: string; createdAt: Date | string | number; actualSaleDate?: Date | string | number | null },
+    candidates: Array<{ id: string; createdAt: Date | string | number; actualSaleDate?: Date | string | number | null }>,
+): boolean {
+    const saleCreated = sale.createdAt instanceof Date ? sale.createdAt : new Date(sale.createdAt);
+    const saleBusinessDate = sale.actualSaleDate || sale.createdAt;
+    const saleDay = saleBusinessDate instanceof Date ? saleBusinessDate : new Date(saleBusinessDate);
+    if (!Number.isFinite(saleCreated.getTime()) || !Number.isFinite(saleDay.getTime())) return true;
+
+    return candidates.some(candidate => {
+        if (candidate.id === sale.id) return false;
+        const created = candidate.createdAt instanceof Date ? candidate.createdAt : new Date(candidate.createdAt);
+        const businessDate = candidate.actualSaleDate || candidate.createdAt;
+        const day = businessDate instanceof Date ? businessDate : new Date(businessDate);
+        if (!Number.isFinite(created.getTime()) || !Number.isFinite(day.getTime())) return false;
+        return created.getTime() > saleCreated.getTime() &&
+            day.getFullYear() === saleDay.getFullYear() &&
+            day.getMonth() === saleDay.getMonth() &&
+            day.getDate() === saleDay.getDate();
+    });
+}
+
+/**
  * Returns true when an error message from looking up a cached POS bill indicates
  * the sale ID no longer exists in the active database (e.g. demo/live DB switch or restore).
  */

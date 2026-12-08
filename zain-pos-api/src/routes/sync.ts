@@ -379,7 +379,10 @@ router.post('/sales', async (req, res) => {
                     if (conflictByBillNo && conflictByBillNo.id !== sale.id) {
                         await prisma.sale.update({
                             where: { id: conflictByBillNo.id },
-                            data: { billNo: `${String(sale.billNo)}__replaced_${conflictByBillNo.id.slice(0, 8)}` }
+                            data: {
+                                billNo: `${String(sale.billNo)}__replaced_${conflictByBillNo.id.slice(0, 8)}`,
+                                status: 'REPLACED'
+                            }
                         });
                     }
                 }
@@ -523,12 +526,14 @@ router.post('/sales', async (req, res) => {
                 ? Math.abs(computeSaleCashPaid(prevSale) - computeSaleCashPaid(sale)) > 0.01
                 : false;
 
+            const grandTotalChanged = Math.abs(Number(prevSale?.grandTotal || 0) - Number(sale.grandTotal || 0)) > 0.01;
+
             // Updated check: was COMPLETED, is still COMPLETED, and grandTotal/paymentMethod/cashPaid changed within 24h
             const isUpdated = prevSale &&
                 !sale.isHistorical &&
                 prevSale.status === 'COMPLETED' &&
                 sale.status === 'COMPLETED' &&
-                (prevSale.grandTotal !== sale.grandTotal || prevSale.paymentMethod !== sale.paymentMethod || cashChanged) &&
+                (grandTotalChanged || prevSale.paymentMethod !== sale.paymentMethod || cashChanged) &&
                 new Date(sale.updatedAt || sale.createdAt) > twentyFourHoursAgo;
 
             if (isNew && sale.status === 'COMPLETED' && !sale.isHistorical && new Date(sale.createdAt) > twentyFourHoursAgo) {
@@ -547,7 +552,7 @@ router.post('/sales', async (req, res) => {
             const shopId = getShopId();
 
             // Emit batch update for realtime charts/stats
-            io.to(`shop_${shopId}`).emit('sale:batch', { count: syncedSales.length, sales: syncedSales, timestamp: new Date() });
+            io.to(`shop_${shopId}`).emit('sale:batch', { count: syncedSales.length, newCount: newSales.length, sales: syncedSales, timestamp: new Date() });
 
             // Notify for genuinely NEW completed sales only
             for (const sale of newSales) {
@@ -771,6 +776,13 @@ router.post('/customers', async (req, res) => {
                 userId: null
             }
         });
+
+        try {
+            const { getIO } = require('../socket');
+            const io = getIO();
+            const shopId = getShopId();
+            io.to(`shop_${shopId}`).emit('customer:synced', { count: synced, timestamp: new Date() });
+        } catch { /* socket optional */ }
 
         res.json({ success: true, synced, total: customers.length });
     } catch (error: any) {
@@ -1544,10 +1556,10 @@ router.post('/audit', async (req, res) => {
         const newlyAddedSecurityLogs: any[] = [];
         const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-        // Actions that warrant dedicated security alerts (exclude SALE_VOID/REFUND/EXCHANGE/SALE_UPDATE already notified cleanly by their sync endpoints)
+        // Actions that warrant dedicated security alerts (exclude routine drawer/shift/adjustment ops and sale events already notified cleanly)
         const SECURITY_ACTIONS = [
-            'DELETE', 'OVERRIDE', 'ADJUSTMENT',
-            'PASSWORD', 'PERMISSION', 'DRAWER', 'SHIFT', 'RECONCILIATION'
+            'DELETE', 'OVERRIDE',
+            'PASSWORD', 'PERMISSION', 'ROLE'
         ];
 
         const formatAuditNotificationMessage = (userName: string, rawDetails: unknown): string => {

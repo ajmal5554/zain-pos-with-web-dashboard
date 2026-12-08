@@ -51,36 +51,22 @@ export function useDashboardStats() {
     useEffect(() => {
         if (!isConnected) return;
 
-        function onSaleBatch(data: { count?: number }) {
+        function onSaleBatch(data: { count?: number; newCount?: number }) {
             latestFetchRef.current();
-            if (data.count) {
-                toast.success(`Synced ${data.count} new sales`, {
+            if (data.newCount && data.newCount > 0) {
+                toast.success(`Synced ${data.newCount} new sale${data.newCount > 1 ? 's' : ''}`, {
                     id: 'sync-batch',
                     icon: '🔄'
                 });
             }
         }
 
-        function onSaleVoided(data: { billNo?: string }) {
+        function onSaleVoided() {
             latestFetchRef.current();
-            if (data.billNo) {
-                toast.error(`Invoice Voided: Bill #${data.billNo}`, {
-                    id: `void-${data.billNo}`,
-                    duration: 4000,
-                    icon: '🚫'
-                });
-            }
         }
 
-        function onSaleUpdated(data: { billNo?: string }) {
+        function onSaleUpdated() {
             latestFetchRef.current();
-            if (data.billNo) {
-                toast.success(`Invoice Updated: Bill #${data.billNo}`, {
-                    id: `update-${data.billNo}`,
-                    duration: 4000,
-                    icon: '📝'
-                });
-            }
         }
 
         socket.on('sale:batch', onSaleBatch);

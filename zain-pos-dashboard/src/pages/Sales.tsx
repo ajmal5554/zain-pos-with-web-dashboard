@@ -22,6 +22,7 @@ import { StatCard } from '@/components/shared/StatCard';
 export default function Sales() {
     const [searchParams, setSearchParams] = useSearchParams();
     const billParam = searchParams.get('billNo');
+    const initialSearchParam = searchParams.get('search') || '';
     const autoOpenedRef = useRef<string | null>(null);
 
     const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -31,8 +32,9 @@ export default function Sales() {
     const [limit, setLimit] = useState(20);
     const [, setTotalPages] = useState(1);
     const [totalItems, setTotalItems] = useState(0);
-    const [search, setSearch] = useState('');
-    const [debouncedSearch, setDebouncedSearch] = useState('');
+    const [search, setSearch] = useState(initialSearchParam);
+    const [debouncedSearch, setDebouncedSearch] = useState(initialSearchParam);
+    const [allTimeCustomerSearch, setAllTimeCustomerSearch] = useState(Boolean(initialSearchParam));
     const [statusFilter, setStatusFilter] = useState<'COMPLETED' | 'VOIDED' | 'ALL'>('COMPLETED');
     const [paymentFilter, setPaymentFilter] = useState<string>('ALL');
     const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
@@ -71,6 +73,7 @@ export default function Sales() {
 
     useEffect(() => {
         const timer = setTimeout(() => setDebouncedSearch(search), 350);
+        if (!search.trim()) setAllTimeCustomerSearch(false);
         return () => clearTimeout(timer);
     }, [search]);
 
@@ -106,8 +109,8 @@ export default function Sales() {
                 search: debouncedSearch,
                 status: statusFilter,
                 paymentMethod: paymentFilter !== 'ALL' ? paymentFilter : undefined,
-                startDate: dateRange.startDate?.toISOString(),
-                endDate: dateRange.endDate?.toISOString()
+                startDate: allTimeCustomerSearch ? undefined : dateRange.startDate?.toISOString(),
+                endDate: allTimeCustomerSearch ? undefined : dateRange.endDate?.toISOString()
             };
 
             const data = await invoiceService.getInvoices(params);
@@ -196,7 +199,14 @@ export default function Sales() {
                         <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-amber-300 text-amber-700 bg-amber-50">Refunded</Badge>
                     )}
                     {inv.hasExchange && (
-                        <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-indigo-300 text-indigo-700 bg-indigo-50">Exchanged</Badge>
+                        <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-indigo-300 text-indigo-700 bg-indigo-50">
+                            Exchanged{inv.replacementBillNo ? ` → #${inv.replacementBillNo}` : ''}
+                        </Badge>
+                    )}
+                    {inv.isReplacementBill && (
+                        <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-purple-300 text-purple-700 bg-purple-50">
+                            Replacement{inv.originalBillNo ? ` (Orig #${inv.originalBillNo})` : ''}
+                        </Badge>
                     )}
                 </button>
             )
@@ -214,7 +224,9 @@ export default function Sales() {
             header: 'Payment',
             render: (inv: Invoice) => (
                 <Badge variant="secondary" className="font-medium text-[11px]">
-                    {inv.paymentMethod || 'CASH'}
+                    {inv.isReplacementBill && inv.paymentMethod && inv.paymentMethod !== 'EXCHANGE'
+                        ? `EXCH + ${inv.paymentMethod}`
+                        : (inv.paymentMethod || 'CASH')}
                 </Badge>
             ),
             mobileHidden: true
@@ -242,7 +254,16 @@ export default function Sales() {
         },
         {
             header: 'Total',
-            render: (inv: Invoice) => <span className="font-semibold text-sm text-slate-900 dark:text-slate-100">{formatCurrency(inv.total)}</span>,
+            render: (inv: Invoice) => (
+                <div className="text-right">
+                    <span className="font-semibold text-sm text-slate-900 dark:text-slate-100">{formatCurrency(inv.total)}</span>
+                    {(inv.exchangeCreditAmount ?? 0) > 0 && (
+                        <div className="text-[10px] text-purple-600 dark:text-purple-400">
+                            Exch Credit: -{formatCurrency(inv.exchangeCreditAmount || 0)}
+                        </div>
+                    )}
+                </div>
+            ),
             className: 'text-right'
         },
         {
@@ -344,6 +365,7 @@ export default function Sales() {
                             <option value="UPI">UPI</option>
                             <option value="CARD">Card</option>
                             <option value="SPLIT">Split</option>
+                            <option value="EXCHANGE">Exchange</option>
                         </select>
                     </div>
                 </CardContent>
@@ -385,12 +407,26 @@ export default function Sales() {
                                         <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-amber-300 text-amber-700 bg-amber-50">Refunded</Badge>
                                     )}
                                     {inv.hasExchange && (
-                                        <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-indigo-300 text-indigo-700 bg-indigo-50">Exchanged</Badge>
+                                        <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-indigo-300 text-indigo-700 bg-indigo-50">
+                                            Exchanged{inv.replacementBillNo ? ` → #${inv.replacementBillNo}` : ''}
+                                        </Badge>
+                                    )}
+                                    {inv.isReplacementBill && (
+                                        <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-purple-300 text-purple-700 bg-purple-50">
+                                            Replacement{inv.originalBillNo ? ` (Orig #${inv.originalBillNo})` : ''}
+                                        </Badge>
                                     )}
                                 </div>
-                                <span className="font-bold text-sm text-slate-900 shrink-0">
-                                    {formatCurrency(inv.total)}
-                                </span>
+                                <div className="text-right shrink-0">
+                                    <span className="font-bold text-sm text-slate-900">
+                                        {formatCurrency(inv.total)}
+                                    </span>
+                                    {(inv.exchangeCreditAmount ?? 0) > 0 && (
+                                        <div className="text-[10px] text-purple-600">
+                                            Credit: -{formatCurrency(inv.exchangeCreditAmount || 0)}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
                             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                                 <div className="min-w-0">
@@ -402,7 +438,9 @@ export default function Sales() {
                                         {' · '}
                                         {inv.itemCount} items
                                         {' · '}
-                                        {inv.paymentMethod || 'CASH'}
+                                        {inv.isReplacementBill && inv.paymentMethod && inv.paymentMethod !== 'EXCHANGE'
+                                            ? `EXCH + ${inv.paymentMethod}`
+                                            : (inv.paymentMethod || 'CASH')}
                                     </p>
                                 </div>
                                 <Button variant="outline" size="sm" className="h-8 shrink-0" onClick={() => void handleViewInvoice(inv)}>

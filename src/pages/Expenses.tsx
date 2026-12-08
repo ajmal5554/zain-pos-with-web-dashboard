@@ -117,6 +117,11 @@ export const Expenses: React.FC = () => {
     const [form, setForm] = useState<ExpenseInput>(
         initial.current?.kind === 'CREATE' ? initial.current.input : empty()
     );
+    const [amountText, setAmountText] = useState<string>(
+        initial.current?.kind === 'CREATE' && initial.current.input.amount > 0
+            ? String(initial.current.input.amount)
+            : ''
+    );
     const [addOpen, setAddOpen] = useState(initial.current?.kind === 'CREATE');
     const [action, setAction] = useState<{ input: ExpenseAction; row: ExpenseRecord } | null>(
         initial.current?.kind === 'ACTION' ? { input: initial.current.input, row: initial.current.row } : null
@@ -323,6 +328,7 @@ export const Expenses: React.FC = () => {
                             disabled={busy || !!pending || addOpen || !!action || !!detail}
                             onClick={() => {
                                 setForm(empty());
+                                setAmountText('');
                                 setAddOpen(true);
                             }}
                         >
@@ -711,9 +717,15 @@ export const Expenses: React.FC = () => {
                                     type="number"
                                     min="0.01"
                                     step="0.01"
-                                    value={form.amount}
+                                    placeholder="0.00"
+                                    value={amountText}
                                     onWheel={(e) => e.currentTarget.blur()}
-                                    onChange={(e) => change({ amount: Number(e.target.value) })}
+                                    onChange={(e) => {
+                                        const val = e.target.value;
+                                        setAmountText(val);
+                                        const parsed = parseFloat(val);
+                                        change({ amount: Number.isFinite(parsed) ? parsed : 0 });
+                                    }}
                                 />
                             </label>
                         </div>

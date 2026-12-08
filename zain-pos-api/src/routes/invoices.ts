@@ -3,8 +3,21 @@ import { prisma } from '../lib/prisma';
 import { Parser } from 'json2csv';
 import { authMiddleware, type AuthRequest } from '../middleware/auth';
 import { requireAnyPermission } from '../lib/rbac';
+import { computeSaleExchangeCredit, isReplacementSale } from '../lib/cashDrawerMath';
 
 const router = Router();
+
+function extractOriginalBillNo(remarks?: string | null): string | null {
+    if (!remarks) return null;
+    const match = String(remarks).match(/Replacement sale for Invoice #(\d+)/i);
+    return match?.[1] || null;
+}
+
+function extractReplacementBillNo(remarks?: string | null): string | null {
+    if (!remarks) return null;
+    const match = String(remarks).match(/Replacement Bill #(\d+)/i);
+    return match?.[1] || null;
+}
 
 router.use(authMiddleware);
 router.use(async (req: AuthRequest, res, next) => {
@@ -67,10 +80,24 @@ router.get('/', async (req, res) => {
 
         if (statusParam !== 'ALL') {
             where.status = statusParam;
+        } else {
+            where.status = { not: 'REPLACED' };
         }
 
         if (paymentMethodParam !== 'ALL') {
-            where.paymentMethod = paymentMethodParam;
+            if (paymentMethodParam === 'EXCHANGE') {
+                where.AND = [
+                    ...(where.AND || []),
+                    {
+                        OR: [
+                            { paymentMethod: 'EXCHANGE' },
+                            { payments: { some: { paymentMode: 'EXCHANGE_CREDIT' } } }
+                        ]
+                    }
+                ];
+            } else {
+                where.paymentMethod = paymentMethodParam;
+            }
         }
 
         // Search filter
@@ -95,13 +122,16 @@ router.get('/', async (req, res) => {
                     id: true,
                     billNo: true,
                     grandTotal: true,
+                    paidAmount: true,
                     paymentMethod: true,
+                    remarks: true,
                     status: true,
                     createdAt: true,
                     actualSaleDate: true,
                     customerName: true,
                     customerPhone: true,
                     _count: { select: { items: true } },
+                    payments: { select: { paymentMode: true, amount: true } },
                     refunds: { select: { totalRefundAmount: true } },
                     exchanges: { select: { id: true } },
                 },
@@ -113,22 +143,35 @@ router.get('/', async (req, res) => {
         ]);
 
         // Map to a format expected by the frontend
-        const invoices = sales.map(s => ({
-            id: s.id,
-            billNo: s.billNo,
-            total: s.grandTotal,
-            paymentMethod: s.paymentMethod,
-            status: s.status,
-            refundedAmount: (s.refunds || []).reduce((sum, r) => sum + Number(r.totalRefundAmount || 0), 0),
-            hasExchange: (s.exchanges || []).length > 0,
-            createdAt: s.actualSaleDate || s.createdAt,
-            customer: {
-                name: s.customerName || 'Walk-in Customer',
-                phone: s.customerPhone || 'N/A'
-            },
-            itemCount: s._count.items,
-            items: [] // full items loaded on demand via GET /invoices/:id
-        }));
+        const invoices = sales.map(s => {
+            const isRepl = isReplacementSale(s);
+            const exchCredit = isRepl ? computeSaleExchangeCredit(s) : 0;
+            const netPaid = isRepl ? Math.max(0, Number(s.grandTotal || 0) - exchCredit) : Number(s.grandTotal || 0);
+            const originalBillNo = isRepl ? extractOriginalBillNo(s.remarks) : null;
+            const replacementBillNo = !isRepl && (s.exchanges || []).length > 0 ? extractReplacementBillNo(s.remarks) : null;
+
+            return {
+                id: s.id,
+                billNo: s.billNo,
+                total: netPaid,
+                grossTotal: s.grandTotal,
+                exchangeCreditAmount: exchCredit,
+                isReplacementBill: isRepl,
+                originalBillNo,
+                replacementBillNo,
+                paymentMethod: s.paymentMethod,
+                status: s.status,
+                refundedAmount: (s.refunds || []).reduce((sum, r) => sum + Number(r.totalRefundAmount || 0), 0),
+                hasExchange: (s.exchanges || []).length > 0,
+                createdAt: s.actualSaleDate || s.createdAt,
+                customer: {
+                    name: s.customerName || 'Walk-in Customer',
+                    phone: s.customerPhone || 'N/A'
+                },
+                itemCount: s._count.items,
+                items: [] // full items loaded on demand via GET /invoices/:id
+            };
+        });
 
         res.json({
             invoices,
@@ -157,6 +200,8 @@ router.get('/export', async (req, res) => {
         const where: any = {};
         if (statusParam !== 'ALL') {
             where.status = statusParam;
+        } else {
+            where.status = { not: 'REPLACED' };
         }
 
         if (search) {
@@ -180,26 +225,35 @@ router.get('/export', async (req, res) => {
             where,
             include: {
                 items: true,
+                payments: true,
                 user: { select: { name: true } }
             },
             orderBy: { createdAt: 'desc' }
         });
 
-        const invoices = sales.map((s: any) => ({
-            'Bill No': s.billNo,
-            'Customer Name': s.customerName || 'Walk-in',
-            'Phone': s.customerPhone || 'N/A',
-            'Date': (s.actualSaleDate || s.createdAt).toISOString().split('T')[0],
-            'Time': (s.actualSaleDate || s.createdAt).toLocaleTimeString(),
-            'Subtotal': s.subtotal,
-            'Discount': s.discount,
-            'Tax': s.taxAmount,
-            'Grand Total': s.grandTotal,
-            'Payment Method': s.paymentMethod,
-            'Status': s.status,
-            'Cashier': s.user?.name || 'Unknown',
-            'Items': s.items.map((i: any) => `${i.quantity}x ${i.productName}`).join(', ')
-        }));
+        const invoices = sales.map((s: any) => {
+            const isRepl = isReplacementSale(s);
+            const exchCredit = isRepl ? computeSaleExchangeCredit(s) : 0;
+            const netPaid = isRepl ? Math.max(0, Number(s.grandTotal || 0) - exchCredit) : Number(s.grandTotal || 0);
+            return {
+                'Bill No': s.billNo,
+                'Type': isRepl ? 'Replacement' : 'Sale',
+                'Customer Name': s.customerName || 'Walk-in',
+                'Phone': s.customerPhone || 'N/A',
+                'Date': (s.actualSaleDate || s.createdAt).toISOString().split('T')[0],
+                'Time': (s.actualSaleDate || s.createdAt).toLocaleTimeString(),
+                'Subtotal': s.subtotal,
+                'Discount': s.discount,
+                'Tax': s.taxAmount,
+                'Grand Total': s.grandTotal,
+                'Exchange Credit': exchCredit,
+                'Net Paid': netPaid,
+                'Payment Method': s.paymentMethod,
+                'Status': s.status,
+                'Cashier': s.user?.name || 'Unknown',
+                'Items': s.items.map((i: any) => `${i.quantity}x ${i.productName}`).join(', ')
+            };
+        });
 
         const json2csvParser = new Parser();
         const csv = json2csvParser.parse(invoices);
@@ -232,6 +286,10 @@ router.get('/:id', async (req, res) => {
             return res.status(404).json({ error: 'Sale record not found' });
         }
 
+        const isRepl = isReplacementSale(sale);
+        const exchCredit = isRepl ? computeSaleExchangeCredit(sale) : 0;
+        const originalBillNo = isRepl ? extractOriginalBillNo(sale.remarks) : null;
+
         const invoice = {
             id: sale.id,
             billNo: sale.billNo,
@@ -245,6 +303,9 @@ router.get('/:id', async (req, res) => {
             paidAmount: sale.paidAmount,
             changeAmount: sale.changeAmount,
             status: sale.status,
+            isReplacementBill: isRepl,
+            originalBillNo,
+            exchangeCreditAmount: exchCredit,
             cashierName: sale.user?.name || 'Staff',
             payments: sale.payments?.map(p => ({ paymentMode: p.paymentMode, amount: p.amount })),
             createdAt: sale.actualSaleDate || sale.createdAt,
@@ -280,6 +341,7 @@ router.get('/search/:query', async (req, res) => {
 
         const sales = await prisma.sale.findMany({
             where: {
+                status: { not: 'REPLACED' },
                 OR: [
                     { customerName: { contains: query } },
                     { customerPhone: { contains: query } },

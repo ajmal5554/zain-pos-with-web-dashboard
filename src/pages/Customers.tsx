@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { formatIndianCurrency } from '../lib/format';
 import {
     Users,
     UserPlus,
@@ -213,18 +214,23 @@ export const Customers: React.FC = () => {
     const handleSearchBillsToLink = async (q: string) => {
         setLinkBillQuery(q);
         const trimmed = q.trim();
-        if (trimmed.length < 2) {
-            setLinkBillResults([]);
-            return;
-        }
         setIsSearchingBillsToLink(true);
         try {
             const results = await db.sales.findMany({
-                where: {
-                    status: 'COMPLETED',
-                    billNo: { contains: trimmed }
-                },
-                take: 5,
+                where: trimmed.length >= 1
+                    ? {
+                        status: 'COMPLETED',
+                        billNo: { contains: trimmed }
+                    }
+                    : {
+                        status: 'COMPLETED',
+                        OR: [
+                            { customerPhone: null },
+                            { customerName: null },
+                            { customerName: { contains: 'Walk-in' } }
+                        ]
+                    },
+                take: 8,
                 orderBy: { createdAt: 'desc' }
             });
             setLinkBillResults(Array.isArray(results) ? results : []);
@@ -1744,8 +1750,8 @@ export const Customers: React.FC = () => {
                                                             <td className="text-gray-500">
                                                                 {new Date(cn.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
                                                             </td>
-                                                            <td>₹{cn.amount.toFixed(2)}</td>
-                                                            <td className="font-bold text-gray-900 dark:text-white">₹{cn.remainingAmount.toFixed(2)}</td>
+                                                            <td>{formatIndianCurrency(cn.amount)}</td>
+                                                            <td className="font-bold text-gray-900 dark:text-white">{formatIndianCurrency(cn.remainingAmount)}</td>
                                                             <td>
                                                                 <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                                                     cn.status === 'ACTIVE'
@@ -1832,9 +1838,8 @@ export const Customers: React.FC = () => {
                                     <button
                                         type="button"
                                         onClick={() => {
-                                            setLinkBillQuery('');
-                                            setLinkBillResults([]);
                                             setIsLinkBillModalOpen(true);
+                                            void handleSearchBillsToLink('');
                                         }}
                                         className="text-xs text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 font-semibold flex items-center gap-1"
                                         title="Link an unlinked walk-in bill to this customer profile"
@@ -1842,10 +1847,12 @@ export const Customers: React.FC = () => {
                                         <Link className="w-3.5 h-3.5" />
                                         <span>Link Past Bill</span>
                                     </button>
-                                    {viewingCustomer.phone && (
+                                    {(viewingCustomer.phone || viewingCustomer.name) && (
                                         <button
                                             onClick={() => {
-                                                navigate('/sales');
+                                                const query = viewingCustomer.phone || viewingCustomer.name;
+                                                setViewingCustomer(null);
+                                                navigate(`/sales?search=${encodeURIComponent(query)}`);
                                             }}
                                             className="text-xs text-primary-600 hover:text-primary-700 dark:text-primary-400 flex items-center gap-1"
                                         >
@@ -1915,7 +1922,7 @@ export const Customers: React.FC = () => {
                                                             </span>
                                                         </td>
                                                         <td className="text-right font-bold">
-                                                            ₹{sale.grandTotal.toFixed(2)}
+                                                            {formatIndianCurrency(sale.grandTotal)}
                                                         </td>
                                                         <td className="text-right">
                                                             <div className="flex items-center justify-end gap-1">
@@ -2055,7 +2062,7 @@ export const Customers: React.FC = () => {
                                             {s.customerPhone && <span className="text-gray-400 text-[10px] font-mono">({s.customerPhone})</span>}
                                         </div>
                                         <div className="text-[11px] text-gray-500 mt-0.5">
-                                            ₹{Number(s.grandTotal).toFixed(2)} · {s.paymentMethod} · {new Date(s.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                                            {formatIndianCurrency(Number(s.grandTotal))} · {s.paymentMethod} · {new Date(s.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
                                         </div>
                                     </div>
 

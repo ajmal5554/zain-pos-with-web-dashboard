@@ -6,6 +6,16 @@
     "isCurrent": true,
     "changes": [
       {
+        "type": "fix",
+        "title": "Block stale same-day POS sessions",
+        "description": "POS now refuses to restore an older bill when a newer bill already exists for that business day. The save handler checks again before changing stock, items, payments, or totals, and starting a new bill cancels any pending session restore."
+      },
+      {
+        "type": "fix",
+        "title": "Prevented POS from reopening prior-day bills",
+        "description": "Saved bill sessions now expire at the local business-day boundary. POS starts a fresh bill instead of restoring yesterday's cart, and blocks updates to a prior-day bill. Same-day correction remains available for the latest bill while no newer sale has been completed."
+      },
+      {
         "type": "feature",
         "title": "AI Store Manager & Remote MCP Connector for Phone AI Apps",
         "description": "Added an AI Store Manager command center (Desktop POS & Mobile Web Dashboard) plus a Streamable HTTP + OAuth 2.1 MCP server (/mcp) so Claude, ChatGPT, and other phone AI apps can securely read live sales, restock budgets, dead stock, safe discount floors, profit leaks, and pitch new product ideas without requiring a Gemini API key."

@@ -486,7 +486,7 @@ export default function Reports() {
                         totalGst.toFixed(2),
                         (sale.grandTotal ?? 0).toFixed(2),
                         sale.paymentMethod === 'SPLIT' && (sale as any).payments?.length
-                            ? (sale as any).payments.map((p: any) => `${p.paymentMode} ₹${p.amount.toFixed(2)}`).join(' + ')
+                            ? (sale as any).payments.map((p: any) => `${p.paymentMode} ₹${Number(p.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`).join(' + ')
                             : sale.paymentMethod,
                     ];
                 }), grandTotalRow],
@@ -581,7 +581,7 @@ export default function Reports() {
                         totalGst,
                         sale.grandTotal ?? 0,
                         sale.paymentMethod === 'SPLIT' && (sale as any).payments?.length
-                            ? (sale as any).payments.map((p: any) => `${p.paymentMode} ₹${p.amount.toFixed(2)}`).join(' + ')
+                            ? (sale as any).payments.map((p: any) => `${p.paymentMode} ₹${Number(p.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`).join(' + ')
                             : sale.paymentMethod,
                     ];
                 }),

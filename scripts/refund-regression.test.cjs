@@ -271,12 +271,17 @@ test('failed POS update rolls back earlier stock changes', async () => {
 function posRestoreHarness(sale, draftItems = [], changedAt = sale.updatedAt) {
     const source = fs.readFileSync(path.join(root, 'src/pages/POS.tsx'), 'utf8');
     const loadSource = source.slice(source.indexOf('    const loadData = async () => {'), source.indexOf('    const loadShopSettings ='));
-    const session = { saleId: sale.id, originalSaleData: { ...sale, updatedAt: changedAt }, cartItems: draftItems, paidAmount: '650', discountAmount: '50', paymentMethod: 'CASH', splitAmounts: { CASH: 0, UPI: 0, CARD: 0 }, customerName: 'Test', showPayment: false };
+    // These restoration cases model a bill saved today; omit timestamps in older fixtures.
+    const liveSale = { createdAt: new Date(), actualSaleDate: new Date(), ...sale };
+    const session = { saleId: liveSale.id, originalSaleData: { ...liveSale, updatedAt: changedAt }, cartItems: draftItems, paidAmount: '650', discountAmount: '50', paymentMethod: 'CASH', splitAmounts: { CASH: 0, UPI: 0, CARD: 0 }, customerName: 'Test', showPayment: false };
     const state = { cart: draftItems.slice(), released: false, nextBill: false, currentSaleId: null, error: '' };
     const roundCurrency = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
     const context = { roundCurrency, ...saleEditDomain.exports, sessionLoadId: { current: 0 }, location: {},
         localStorage: { getItem: () => JSON.stringify(session) }, ACTIVE_SALE_SESSION_KEY: 'test',
-        window: { electronAPI: { sales: { getSaleById: async () => ({ success: true, data: sale }) } } },
+        window: { electronAPI: { sales: {
+            getSaleById: async () => ({ success: true, data: liveSale }),
+            canResumeActiveSession: async () => ({ success: true, data: { canResume: !saleEditDomain.exports.getSaleEditLockReason(liveSale) } }),
+        } } },
         useCartStore: { getState: () => ({ items: state.cart }) },
         clearCart: () => { state.cart = []; }, addItem: item => state.cart.push(item),
         clearActiveSaleSession: () => {},
@@ -286,7 +291,7 @@ function posRestoreHarness(sale, draftItems = [], changedAt = sale.updatedAt) {
         setSessionError: value => { state.error = value; }, setCurrentSaleId: id => { state.currentSaleId = id; },
         console: { error() {} }
     };
-    for (const setter of ['setLoadingSession', 'setBillNo', 'setOriginalSaleData', 'setOriginalPaidAmount', 'setPaidAmount', 'setDiscountAmount', 'setPaymentMethod', 'setSplitAmounts', 'setCustomerName', 'setCustomerPhone', 'setCustomerSearchInput', 'setSelectedCustomerId', 'setShowPayment', 'setIsEditMode', 'setHasChanges']) context[setter] = () => {};
+    for (const setter of ['setLoadingSession', 'setBillNo', 'setOriginalSaleData', 'setOriginalPaidAmount', 'setPaidAmount', 'setIsPaidManuallyEdited', 'setDiscountAmount', 'setPaymentMethod', 'setSplitAmounts', 'setCustomerName', 'setCustomerPhone', 'setCustomerSearchInput', 'setSelectedCustomerId', 'setShowPayment', 'setIsEditMode', 'setHasChanges']) context[setter] = () => {};
     context.exports = {};
     vm.runInNewContext(transpile(loadSource + '\nexports.load = loadData;'), context);
     return { state, load: context.exports.load, context };

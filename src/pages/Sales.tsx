@@ -13,7 +13,7 @@ import { format, isSameDay, isSameWeek, isSameMonth, isSameYear, startOfDay, end
 import { formatIndianCurrency } from '../lib/format';
 import { useAuthStore } from '../store/authStore';
 import { useCartStore } from '../store/cartStore';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { showToast } from '../components/ui/Toast';
 import { getReturnableItems, quoteRefund } from '../lib/refund';
 import { getStoredPaymentMethods, saveStoredPaymentMethods } from '../lib/paymentMethods';
@@ -59,11 +59,13 @@ const isReplacementSale = (sale: any): boolean =>
     sale?.paymentMethod === 'EXCHANGE' || (sale?.remarks || '').includes('Replacement sale for Invoice');
 
 export const Sales: React.FC = () => {
+    const [searchParams] = useSearchParams();
+    const initialSearch = searchParams.get('search') || '';
     const [sales, setSales] = useState<any[]>([]);
-    const [searchQuery, setSearchQuery] = useState('');
+    const [searchQuery, setSearchQuery] = useState(initialSearch);
     const [searchScope, setSearchScope] = useState<'all' | 'period'>('all');
     const [transactionType, setTransactionType] = useState<TransactionTypeFilter>('all');
-    const [timePeriod, setTimePeriod] = useState<TimePeriod>('day');
+    const [timePeriod, setTimePeriod] = useState<TimePeriod>(initialSearch ? 'all' : 'day');
     const [selectedDate, setSelectedDate] = useState(formatDateInputValue(new Date()));
     const [paymentFilter, setPaymentFilter] = useState<string>('all');
     const [staffFilter, setStaffFilter] = useState<string>('all');
@@ -191,6 +193,13 @@ export const Sales: React.FC = () => {
         setEditCustPhone(sale.customerPhone || '');
         setCustDirectorySearch('');
         setIsCustomerModalOpen(true);
+        if (customerList.length === 0) {
+            db.customers.findMany({ take: 1000, orderBy: { createdAt: 'desc' } })
+                .then((custs: any) => {
+                    if (Array.isArray(custs)) setCustomerList(custs);
+                })
+                .catch(() => {});
+        }
     };
 
     const handleSaveCustomerOnSale = async () => {
@@ -586,7 +595,7 @@ export const Sales: React.FC = () => {
                 ? where
                 : { AND: [...andConditions, { status: { not: 'VOIDED' } }] };
 
-            const [data, totalStats, totalCount, exchangeCreditStats] = await Promise.all([
+            const [data, totalStats, totalCount, replacementSales] = await Promise.all([
                 db.sales.findMany({
                     where,
                     include: {
@@ -615,13 +624,27 @@ export const Sales: React.FC = () => {
                     where,
                     _count: { id: true }
                 }),
-                db.invoicePayments.aggregate({
+                db.sales.findMany({
                     where: {
-                        paymentMode: 'EXCHANGE_CREDIT',
-                        sale: statsWhere
+                        AND: [
+                            statsWhere,
+                            {
+                                OR: [
+                                    { paymentMethod: 'EXCHANGE' },
+                                    { remarks: { contains: 'Replacement sale for Invoice' } },
+                                    { payments: { some: { paymentMode: 'EXCHANGE_CREDIT' } } }
+                                ]
+                            }
+                        ]
                     },
-                    _sum: { amount: true }
-                }).catch(() => ({ _sum: { amount: 0 } }))
+                    select: {
+                        id: true,
+                        grandTotal: true,
+                        paymentMethod: true,
+                        remarks: true,
+                        payments: { select: { paymentMode: true, amount: true } }
+                    }
+                }).catch(() => [])
             ]);
 
             const exchangeVariantIds = Array.from(new Set(
@@ -672,7 +695,30 @@ export const Sales: React.FC = () => {
             }
 
             const grossRevenue = Number(totalStats._sum.grandTotal || 0);
-            const totalExchangeCredit = Number(exchangeCreditStats?._sum?.amount || 0);
+            const totalExchangeCredit = (replacementSales || []).reduce((sum: number, sale: any) => {
+                const payments = sale.payments || [];
+                const exchCreditPmt = payments.find((p: any) => String(p.paymentMode || '').toUpperCase() === 'EXCHANGE_CREDIT');
+                let credit = exchCreditPmt ? Number(exchCreditPmt.amount || 0) : 0;
+
+                if (credit <= 0 && sale.remarks) {
+                    const creditMatch = String(sale.remarks).match(/Credit:\s*(?:Rs\.|₹)?\s*([\d.]+)/i);
+                    if (creditMatch) {
+                        credit = parseFloat(creditMatch[1]) || 0;
+                    }
+                }
+
+                if (credit <= 0) {
+                    const freshPaid = payments
+                        .filter((p: any) => {
+                            const mode = String(p.paymentMode || '').toUpperCase();
+                            return mode === 'CASH' || mode === 'UPI' || mode === 'CARD';
+                        })
+                        .reduce((s: number, p: any) => s + Number(p.amount || 0), 0);
+                    credit = Math.max(0, Number(sale.grandTotal || 0) - freshPaid);
+                }
+
+                return sum + Math.min(Number(sale.grandTotal || 0), Math.max(0, credit));
+            }, 0);
             const netFreshRevenue = Math.max(0, grossRevenue - totalExchangeCredit);
 
             setTotalMatchedRevenue(netFreshRevenue);
@@ -1721,16 +1767,23 @@ export const Sales: React.FC = () => {
                                                             </div>
                                                         )}
                                                     </div>
-                                                    {sale.status !== 'VOIDED' && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleOpenCustomerUpdateModal(sale)}
-                                                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity p-1 text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400 rounded"
-                                                            title={sale.customerPhone ? "Edit customer details" : "Attach customer profile or phone"}
-                                                        >
-                                                            <UserCheck className="w-3.5 h-3.5" />
-                                                        </button>
-                                                    )}
+                                                    {sale.status !== 'VOIDED' && (() => {
+                                                        const isUnassigned = !sale.customerPhone && (!sale.customerName || sale.customerName.toLowerCase().includes('walk-in'));
+                                                        return (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleOpenCustomerUpdateModal(sale)}
+                                                                className={isUnassigned
+                                                                    ? "inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded-md bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-900/60 transition-colors"
+                                                                    : "opacity-40 group-hover:opacity-100 focus:opacity-100 transition-opacity p-1 text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400 rounded"
+                                                                }
+                                                                title={sale.customerPhone ? "Edit customer details" : "Attach customer profile or phone"}
+                                                            >
+                                                                <UserCheck className="w-3.5 h-3.5" />
+                                                                {isUnassigned && <span>Assign</span>}
+                                                            </button>
+                                                        );
+                                                    })()}
                                                 </div>
                                             </td>
                                             <td>
@@ -3182,31 +3235,35 @@ export const Sales: React.FC = () => {
                         </div>
 
                         {/* Customer Search Autocomplete if customers exist */}
-                        {customerList && customerList.length > 0 && (
-                            <div>
-                                <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1">
-                                    Pick from Customer Directory
-                                </label>
-                                <div className="relative">
-                                    <input
-                                        type="text"
-                                        placeholder="Search customer by name or phone..."
-                                        value={custDirectorySearch}
-                                        onChange={(e) => setCustDirectorySearch(e.target.value)}
-                                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                    />
-                                    {custDirectorySearch.trim().length >= 2 && (
-                                        <div className="absolute z-20 top-full left-0 right-0 mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg max-h-40 overflow-y-auto">
-                                            {customerList
-                                                .filter(c => (c.name || '').toLowerCase().includes(custDirectorySearch.toLowerCase()) || (c.phone || '').includes(custDirectorySearch))
-                                                .slice(0, 5)
-                                                .map(c => (
+                        {customerList && customerList.length > 0 && (() => {
+                            const dirQuery = custDirectorySearch.trim().toLowerCase();
+                            const dirMatches = dirQuery.length >= 2
+                                ? customerList
+                                    .filter(c => (c.name || '').toLowerCase().includes(dirQuery) || (c.phone || '').includes(custDirectorySearch.trim()))
+                                    .slice(0, 6)
+                                : [];
+                            return (
+                                <div>
+                                    <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1">
+                                        Pick from Customer Directory
+                                    </label>
+                                    <div className="relative">
+                                        <input
+                                            type="text"
+                                            placeholder="Search customer by name or phone..."
+                                            value={custDirectorySearch}
+                                            onChange={(e) => setCustDirectorySearch(e.target.value)}
+                                            className="w-full px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                        />
+                                        {dirQuery.length >= 2 && (
+                                            <div className="absolute z-20 top-full left-0 right-0 mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg max-h-44 overflow-y-auto">
+                                                {dirMatches.length > 0 ? dirMatches.map(c => (
                                                     <button
                                                         key={c.id || c.phone}
                                                         type="button"
                                                         onClick={() => {
-                                                            setEditCustName(c.name);
-                                                            if (c.phone) setEditCustPhone(c.phone);
+                                                            setEditCustName(c.name || '');
+                                                            setEditCustPhone(c.phone || '');
                                                             setCustDirectorySearch('');
                                                         }}
                                                         className="w-full text-left px-3 py-1.5 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-xs flex justify-between"
@@ -3214,12 +3271,17 @@ export const Sales: React.FC = () => {
                                                         <span className="font-semibold">{c.name}</span>
                                                         <span className="font-mono text-gray-500 text-[11px]">{c.phone || 'No phone'}</span>
                                                     </button>
-                                                ))}
-                                        </div>
-                                    )}
+                                                )) : (
+                                                    <div className="px-3 py-2 text-[11px] text-gray-500 dark:text-gray-400">
+                                                        No matching customer found. Enter details below to create a new profile.
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
-                            </div>
-                        )}
+                            );
+                        })()}
 
                         <div>
                             <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1">
@@ -3250,27 +3312,59 @@ export const Sales: React.FC = () => {
                                 onChange={(e) => setEditCustPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
                                 className="w-full px-3 py-2 text-xs rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 font-mono font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
                             />
+                            {editCustPhone.replace(/\D/g, '').length >= 10 && (() => {
+                                const phoneMatch = customerList.find(c => (c.phone || '').replace(/\D/g, '').slice(-10) === editCustPhone.replace(/\D/g, '').slice(-10));
+                                if (phoneMatch && phoneMatch.name !== editCustName.trim()) {
+                                    return (
+                                        <div className="mt-1.5 flex items-center justify-between text-[11px] bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 px-2.5 py-1 rounded border border-amber-200 dark:border-amber-800">
+                                            <span>Existing profile: <strong>{phoneMatch.name}</strong></span>
+                                            <button
+                                                type="button"
+                                                onClick={() => setEditCustName(phoneMatch.name)}
+                                                className="font-semibold underline hover:no-underline ml-2"
+                                            >
+                                                Use Name
+                                            </button>
+                                        </div>
+                                    );
+                                }
+                                return null;
+                            })()}
                         </div>
 
-                        <div className="flex justify-end gap-2 pt-2 border-t border-gray-200 dark:border-gray-700">
-                            <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => {
-                                    setIsCustomerModalOpen(false);
-                                    setSelectedSaleForCustomerUpdate(null);
-                                }}
-                            >
-                                Cancel
-                            </Button>
-                            <Button
-                                variant="primary"
-                                size="sm"
-                                disabled={isSavingCustomerOnSale || (Boolean(editCustPhone) && editCustPhone.replace(/\D/g, '').length < 10)}
-                                onClick={handleSaveCustomerOnSale}
-                            >
-                                {isSavingCustomerOnSale ? 'Saving...' : 'Save Customer'}
-                            </Button>
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+                            {(editCustName || editCustPhone) ? (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setEditCustName('');
+                                        setEditCustPhone('');
+                                    }}
+                                    className="text-[11px] text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 underline"
+                                >
+                                    Clear / Walk-in
+                                </button>
+                            ) : <span />}
+                            <div className="flex gap-2">
+                                <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={() => {
+                                        setIsCustomerModalOpen(false);
+                                        setSelectedSaleForCustomerUpdate(null);
+                                    }}
+                                >
+                                    Cancel
+                                </Button>
+                                <Button
+                                    variant="primary"
+                                    size="sm"
+                                    disabled={isSavingCustomerOnSale || (Boolean(editCustPhone) && editCustPhone.replace(/\D/g, '').length < 10)}
+                                    onClick={handleSaveCustomerOnSale}
+                                >
+                                    {isSavingCustomerOnSale ? 'Saving...' : 'Save Customer'}
+                                </Button>
+                            </div>
                         </div>
                     </div>
                 </Modal>

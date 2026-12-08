@@ -1,4 +1,7 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { socket } from '@/lib/socket';
+import { formatCurrency } from '@/lib/format';
 import {
     Search,
     Mail,
@@ -16,7 +19,8 @@ import {
     Eye,
     ShoppingBag,
     IndianRupee,
-    RefreshCw
+    RefreshCw,
+    ExternalLink
 } from 'lucide-react';
 import { StatCard } from '@/components/shared/StatCard';
 import { PaginatedTable } from '@/components/shared/PaginatedTable';
@@ -41,6 +45,7 @@ import { toast } from 'react-hot-toast';
 import * as XLSX from 'xlsx';
 
 export default function CustomersPage() {
+    const navigate = useNavigate();
     const [page, setPage] = useState(1);
     const [search, setSearch] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -83,6 +88,19 @@ export default function CustomersPage() {
     useEffect(() => {
         void loadStats();
     }, []);
+
+    useEffect(() => {
+        const handleRealtimeRefresh = () => {
+            void loadCustomers();
+            void loadStats();
+        };
+        socket.on('customer:synced', handleRealtimeRefresh);
+        socket.on('sale:batch', handleRealtimeRefresh);
+        return () => {
+            socket.off('customer:synced', handleRealtimeRefresh);
+            socket.off('sale:batch', handleRealtimeRefresh);
+        };
+    }, [page, debouncedSearch]);
 
     async function loadStats() {
         try {
@@ -614,7 +632,7 @@ export default function CustomersPage() {
                                                         </Badge>
                                                     </td>
                                                     <td className="py-2 px-2 sm:px-3 text-right font-bold whitespace-nowrap">
-                                                        ₹{s.grandTotal.toFixed(0)}
+                                                        {formatCurrency(s.grandTotal)}
                                                     </td>
                                                 </tr>
                                             ))}
@@ -629,7 +647,20 @@ export default function CustomersPage() {
                         </div>
                     </div>
 
-                    <DialogFooter>
+                    <DialogFooter className="flex flex-wrap gap-2 sm:justify-between">
+                        {(detailCustomer?.customer.phone || detailCustomer?.customer.name) && (
+                            <Button
+                                variant="secondary"
+                                onClick={() => {
+                                    const q = detailCustomer?.customer.phone || detailCustomer?.customer.name || '';
+                                    setDetailCustomer(null);
+                                    navigate(`/sales?search=${encodeURIComponent(q)}`);
+                                }}
+                            >
+                                View in Sales History
+                                <ExternalLink className="h-3.5 w-3.5 ml-1.5" />
+                            </Button>
+                        )}
                         <Button variant="outline" onClick={() => setDetailCustomer(null)}>Close</Button>
                     </DialogFooter>
                 </DialogContent>

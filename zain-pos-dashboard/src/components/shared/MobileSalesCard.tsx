@@ -1,4 +1,5 @@
 import { format } from 'date-fns';
+import { formatCurrency } from '@/lib/format';
 import { User, Package, Calendar } from 'lucide-react';
 
 interface MobileSalesCardProps {
@@ -38,7 +39,7 @@ export function MobileSalesCard({ sale }: MobileSalesCardProps) {
                     <span>{sale.user?.name || 'Unknown'}</span>
                 </div>
                 <p className="text-lg font-bold text-primary-600 dark:text-primary-400">
-                    ₹{sale.grandTotal.toLocaleString()}
+                    {formatCurrency(sale.grandTotal || 0)}
                 </p>
             </div>
         </div>

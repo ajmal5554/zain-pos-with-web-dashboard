@@ -11,7 +11,7 @@ import { printService } from '../services/print.service';
 import { messagingService } from '../services/messaging.service';
 import { InvoiceMessageModal } from '../components/pos/InvoiceMessageModal';
 import { auditService } from '../services/audit.service';
-import { getSaleEditLockReason, isMissingSavedSaleError, shouldRequireDiscountWarning, getBalanceDisplayState } from '../lib/saleEdit';
+import { getSaleEditLockReason, isMissingSavedSaleError, isSameLocalBusinessDay, shouldRequireDiscountWarning, getBalanceDisplayState } from '../lib/saleEdit';
 import { formatVariantDescription } from '../lib/catalogueDescription';
 import { getStoredPaymentMethods, saveStoredPaymentMethods } from '../lib/paymentMethods';
 import {
@@ -23,6 +23,7 @@ import type { CreditNoteRecord } from '../types/creditNote';
 import { POSSkeleton } from '../components/pos/POSSkeleton';
 
 import { useLocation } from 'react-router-dom';
+import { formatIndianCurrency } from '../lib/format';
 
 const GST_RATE = 5;
 const GST_INCLUSIVE_FACTOR = 1 + GST_RATE / 100;
@@ -453,6 +454,36 @@ export const POS: React.FC = () => {
         sessionError,
     ]);
 
+    // Expire a completed bill even when the POS window stays open across midnight.
+    // Reload-time checks remain in place as a fallback if the app was suspended.
+    useEffect(() => {
+        if (!currentSaleId || !originalSaleData) return;
+        const saleDate = originalSaleData.actualSaleDate || originalSaleData.createdAt;
+        if (!isSameLocalBusinessDay(saleDate)) return;
+
+        let timer: number | undefined;
+        const checkBusinessDay = () => {
+            if (!isSameLocalBusinessDay(saleDate, new Date())) {
+                clearActiveSaleSession();
+                releasePostSaveUpdateWindow();
+                void window.electronAPI.sales.getNextBillNo().then((result: any) => {
+                    if (result?.success) setBillNo(result.data);
+                }).catch((error: any) => console.error('Could not refresh bill number after midnight:', error));
+                showNotification('The previous business day has ended. A fresh bill is ready.', 'warning');
+                return;
+            }
+
+            const now = new Date();
+            const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 250);
+            timer = window.setTimeout(checkBusinessDay, Math.max(250, nextMidnight.getTime() - now.getTime()));
+        };
+
+        const now = new Date();
+        const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 250);
+        timer = window.setTimeout(checkBusinessDay, Math.max(250, nextMidnight.getTime() - now.getTime()));
+        return () => { if (timer !== undefined) window.clearTimeout(timer); };
+    }, [currentSaleId, originalSaleData, releasePostSaveUpdateWindow, showNotification]);
+
     useEffect(() => {
         window.posLeaveGuard = {
             isActive: () => hasDetectedChanges,
@@ -513,48 +544,70 @@ export const POS: React.FC = () => {
                     }
                 } else {
                     const sale = result.data;
-                    const lockReason = getSaleEditLockReason(sale);
-                    if (lockReason) {
+                    let staleSessionReason = '';
+                    if (session || requestedSale) {
+                        const eligibility = await window.electronAPI.sales.canResumeActiveSession(sale.id);
+                        if (loadId !== sessionLoadId.current) return;
+                        if (!eligibility?.success) {
+                            throw new Error(eligibility?.error || 'Could not verify whether this saved bill is still current.');
+                        }
+                        if (!eligibility.data?.canResume) staleSessionReason = eligibility.data?.reason || 'This saved bill is no longer current.';
+                    }
+
+                    const saleDate = sale.actualSaleDate || sale.createdAt;
+                    if (staleSessionReason) {
+                        clearActiveSaleSession();
                         releasePostSaveUpdateWindow();
-                        showNotification(lockReason + ' A new sale is ready.', 'warning');
+                        showNotification(`${staleSessionReason} A new sale is ready.`, 'warning');
+                        await loadNextBillNo();
+                    } else if (!isSameLocalBusinessDay(saleDate)) {
+                        releasePostSaveUpdateWindow();
+                        showNotification(`Saved bill #${sale.billNo} is from another business day. A new sale is ready.`, 'warning');
                         await loadNextBillNo();
                     } else {
-                        const keepDraft = !!session && !!sale.updatedAt &&
-                            new Date(sale.updatedAt).getTime() === new Date(session.originalSaleData?.updatedAt).getTime();
-                        const split = { CASH: 0, CARD: 0, UPI: 0 };
-                        for (const payment of sale.payments || []) {
-                            if (payment.paymentMode in split) split[payment.paymentMode as keyof typeof split] += payment.amount;
+                        const lockReason = getSaleEditLockReason(sale);
+                        if (lockReason) {
+                            releasePostSaveUpdateWindow();
+                            showNotification(lockReason + ' A new sale is ready.', 'warning');
+                            await loadNextBillNo();
+                        } else {
+                            const keepDraft = !!session && !!sale.updatedAt &&
+                                new Date(sale.updatedAt).getTime() === new Date(session.originalSaleData?.updatedAt).getTime();
+                            const split = { CASH: 0, CARD: 0, UPI: 0 };
+                            for (const payment of sale.payments || []) {
+                                if (payment.paymentMode in split) split[payment.paymentMode as keyof typeof split] += payment.amount;
+                            }
+                            // Persisted draft items may intentionally be empty. Never resurrect
+                            // cleared items from the invoice merely because the cart is empty.
+                            const draftItems = keepDraft ? (session!.cartItems ?? useCartStore.getState().items) : sale.items;
+                            clearCart();
+                            for (const item of draftItems || []) {
+                                addItem({
+                                    variantId: item.variantId, productName: item.productName,
+                                    categoryName: item.categoryName,
+                                    variantInfo: item.variantInfo || '', barcode: item.barcode || '',
+                                    quantity: item.quantity, mrp: item.mrp ?? item.sellingPrice,
+                                    sellingPrice: item.sellingPrice, discount: item.discount || 0, taxRate: item.taxRate || 0
+                                });
+                            }
+                            setBillNo(sale.billNo);
+                            setCurrentSaleId(sale.id);
+                            setOriginalSaleData(sale);
+                            setOriginalPaidAmount(roundCurrency((sale.paidAmount || 0) - (sale.changeAmount || 0)));
+                            setPaidAmount(keepDraft ? session!.paidAmount : String(sale.paidAmount ?? ''));
+                            setIsPaidManuallyEdited(Number(sale.changeAmount || 0) > 0.01);
+                            setDiscountAmount(keepDraft ? session!.discountAmount : String(sale.discount ?? ''));
+                            setPaymentMethod(keepDraft ? session!.paymentMethod : sale.paymentMethod || 'CASH');
+                            setSplitAmounts(keepDraft ? session!.splitAmounts : split);
+                            const loadedCustName = keepDraft ? session!.customerName : sale.customerName || 'Walk-in Customer';
+                            const loadedCustPhone = keepDraft ? (session!.customerPhone || '') : sale.customerPhone || '';
+                            setCustomerName(loadedCustName);
+                            setCustomerPhone(loadedCustPhone);
+                            setCustomerSearchInput(loadedCustName);
+                            setShowPayment(keepDraft ? session!.showPayment ?? true : true);
+                            setIsEditMode(true);
+                            setHasChanges(false);
                         }
-                        // Persisted draft items may intentionally be empty. Never resurrect
-                        // cleared items from the invoice merely because the cart is empty.
-                        const draftItems = keepDraft ? (session!.cartItems ?? useCartStore.getState().items) : sale.items;
-                        clearCart();
-                        for (const item of draftItems || []) {
-                            addItem({
-                                variantId: item.variantId, productName: item.productName,
-                                categoryName: item.categoryName,
-                                variantInfo: item.variantInfo || '', barcode: item.barcode || '',
-                                quantity: item.quantity, mrp: item.mrp ?? item.sellingPrice,
-                                sellingPrice: item.sellingPrice, discount: item.discount || 0, taxRate: item.taxRate || 0
-                            });
-                        }
-                        setBillNo(sale.billNo);
-                        setCurrentSaleId(sale.id);
-                        setOriginalSaleData(sale);
-                        setOriginalPaidAmount(roundCurrency((sale.paidAmount || 0) - (sale.changeAmount || 0)));
-                        setPaidAmount(keepDraft ? session!.paidAmount : String(sale.paidAmount ?? ''));
-                        setIsPaidManuallyEdited(Number(sale.changeAmount || 0) > 0.01);
-                        setDiscountAmount(keepDraft ? session!.discountAmount : String(sale.discount ?? ''));
-                        setPaymentMethod(keepDraft ? session!.paymentMethod : sale.paymentMethod || 'CASH');
-                        setSplitAmounts(keepDraft ? session!.splitAmounts : split);
-                        const loadedCustName = keepDraft ? session!.customerName : sale.customerName || 'Walk-in Customer';
-                        const loadedCustPhone = keepDraft ? (session!.customerPhone || '') : sale.customerPhone || '';
-                        setCustomerName(loadedCustName);
-                        setCustomerPhone(loadedCustPhone);
-                        setCustomerSearchInput(loadedCustName);
-                        setShowPayment(keepDraft ? session!.showPayment ?? true : true);
-                        setIsEditMode(true);
-                        setHasChanges(false);
                     }
                 }
             } else {
@@ -1210,6 +1263,10 @@ export const POS: React.FC = () => {
     // };
 
     const handleNewSale = () => {
+        // Invalidate any in-flight saved-session lookup before resetting the cart.
+        sessionLoadId.current++;
+        setLoadingSession(false);
+        setSessionError('');
         clearActiveSaleSession();
         clearCart();
         setPaidAmount('');
@@ -1241,6 +1298,15 @@ export const POS: React.FC = () => {
 
     const handleCompleteSale = async (shouldPrint = true) => {
         if (items.length === 0) return;
+
+        if (currentSaleId && originalSaleData &&
+            !isSameLocalBusinessDay(originalSaleData.actualSaleDate || originalSaleData.createdAt)) {
+            const staleBillNo = billNo;
+            releasePostSaveUpdateWindow();
+            await loadNextBillNo();
+            showNotification(`Bill #${staleBillNo} is from another business day and cannot be updated in POS. A new sale is ready.`, 'warning');
+            return;
+        }
 
         const { tax, discount, finalTotal, creditApplied, remainingDue, paid, change } = calculateTotals();
 
@@ -2286,7 +2352,7 @@ export const POS: React.FC = () => {
                                                     <span className="text-xs text-gray-400 ml-1">{item.variantInfo}</span>
                                                 )}
                                             </div>
-                                            <div className="text-right">₹{item.sellingPrice}</div>
+                                            <div className="text-right">{formatIndianCurrency(item.sellingPrice)}</div>
 
                                         {/* Qty Controls */}
                                         <div className="flex items-center justify-center gap-1">
@@ -2301,7 +2367,7 @@ export const POS: React.FC = () => {
 
                                         <div className="text-right text-xs text-gray-500">{item.taxRate}%</div>
                                         <div className="text-right font-bold text-gray-800 dark:text-gray-200">
-                                            ₹{(item.sellingPrice * item.quantity).toFixed(2)}
+                                            {formatIndianCurrency(item.sellingPrice * item.quantity)}
                                         </div>
 
                                         {/* Delete Button */}
@@ -2336,14 +2402,14 @@ export const POS: React.FC = () => {
                                 <div className="flex gap-6 text-sm text-gray-500 font-medium pb-4">
                                     <div>Items: <span className="font-bold text-gray-800 dark:text-white">{items.length}</span></div>
                                     <div>Qty: <span className="font-bold text-gray-800 dark:text-white">{items.reduce((s: number, i: any) => s + i.quantity, 0)}</span></div>
-                                    <div>Tax: <span className="font-bold text-gray-800 dark:text-white">₹{tax.toFixed(2)}</span></div>
+                                    <div>Tax: <span className="font-bold text-gray-800 dark:text-white">{formatIndianCurrency(tax)}</span></div>
                                 </div>
 
                                 <div className="flex gap-4 items-end">
                                     <div className="text-right mb-4">
                                         <div className="text-xs uppercase text-gray-500">Grand Total</div>
                                         <div className="text-2xl xl:text-3xl font-bold text-primary-600 leading-none">
-                                            ₹{finalTotal.toFixed(2)}
+                                            {formatIndianCurrency(finalTotal)}
                                         </div>
                                     </div>
 
@@ -2371,15 +2437,15 @@ export const POS: React.FC = () => {
                                     <div className="flex gap-6 items-center">
                                         <div className="flex flex-col">
                                             <span className="text-[10px] uppercase font-bold text-gray-400">Subtotal</span>
-                                            <span className="font-bold text-gray-700 dark:text-gray-200">₹{subtotal.toFixed(2)}</span>
+                                            <span className="font-bold text-gray-700 dark:text-gray-200">{formatIndianCurrency(subtotal)}</span>
                                         </div>
                                         <div className="flex flex-col">
                                             <span className="text-[10px] uppercase font-bold text-gray-400">Total Tax</span>
-                                            <span className="font-bold text-gray-700 dark:text-gray-200">₹{tax.toFixed(2)}</span>
+                                            <span className="font-bold text-gray-700 dark:text-gray-200">{formatIndianCurrency(tax)}</span>
                                         </div>
                                         <div className="flex flex-col">
                                             <span className="text-[10px] uppercase font-bold text-gray-400">Discount Applied</span>
-                                            <span className="font-bold text-orange-600">₹{parseFloat(discountAmount || '0').toFixed(2)}</span>
+                                            <span className="font-bold text-orange-600">{formatIndianCurrency(parseFloat(discountAmount || '0'))}</span>
                                         </div>
                                         <div className="flex flex-col">
                                             <span className="text-[10px] uppercase font-bold text-gray-400">Total Qty</span>
@@ -2396,7 +2462,7 @@ export const POS: React.FC = () => {
                                         {currentSaleId && originalPaidAmount > 0 && (
                                             <div className="flex flex-col items-end pr-4 border-r border-gray-200 dark:border-gray-700">
                                                 <span className="text-[10px] uppercase font-bold text-gray-400">Previously Paid</span>
-                                                <span className="font-bold text-gray-600 dark:text-gray-300">₹{originalPaidAmount.toFixed(2)}</span>
+                                                <span className="font-bold text-gray-600 dark:text-gray-300">{formatIndianCurrency(originalPaidAmount)}</span>
                                             </div>
                                         )}
                                         {currentSaleId && (
@@ -2404,13 +2470,13 @@ export const POS: React.FC = () => {
                                                 <span className="text-[10px] uppercase font-bold text-gray-400">
                                                     {totalAppliedCredit > 0 ? 'Remaining Due' : 'Bill Total'}
                                                 </span>
-                                                <span className="font-bold text-gray-800 dark:text-gray-100">₹{remainingDue.toFixed(2)}</span>
+                                                <span className="font-bold text-gray-800 dark:text-gray-100">{formatIndianCurrency(remainingDue)}</span>
                                             </div>
                                         )}
                                         {totalAppliedCredit > 0 && (
                                             <div className="flex flex-col items-end pr-4 border-r border-gray-200 dark:border-gray-700">
                                                 <span className="text-[10px] uppercase font-bold text-indigo-600 dark:text-indigo-400">Credit Applied</span>
-                                                <span className="font-bold text-indigo-600 dark:text-indigo-400">-₹{creditApplied.toFixed(2)}</span>
+                                                <span className="font-bold text-indigo-600 dark:text-indigo-400">-{formatIndianCurrency(creditApplied)}</span>
                                             </div>
                                         )}
                                         {(() => {
@@ -2580,7 +2646,7 @@ export const POS: React.FC = () => {
                                         {remainingDue === 0 && creditApplied > 0 ? (
                                             <div className="w-full flex items-center p-3 h-11 bg-emerald-50 dark:bg-emerald-950/40 rounded-lg border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-sm font-bold">
                                                 <CheckCircle className="w-5 h-5 mr-2 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
-                                                <span>Fully covered by Store Credit (₹{creditApplied.toFixed(2)})!</span>
+                                                <span>Fully covered by Store Credit ({formatIndianCurrency(creditApplied)})!</span>
                                             </div>
                                         ) : paymentMethod === 'SPLIT' ? (
                                             <div className="w-full flex gap-2 h-full items-end">
@@ -2605,8 +2671,8 @@ export const POS: React.FC = () => {
                                                         : 'text-red-600 bg-red-50 border-red-200 shadow-sm'
                                                         }`}>
                                                         {Object.values(splitAmounts).reduce((a, b) => a + b, 0) < remainingDue
-                                                            ? `₹${(remainingDue - Object.values(splitAmounts).reduce((a, b) => a + b, 0)).toFixed(0)}`
-                                                            : `₹${Object.values(splitAmounts).reduce((a, b) => a + b, 0).toFixed(0)}`
+                                                            ? `₹${Math.round(remainingDue - Object.values(splitAmounts).reduce((a, b) => a + b, 0)).toLocaleString('en-IN')}`
+                                                            : `₹${Math.round(Object.values(splitAmounts).reduce((a, b) => a + b, 0)).toLocaleString('en-IN')}`
                                                         }
                                                     </div>
                                                 </div>
@@ -2631,7 +2697,7 @@ export const POS: React.FC = () => {
                                                 <div className="flex flex-col gap-1">
                                                     <label className="text-[10px] uppercase font-bold text-gray-500 pl-0.5">{change >= 0 ? 'Change Due' : 'Need'}</label>
                                                     <div className={`flex items-center justify-center h-11 min-w-[110px] px-3 rounded-lg border-2 ${change >= 0 ? 'bg-green-50 border-green-500 text-green-700 dark:bg-green-950/30' : 'bg-red-50 border-red-300 text-red-600 dark:bg-red-950/30'}`}>
-                                                        <span className="text-lg font-black leading-none">₹{Math.abs(change).toFixed(0)}</span>
+                                                        <span className="text-lg font-black leading-none">₹{Math.round(Math.abs(change)).toLocaleString('en-IN')}</span>
                                                     </div>
                                                 </div>
                                             </div>
@@ -2777,7 +2843,7 @@ export const POS: React.FC = () => {
                                             </div>
                                         </div>
                                         <div className="text-right flex-shrink-0">
-                                            <div className="font-bold text-primary-600 dark:text-primary-400">₹{variant.sellingPrice}</div>
+                                            <div className="font-bold text-primary-600 dark:text-primary-400">{formatIndianCurrency(variant.sellingPrice)}</div>
                                             <div className={`text-[10px] font-medium ${variant.isPrepared ? 'text-amber-600 dark:text-amber-400' : variant.stock > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-500'}`}>
                                                 {variant.isPrepared ? 'Unconverted (0)' : `Stock: ${variant.stock}`}
                                             </div>

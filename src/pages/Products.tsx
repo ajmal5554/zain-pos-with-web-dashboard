@@ -11,6 +11,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { showToast } from '../components/ui/Toast';
 import { MovementHistoryModal } from '../components/stock/MovementHistoryModal';
+import { formatIndianCurrency } from '../lib/format';
 import {
     formatVariantDescription,
     normalizeText,
@@ -1039,14 +1040,14 @@ export const Products: React.FC = () => {
                                             </td>
                                             <td className="px-3 py-3 whitespace-nowrap">
                                                 <div className="text-xs font-bold font-mono text-gray-900 dark:text-white">
-                                                    ₹{sellingPrice}
+                                                    {formatIndianCurrency(sellingPrice)}
                                                 </div>
                                                 {mrp > 0 && mrp !== sellingPrice && (
                                                     <div className="text-[11px] text-gray-400 font-mono mt-0.5">
                                                         {mrp > sellingPrice ? (
-                                                            <span>MRP: <span className="line-through">₹{mrp}</span></span>
+                                                            <span>MRP: <span className="line-through">{formatIndianCurrency(mrp)}</span></span>
                                                         ) : (
-                                                            <span>MRP: ₹{mrp}</span>
+                                                            <span>MRP: {formatIndianCurrency(mrp)}</span>
                                                         )}
                                                     </div>
                                                 )}

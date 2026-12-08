@@ -33,6 +33,11 @@ export interface Invoice {
     status?: string;
     refundedAmount?: number;
     hasExchange?: boolean;
+    grossTotal?: number;
+    exchangeCreditAmount?: number;
+    isReplacementBill?: boolean;
+    originalBillNo?: string | null;
+    replacementBillNo?: string | null;
     cashierName?: string;
     payments?: InvoicePayment[];
     createdAt: string;

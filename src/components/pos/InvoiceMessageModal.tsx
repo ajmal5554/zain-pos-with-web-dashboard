@@ -348,9 +348,7 @@ export const InvoiceMessageModal: React.FC<InvoiceMessageModalProps> = ({
 
     const handleSelectSuggestion = (c: { id: string; name: string; phone?: string | null }) => {
         setCustomerName(c.name || '');
-        if (c.phone) {
-            setCustomerPhone(c.phone);
-        }
+        setCustomerPhone(c.phone || '');
         setShowSuggestions(false);
         setSearchQuery('');
         showToast(`Selected customer "${c.name}"`, 'info');
@@ -559,7 +557,7 @@ export const InvoiceMessageModal: React.FC<InvoiceMessageModalProps> = ({
                                     type="button"
                                     variant="secondary"
                                     size="sm"
-                                    disabled={isSavingCustomer || !isPhoneValid}
+                                    disabled={isSavingCustomer || (!isPhoneValid && !customerName.trim())}
                                     onClick={saveCustomerToSale}
                                     className="text-xs h-7 px-2.5"
                                 >

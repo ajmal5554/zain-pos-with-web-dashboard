@@ -2,6 +2,9 @@ import { Router } from 'express';
 import { prisma } from '../lib/prisma';
 import { authMiddleware, type AuthRequest } from '../middleware/auth';
 import { requireAnyPermission } from '../lib/rbac';
+import { getIO } from '../socket';
+
+const getShopId = () => process.env.SHOP_ID || 'default-shop';
 
 const router = Router();
 router.use(authMiddleware);
@@ -195,6 +198,10 @@ router.post('/', requireCustomerWrite, async (req, res) => {
             }
         });
 
+        try {
+            getIO().to(`shop_${getShopId()}`).emit('customer:synced', { action: 'create', customerId: customer.id, timestamp: new Date() });
+        } catch { /* socket optional */ }
+
         res.status(201).json(customer);
     } catch (error: any) {
         console.error('Create customer error:', error);
@@ -226,6 +233,8 @@ router.put('/:id', requireCustomerWrite, async (req, res) => {
             }
         }
 
+        const previousCustomer = await prisma.customer.findUnique({ where: { id } });
+
         const customer = await prisma.customer.update({
             where: { id },
             data: {
@@ -236,6 +245,25 @@ router.put('/:id', requireCustomerWrite, async (req, res) => {
                 gstin: gstin ? String(gstin).trim().toUpperCase() : null
             }
         });
+
+        // Propagate name/phone changes to past Sales & CreditNotes so Sales History & Dashboard stay consistent
+        if (previousCustomer && (previousCustomer.name !== customer.name || (previousCustomer.phone || null) !== (customer.phone || null))) {
+            const saleWhere = previousCustomer.phone
+                ? { customerPhone: previousCustomer.phone }
+                : { customerName: previousCustomer.name, customerPhone: null };
+
+            await prisma.sale.updateMany({
+                where: saleWhere,
+                data: {
+                    customerName: customer.name,
+                    customerPhone: customer.phone
+                }
+            }).catch((err: any) => console.warn('Customer-to-sale propagation warning:', err));
+        }
+
+        try {
+            getIO().to(`shop_${getShopId()}`).emit('customer:synced', { action: 'update', customerId: customer.id, timestamp: new Date() });
+        } catch { /* socket optional */ }
 
         res.json(customer);
     } catch (error: any) {
@@ -258,6 +286,10 @@ router.delete('/:id', async (req: AuthRequest, res) => {
         await prisma.customer.delete({
             where: { id }
         });
+
+        try {
+            getIO().to(`shop_${getShopId()}`).emit('customer:synced', { action: 'delete', customerId: id, timestamp: new Date() });
+        } catch { /* socket optional */ }
 
         res.json({ success: true, message: 'Customer deleted successfully' });
     } catch (error: any) {

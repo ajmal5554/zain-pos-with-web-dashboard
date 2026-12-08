@@ -638,8 +638,9 @@ export const ReceiptDesigner: React.FC<ReceiptDesignerProps> = ({ printerSetting
                                         type="number"
                                         min={64}
                                         max={200}
-                                        value={selectedBlock.styles.qrSize || 104}
-                                        onChange={(e) => updateSelectedBlock({ qrSize: parseInt(e.target.value, 10) || 104 })}
+                                        placeholder="104"
+                                        value={selectedBlock.styles.qrSize ?? ''}
+                                        onChange={(e) => updateSelectedBlock({ qrSize: e.target.value === '' ? undefined : parseInt(e.target.value, 10) })}
                                     />
                                 </div>
                                 <div>
@@ -781,8 +782,9 @@ export const ReceiptDesigner: React.FC<ReceiptDesignerProps> = ({ printerSetting
                                     type="number"
                                     min={selectedBlock.type === 'logo' ? 10 : 6}
                                     max={selectedBlock.type === 'logo' ? 100 : 72}
-                                    value={selectedBlock.styles.fontSize || (selectedBlock.type === 'logo' ? 60 : 12)}
-                                    onChange={(e) => updateSelectedBlock({ fontSize: parseInt(e.target.value) })}
+                                    placeholder={selectedBlock.type === 'logo' ? '60' : '12'}
+                                    value={selectedBlock.styles.fontSize ?? ''}
+                                    onChange={(e) => updateSelectedBlock({ fontSize: e.target.value === '' ? undefined : parseInt(e.target.value, 10) })}
                                 />
                             </div>
                             <div>
@@ -794,11 +796,11 @@ export const ReceiptDesigner: React.FC<ReceiptDesignerProps> = ({ printerSetting
                         <div className="grid grid-cols-2 gap-2">
                             <div>
                                 <label className="text-xs font-bold text-gray-500 uppercase">Margin T</label>
-                                <Input type="number" value={selectedBlock.styles.marginTop || 0} onChange={(e) => updateSelectedBlock({ marginTop: parseInt(e.target.value) })} />
+                                <Input type="number" placeholder="0" value={selectedBlock.styles.marginTop ?? ''} onChange={(e) => updateSelectedBlock({ marginTop: e.target.value === '' ? undefined : parseInt(e.target.value, 10) })} />
                             </div>
                             <div>
                                 <label className="text-xs font-bold text-gray-500 uppercase">Margin B</label>
-                                <Input type="number" value={selectedBlock.styles.marginBottom || 0} onChange={(e) => updateSelectedBlock({ marginBottom: parseInt(e.target.value) })} />
+                                <Input type="number" placeholder="0" value={selectedBlock.styles.marginBottom ?? ''} onChange={(e) => updateSelectedBlock({ marginBottom: e.target.value === '' ? undefined : parseInt(e.target.value, 10) })} />
                             </div>
                         </div>
                         </div>

@@ -197,3 +197,59 @@ export function dedupeLatestClosedPerDate<T extends { date: string }>(
     }
     return out;
 }
+
+export function isReplacementSale(
+    sale: Pick<SaleLikeForCash, 'paymentMethod' | 'remarks' | 'payments'>
+): boolean {
+    return (
+        String(sale.paymentMethod || '').toUpperCase() === 'EXCHANGE' ||
+        String(sale.remarks || '').includes('Replacement sale for Invoice') ||
+        (Array.isArray(sale.payments) &&
+            sale.payments.some((p) => String(p.paymentMode || '').toUpperCase() === 'EXCHANGE_CREDIT'))
+    );
+}
+
+export function computeSaleExchangeCredit(
+    sale: Pick<SaleLikeForCash, 'paymentMethod' | 'grandTotal' | 'remarks' | 'payments'>
+): number {
+    if (!isReplacementSale(sale)) return 0;
+
+    const grandTotal = Number(sale.grandTotal || 0);
+    const payments = Array.isArray(sale.payments) ? sale.payments : [];
+    const exchCreditPmt = payments.find(
+        (p) => String(p.paymentMode || '').toUpperCase() === 'EXCHANGE_CREDIT'
+    );
+    let credit = exchCreditPmt ? Number(exchCreditPmt.amount || 0) : 0;
+
+    if (credit <= 0 && sale.remarks) {
+        const creditMatch = String(sale.remarks).match(/Credit:\s*(?:Rs\.|₹)?\s*([\d.]+)/i);
+        if (creditMatch) {
+            credit = parseFloat(creditMatch[1]) || 0;
+        }
+    }
+
+    if (credit <= 0) {
+        const freshPaid = payments
+            .filter((p) => {
+                const mode = String(p.paymentMode || '').toUpperCase();
+                return mode === 'CASH' || mode === 'UPI' || mode === 'CARD';
+            })
+            .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+        credit = Math.max(0, grandTotal - freshPaid);
+    }
+
+    return round2(Math.min(grandTotal, Math.max(0, credit)));
+}
+
+export function computeSaleNetRevenue(
+    sale: Pick<SaleLikeForCash, 'paymentMethod' | 'grandTotal' | 'remarks' | 'payments'> & {
+        refunds?: Array<{ totalRefundAmount?: number | null }> | null;
+    }
+): number {
+    const grandTotal = Number(sale.grandTotal || 0);
+    const exchangeCredit = computeSaleExchangeCredit(sale);
+    const refunded = Array.isArray(sale.refunds)
+        ? sale.refunds.reduce((sum, r) => sum + Number(r.totalRefundAmount || 0), 0)
+        : 0;
+    return round2(Math.max(0, grandTotal - exchangeCredit - refunded));
+}

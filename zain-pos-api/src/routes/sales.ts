@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { prisma } from '../lib/prisma';
 import { authMiddleware, type AuthRequest } from '../middleware/auth';
 import { requireAnyPermission } from '../lib/rbac';
+import { computeSaleExchangeCredit, computeSaleNetRevenue, isReplacementSale, round2 } from '../lib/cashDrawerMath';
 
 const router = Router();
 
@@ -110,17 +111,48 @@ router.get('/summary', async (req, res) => {
         if (startDate && !req.query.startDate) startDate.setHours(0, 0, 0, 0);
         if (endDate && !req.query.endDate) endDate.setHours(23, 59, 59, 999);
 
-        // Use aggregate — no need to load every sale row into memory
-        const agg = await prisma.sale.aggregate({
-            where: {
-                status: 'COMPLETED',
-                ...(buildEffectiveSaleDateWhere(startDate, endDate) || {})
-            },
-            _sum: { grandTotal: true, taxAmount: true },
-            _count: { id: true }
-        });
+        const dateWhere = buildEffectiveSaleDateWhere(startDate, endDate) || {};
+        const completedWhere = {
+            status: 'COMPLETED',
+            ...dateWhere
+        };
 
-        const totalSales = agg._sum.grandTotal ?? 0;
+        const [agg, replacementSales, refundAgg] = await Promise.all([
+            prisma.sale.aggregate({
+                where: completedWhere,
+                _sum: { grandTotal: true, taxAmount: true },
+                _count: { id: true }
+            }),
+            prisma.sale.findMany({
+                where: {
+                    AND: [
+                        completedWhere,
+                        {
+                            OR: [
+                                { paymentMethod: 'EXCHANGE' },
+                                { remarks: { contains: 'Replacement sale for Invoice' } },
+                                { payments: { some: { paymentMode: 'EXCHANGE_CREDIT' } } }
+                            ]
+                        }
+                    ]
+                },
+                select: {
+                    grandTotal: true,
+                    paymentMethod: true,
+                    remarks: true,
+                    payments: { select: { paymentMode: true, amount: true } }
+                }
+            }),
+            prisma.refund.aggregate({
+                where: { invoice: completedWhere },
+                _sum: { totalRefundAmount: true }
+            })
+        ]);
+
+        const grossSales = agg._sum.grandTotal ?? 0;
+        const exchangeCreditTotal = replacementSales.reduce((sum, s) => sum + computeSaleExchangeCredit(s), 0);
+        const refundTotal = refundAgg._sum.totalRefundAmount ?? 0;
+        const totalSales = round2(Math.max(0, grossSales - exchangeCreditTotal - refundTotal));
         const totalTax = agg._sum.taxAmount ?? 0;
         const totalOrders = agg._count.id ?? 0;
 
@@ -157,7 +189,15 @@ router.get('/daily', async (req, res) => {
                 status: 'COMPLETED',
                 ...(buildEffectiveSaleDateWhere(startDate, endDate) || {})
             },
-            select: { grandTotal: true, createdAt: true, actualSaleDate: true },
+            select: {
+                grandTotal: true,
+                paymentMethod: true,
+                remarks: true,
+                createdAt: true,
+                actualSaleDate: true,
+                payments: { select: { paymentMode: true, amount: true } },
+                refunds: { select: { totalRefundAmount: true } }
+            },
             orderBy: { createdAt: 'asc' }
         });
 
@@ -169,7 +209,7 @@ router.get('/daily', async (req, res) => {
             if (!dailySales[date]) {
                 dailySales[date] = { date, sales: 0, orders: 0 };
             }
-            dailySales[date].sales += sale.grandTotal;
+            dailySales[date].sales = round2(dailySales[date].sales + computeSaleNetRevenue(sale));
             dailySales[date].orders += 1;
         });
 
@@ -203,7 +243,15 @@ router.get('/hourly', async (req, res) => {
                 status: 'COMPLETED',
                 ...(buildEffectiveSaleDateWhere(startDate, endDate) || {})
             },
-            select: { grandTotal: true, createdAt: true, actualSaleDate: true }
+            select: {
+                grandTotal: true,
+                paymentMethod: true,
+                remarks: true,
+                createdAt: true,
+                actualSaleDate: true,
+                payments: { select: { paymentMode: true, amount: true } },
+                refunds: { select: { totalRefundAmount: true } }
+            }
         });
 
         const hourlySales: Record<number, { hour: number; sales: number; orders: number }> = {};
@@ -218,7 +266,7 @@ router.get('/hourly', async (req, res) => {
             const localTime = new Date(effectiveDate.getTime() - (timezoneOffset * 60 * 1000));
             const hour = localTime.getUTCHours();
             if (hour >= 0 && hour < 24) {
-                hourlySales[hour].sales += sale.grandTotal;
+                hourlySales[hour].sales = round2(hourlySales[hour].sales + computeSaleNetRevenue(sale));
                 hourlySales[hour].orders += 1;
             }
         });
@@ -254,6 +302,7 @@ router.get('/audit-payment-modes', async (req, res) => {
                 billNo: true,
                 grandTotal: true,
                 paymentMethod: true,
+                remarks: true,
                 createdAt: true,
                 payments: true
             },
@@ -270,25 +319,53 @@ router.get('/audit-payment-modes', async (req, res) => {
 
         sales.forEach(sale => {
             const mode = sale.paymentMethod || 'CASH';
+            const isRepl = isReplacementSale(sale);
+            const exchCredit = isRepl ? computeSaleExchangeCredit(sale) : 0;
 
-            if (mode === 'SPLIT' && sale.payments && sale.payments.length > 0) {
-                // For split payments, attribute each portion to its correct bucket
-                sale.payments.forEach((payment: any) => {
-                    const pMode = (payment.paymentMode || 'CASH').toUpperCase();
-                    if (!audit[pMode]) audit[pMode] = [];
-                    audit[pMode].push({
+            if ((mode === 'SPLIT' || isRepl) && sale.payments && sale.payments.length > 0) {
+                // Attribute each fresh payment portion to its bucket; exclude EXCHANGE_CREDIT from cash/UPI/card totals
+                const freshPayments = sale.payments.filter(
+                    (p: any) => String(p.paymentMode || '').toUpperCase() !== 'EXCHANGE_CREDIT'
+                );
+                if (freshPayments.length > 0) {
+                    freshPayments.forEach((payment: any) => {
+                        const pMode = (payment.paymentMode || 'CASH').toUpperCase();
+                        if (!audit[pMode]) audit[pMode] = [];
+                        audit[pMode].push({
+                            id: sale.id,
+                            billNo: sale.billNo,
+                            grandTotal: payment.amount,
+                            paymentMethod: pMode,
+                            createdAt: sale.createdAt,
+                            isSplit: mode === 'SPLIT',
+                            isReplacementBill: isRepl,
+                            exchangeCreditAmount: exchCredit,
+                            originalTotal: sale.grandTotal
+                        });
+                    });
+                } else {
+                    if (!audit['EXCHANGE']) audit['EXCHANGE'] = [];
+                    audit['EXCHANGE'].push({
                         id: sale.id,
                         billNo: sale.billNo,
-                        grandTotal: payment.amount,
-                        paymentMethod: pMode,
+                        grandTotal: 0,
+                        paymentMethod: 'EXCHANGE',
                         createdAt: sale.createdAt,
-                        isSplit: true,
+                        isReplacementBill: true,
+                        exchangeCreditAmount: exchCredit,
                         originalTotal: sale.grandTotal
                     });
-                });
+                }
             } else {
+                const netPaid = isRepl ? Math.max(0, Number(sale.grandTotal || 0) - exchCredit) : Number(sale.grandTotal || 0);
                 if (!audit[mode]) audit[mode] = [];
-                audit[mode].push(sale);
+                audit[mode].push({
+                    ...sale,
+                    grandTotal: netPaid,
+                    isReplacementBill: isRepl,
+                    exchangeCreditAmount: exchCredit,
+                    originalTotal: sale.grandTotal
+                });
             }
         });
 

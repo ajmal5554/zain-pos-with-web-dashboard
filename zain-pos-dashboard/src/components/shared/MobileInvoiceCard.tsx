@@ -3,6 +3,7 @@ import { User, FileText, Calendar } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Eye } from 'lucide-react';
 import type { Invoice } from '@/features/invoices/services/invoice.service';
+import { formatCurrency } from '@/lib/format';
 
 interface MobileInvoiceCardProps {
     invoice: Invoice;
@@ -42,7 +43,7 @@ export function MobileInvoiceCard({ invoice, onView }: MobileInvoiceCardProps) {
                     <span>Customer</span>
                 </div>
                 <p className="text-lg font-bold text-primary-600 dark:text-primary-400">
-                    ₹{invoice.total.toLocaleString()}
+                    {formatCurrency(invoice.total || 0)}
                 </p>
             </div>
         </div>

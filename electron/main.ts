@@ -21,7 +21,7 @@ import { logger } from './logger';
 import { getNetworkStatusService, cleanupNetworkStatusService, type NetworkStatus } from './networkStatus.service';
 import { PermissionService, PermissionMiddleware, type UserPermissions } from './permission.service';
 import { quoteRefund, toPaise, validateRefundPayments, validateReturnQuantities } from '../src/lib/refund';
-import { getSaleEditLockReason } from '../src/lib/saleEdit';
+import { getSaleEditLockReason, hasLaterSaleOnBusinessDay, isSameLocalBusinessDay } from '../src/lib/saleEdit';
 import { getStockOverview, getStockMovements } from './stock.service';
 import { getInventoryWorkspace } from './inventory-workspace.service';
 import { assertTrackedStockAvailable } from './tracked-stock.service';
@@ -1925,6 +1925,16 @@ function debouncedProductSync() {
     }, 4000);
 }
 
+let customerSyncTimer: NodeJS.Timeout | null = null;
+function debouncedCustomerSync() {
+    if (customerSyncTimer) clearTimeout(customerSyncTimer);
+    customerSyncTimer = setTimeout(async () => {
+        const setting = await prisma.setting.findUnique({ where: { key: 'CLOUD_API_URL' } }).catch(() => null);
+        if (isCloudDataUploadBlocked(setting?.value).blocked) return;
+        cloudSync.syncCustomersDelta().catch(err => console.warn('Debounced customer sync skipped:', err?.message || err));
+    }, 800);
+}
+
 // Secure database query handler with permission validation
 createSecureIpcHandler(
     'db:secureQuery',
@@ -2072,12 +2082,74 @@ createSecureIpcHandler(
         if (user.role !== 'ADMIN' && !user.permViewCostPrice && containsSensitiveQueryField(args, 'costPrice')) {
             return { success: false, error: 'Permission denied: cost prices are restricted.' };
         }
+        let previousCustomer: any = null;
+        if (model === 'customer' && method === 'update' && args?.where) {
+            previousCustomer = await prisma.customer.findUnique({ where: args.where }).catch(() => null);
+        }
+
         const result = await (prisma as any)[model][method](args);
+
+        // Propagate customer name/phone updates to past Sales & CreditNotes so Sales History & Dashboard stay consistent
+        if (model === 'customer' && method === 'update' && previousCustomer && result) {
+            const nameChanged = previousCustomer.name !== result.name;
+            const phoneChanged = (previousCustomer.phone || null) !== (result.phone || null);
+            if (nameChanged || phoneChanged) {
+                try {
+                    const saleWhere = previousCustomer.phone
+                        ? { customerPhone: previousCustomer.phone }
+                        : { customerName: previousCustomer.name, customerPhone: null };
+
+                    const matchingSales = await prisma.sale.findMany({
+                        where: saleWhere,
+                        select: { id: true }
+                    });
+
+                    if (matchingSales.length > 0) {
+                        const saleIds = matchingSales.map((s: any) => s.id);
+                        await prisma.sale.updateMany({
+                            where: { id: { in: saleIds } },
+                            data: {
+                                customerName: result.name,
+                                customerPhone: result.phone || null,
+                                isSynced: false
+                            }
+                        });
+                        // Queue affected sales for cloud sync in background
+                        prisma.sale.findMany({
+                            where: { id: { in: saleIds } },
+                            include: { items: true, payments: true, user: { select: { id: true, name: true, role: true } } }
+                        }).then((updatedSales: any[]) => {
+                            for (const s of updatedSales) {
+                                cloudSync.queueSale(s).catch(() => {});
+                            }
+                        }).catch(() => {});
+                    }
+
+                    const cnWhere = previousCustomer.phone
+                        ? { customerPhone: previousCustomer.phone }
+                        : { customerName: previousCustomer.name, customerPhone: null };
+                    await prisma.creditNote.updateMany({
+                        where: cnWhere,
+                        data: {
+                            customerName: result.name,
+                            customerPhone: result.phone || null
+                        }
+                    }).catch(() => {});
+                } catch (propErr) {
+                    console.warn('Customer-to-sales propagation warning:', propErr);
+                }
+            }
+        }
 
         // Auto-sync products when created or updated
         if (['create', 'update', 'updateMany', 'delete', 'upsert'].includes(method) &&
             ['product', 'productVariant', 'category'].includes(model)) {
             debouncedProductSync();
+        }
+
+        // Fast auto-sync customers when created or updated
+        if (['create', 'update', 'updateMany', 'upsert'].includes(method) && model === 'customer') {
+            debouncedCustomerSync();
         }
 
         return { success: true, data: maskSessionResult(result, user) };
@@ -2395,6 +2467,7 @@ ipcMain.handle('sales:checkout', async (_event, saleData) => {
 
     if (result?.success && result?.data) {
         cloudSync.queueSale(result.data).catch(err => console.error('Queue Error:', err));
+        debouncedCustomerSync();
     }
     return result;
 });
@@ -2530,6 +2603,7 @@ ipcMain.handle('sales:updatePayment', async (_event, { saleId, paymentData, user
 
     if (result?.success && result?.data) {
         cloudSync.queueSale(result.data).catch(err => console.error('Queue Error:', err));
+        debouncedCustomerSync();
         if (result.auditLog) {
             cloudSync.syncAuditLogs([result.auditLog]).catch(err => console.error('Audit Sync Error:', err));
         }
@@ -2538,6 +2612,30 @@ ipcMain.handle('sales:updatePayment', async (_event, { saleId, paymentData, user
 });
 
 // Get Sale By ID (for change detection before update)
+async function findLaterSaleOnBusinessDay(client: any, sale: any) {
+    const saleDateValue = sale.actualSaleDate || sale.createdAt;
+    const saleDate = saleDateValue instanceof Date ? saleDateValue : new Date(saleDateValue);
+    if (!Number.isFinite(saleDate.getTime())) return null;
+
+    const dayStart = new Date(saleDate);
+    dayStart.setHours(0, 0, 0, 0);
+    const nextDay = new Date(dayStart);
+    nextDay.setDate(nextDay.getDate() + 1);
+    const candidates = await client.sale.findMany({
+        where: {
+            createdAt: { gt: sale.createdAt },
+            OR: [
+                { actualSaleDate: { gte: dayStart, lt: nextDay } },
+                { actualSaleDate: null, createdAt: { gte: dayStart, lt: nextDay } },
+            ],
+        },
+        select: { id: true, billNo: true, createdAt: true, actualSaleDate: true },
+        orderBy: { createdAt: 'desc' },
+    });
+    if (!hasLaterSaleOnBusinessDay(sale, candidates)) return null;
+    return candidates.find((candidate: any) => hasLaterSaleOnBusinessDay(sale, [candidate])) || null;
+}
+
 ipcMain.handle('sales:getSaleById', async (_event, saleId) => {
     try {
         const sale = await prisma.sale.findUnique({
@@ -2561,6 +2659,33 @@ ipcMain.handle('sales:getSaleById', async (_event, saleId) => {
     } catch (error: any) {
         console.error('getSaleById error:', error);
         return { success: false, error: error.message };
+    }
+});
+
+// Check whether a cached POS session still points at the newest bill for its business day.
+ipcMain.handle('sales:canResumeActiveSession', async (_event, saleId: string) => {
+    try {
+        const sale = await prisma.sale.findUnique({
+            where: { id: saleId },
+            include: { exchanges: { select: { id: true } }, refunds: { select: { id: true } }, payments: true },
+        });
+        if (!sale) return { success: true, data: { canResume: false, reason: 'Saved bill no longer exists.' } };
+
+        const saleDate = sale.actualSaleDate || sale.createdAt;
+        if (!isSameLocalBusinessDay(saleDate)) {
+            return { success: true, data: { canResume: false, reason: `Saved bill #${sale.billNo} is from another business day.` } };
+        }
+        const lockReason = getSaleEditLockReason(sale);
+        if (lockReason) return { success: true, data: { canResume: false, reason: lockReason } };
+
+        const laterSale = await findLaterSaleOnBusinessDay(prisma, sale);
+        if (laterSale) {
+            return { success: true, data: { canResume: false, reason: `A newer bill (#${laterSale.billNo}) already exists. Starting a fresh bill to protect the saved sale.` } };
+        }
+        return { success: true, data: { canResume: true } };
+    } catch (error: any) {
+        console.error('canResumeActiveSession error:', error);
+        return { success: false, error: error.message || 'Could not verify the saved POS session.' };
     }
 });
 
@@ -2611,6 +2736,7 @@ ipcMain.handle('sales:updateCustomer', async (_event, { saleId, customerName, cu
                 data: {
                     customerName: finalCustName,
                     customerPhone: validCustPhone,
+                    isSynced: false
                 },
                 include: {
                     items: true,
@@ -2654,7 +2780,8 @@ ipcMain.handle('sales:updateCustomer', async (_event, { saleId, customerName, cu
                             billNo: updated.billNo,
                             customerName: finalCustName,
                             customerPhone: validCustPhone,
-                            updatedBy: user.username || user.name || userId
+                            updatedBy: user.username || user.name || userId,
+                            summary: `Customer assigned to Bill #${updated.billNo}: ${finalCustName}${validCustPhone ? ` (${validCustPhone})` : ''}`
                         }),
                         userId: userId
                     }
@@ -2669,6 +2796,7 @@ ipcMain.handle('sales:updateCustomer', async (_event, { saleId, customerName, cu
         // Queue cloud sync
         try {
             cloudSync.queueSale(updatedSale).catch(err => console.error('CloudSync Sale Queue Error:', err));
+            debouncedCustomerSync();
             if (createdAuditLog) {
                 cloudSync.syncAuditLogs([createdAuditLog]).catch(err => console.error('Audit Sync Error:', err));
             }
@@ -2717,6 +2845,13 @@ ipcMain.handle('sales:updateSale', async (_event, { saleId, saleData, userId }) 
             if (!originalSale) throw new Error("Sale not found.");
             const editLockReason = getSaleEditLockReason(originalSale);
             if (editLockReason) throw new Error(editLockReason);
+            if (!isSameLocalBusinessDay(originalSale.actualSaleDate || originalSale.createdAt)) {
+                throw new Error(`Bill #${originalSale.billNo} is from another business day and cannot be updated in POS.`);
+            }
+            const laterSale = await findLaterSaleOnBusinessDay(tx, originalSale);
+            if (laterSale) {
+                throw new Error(`Bill #${originalSale.billNo} is no longer the latest bill for this business day. A newer bill (#${laterSale.billNo}) exists.`);
+            }
 
             const oldQtyByVariant = new Map<string, number>();
             for (const item of originalSale.items) {
@@ -3116,6 +3251,7 @@ ipcMain.handle('sales:updateSale', async (_event, { saleId, saleData, userId }) 
 
     if (result?.success && result?.data) {
         cloudSync.queueSale(result.data).catch(err => console.error('Queue Error:', err));
+        debouncedCustomerSync();
         if (result.auditLog) {
             cloudSync.syncAuditLogs([result.auditLog]).catch(err => console.error('Audit Sync Error:', err));
         }
@@ -3583,6 +3719,14 @@ createSecureIpcHandler(
             }
             if (result.data.exchange) {
                 cloudSync.queueExchange(result.data.exchange).catch(err => console.error('Queue exchange error:', err));
+                if (result.data.exchange.originalInvoiceId) {
+                    prisma.sale.findUnique({
+                        where: { id: result.data.exchange.originalInvoiceId },
+                        include: { items: true, payments: true, user: { select: { id: true, name: true, role: true } } }
+                    }).then((origSale: any) => {
+                        if (origSale) cloudSync.queueSale(origSale).catch(() => {});
+                    }).catch(() => {});
+                }
             }
         }
         return result;

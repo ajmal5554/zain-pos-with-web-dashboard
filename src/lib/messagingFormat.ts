@@ -1,4 +1,5 @@
 import { format as formatDate } from 'date-fns';
+import { formatIndianCurrency } from './format';
 import { DEFAULT_MESSAGING_CONFIG } from '../types/messaging';
 import type {
     MessagingConfig,
@@ -85,23 +86,23 @@ export function buildInvoiceMessageWhatsApp(payload: InvoiceMessagePayload): str
     lines.push('*PURCHASED ITEMS:*');
     (payload.items || []).forEach((item) => {
         const variantSuffix = item.variantInfo ? ` (${item.variantInfo})` : '';
-        const itemLine = `• ${item.name}${variantSuffix} x ${item.quantity} = ₹${Number(item.total).toFixed(2)}`;
+        const itemLine = `• ${item.name}${variantSuffix} x ${item.quantity} = ${formatIndianCurrency(Number(item.total))}`;
         lines.push(itemLine);
     });
 
     lines.push('────────────────────────');
-    lines.push(`Subtotal: ₹${Number(payload.subtotal || 0).toFixed(2)}`);
+    lines.push(`Subtotal: ${formatIndianCurrency(Number(payload.subtotal || 0))}`);
     if (payload.discount && Number(payload.discount) > 0) {
-        lines.push(`Discount: -₹${Number(payload.discount).toFixed(2)}`);
+        lines.push(`Discount: -${formatIndianCurrency(Number(payload.discount))}`);
     }
-    lines.push(`*GRAND TOTAL: ₹${Number(payload.grandTotal || 0).toFixed(2)}*`);
+    lines.push(`*GRAND TOTAL: ${formatIndianCurrency(Number(payload.grandTotal || 0))}*`);
 
     const pmt = payload.paymentMethod || 'CASH';
     let pmtLine = `Payment: *${pmt}*`;
     if (payload.paidAmount !== undefined && Number(payload.paidAmount) > 0) {
-        pmtLine += ` (Paid: ₹${Number(payload.paidAmount).toFixed(2)}`;
+        pmtLine += ` (Paid: ${formatIndianCurrency(Number(payload.paidAmount))}`;
         if (payload.changeAmount && Number(payload.changeAmount) > 0) {
-            pmtLine += ` | Change: ₹${Number(payload.changeAmount).toFixed(2)}`;
+            pmtLine += ` | Change: ${formatIndianCurrency(Number(payload.changeAmount))}`;
         }
         pmtLine += ')';
     }
@@ -112,18 +113,18 @@ export function buildInvoiceMessageWhatsApp(payload: InvoiceMessagePayload): str
         const totalRedeemed = payload.appliedStoreCredit.reduce((sum, c) => sum + c.amount, 0);
         const codes = payload.appliedStoreCredit.map(c => c.code).filter(Boolean).join(', ');
         lines.push('────────────────────────');
-        lines.push(`*Store Credit Redeemed: ₹${totalRedeemed.toFixed(2)}*`);
+        lines.push(`*Store Credit Redeemed: ${formatIndianCurrency(totalRedeemed)}*`);
         if (codes) lines.push(`Voucher: ${codes}`);
     }
 
     // Active store credit balance notification
     if (payload.activeStoreCreditBalance && payload.activeStoreCreditBalance > 0) {
         lines.push('────────────────────────');
-        lines.push(`*STORE CREDIT BALANCE: ₹${payload.activeStoreCreditBalance.toFixed(2)}*`);
+        lines.push(`*STORE CREDIT BALANCE: ${formatIndianCurrency(payload.activeStoreCreditBalance)}*`);
         if (payload.activeStoreCreditCodes && payload.activeStoreCreditCodes.length > 0) {
             lines.push(`Voucher Code(s): *${payload.activeStoreCreditCodes.join(', ')}*`);
         }
-        lines.push(`_(You have ₹${payload.activeStoreCreditBalance.toFixed(2)} available to redeem on your next visit!)_`);
+        lines.push(`_(You have ${formatIndianCurrency(payload.activeStoreCreditBalance)} available to redeem on your next visit!)_`);
     }
 
     const cleanReviewUrl = payload.reviewUrl?.trim();
@@ -193,13 +194,13 @@ export function buildStoreCreditMessageWhatsApp(payload: StoreCreditMessagePaylo
     lines.push(`A store credit voucher has been issued to your mobile number (${payload.customerPhone}).`);
     lines.push('────────────────────────');
     lines.push(`Voucher Code: *${payload.code}*`);
-    lines.push(`Credit Amount: *₹${Number(payload.amount).toFixed(2)}*`);
-    lines.push(`Remaining Balance: *₹${Number(payload.remainingAmount).toFixed(2)}*`);
+    lines.push(`Credit Amount: *${formatIndianCurrency(Number(payload.amount))}*`);
+    lines.push(`Remaining Balance: *${formatIndianCurrency(Number(payload.remainingAmount))}*`);
     if (payload.reason) {
         lines.push(`Reason: ${payload.reason}`);
     }
     if (payload.totalActiveBalance && payload.totalActiveBalance > payload.remainingAmount) {
-        lines.push(`Total Available Credit: *₹${Number(payload.totalActiveBalance).toFixed(2)}*`);
+        lines.push(`Total Available Credit: *${formatIndianCurrency(Number(payload.totalActiveBalance))}*`);
     }
     lines.push('────────────────────────');
     lines.push('Show this voucher code at checkout to redeem against your purchase.');

@@ -7,6 +7,18 @@ export async function ensureLocalDefaults() {
         console.warn('JWT_SECRET is not set. Using a local development fallback.');
     }
 
+    // Mark any legacy __replaced_ sales as REPLACED so they are excluded from dashboard lists and totals
+    const legacyReplaced = await prisma.sale.updateMany({
+        where: {
+            billNo: { contains: '__replaced_' },
+            status: { not: 'REPLACED' }
+        },
+        data: { status: 'REPLACED' }
+    });
+    if (legacyReplaced.count > 0) {
+        console.log(`Marked ${legacyReplaced.count} legacy __replaced_ sale(s) as REPLACED.`);
+    }
+
     const userCount = await prisma.user.count();
     if (userCount > 0) return;
 

@@ -103,6 +103,7 @@ export function initBrowserBridge() {
             getNextBillNo: (dateStr?: string) => callIpc('sales:getNextBillNo', { dateStr }),
             checkout: (data: any) => callIpc('sales:checkout', data),
             getSaleById: (saleId: string) => callIpc('sales:getSaleById', { saleId }),
+            canResumeActiveSession: (saleId: string) => callIpc('sales:canResumeActiveSession', { saleId }),
             updatePayment: (data: any) => callIpc('sales:updatePayment', data),
             updateSale: (data: any) => callIpc('sales:updateSale', data),
             updateCustomer: (data: any) => callIpc('sales:updateCustomer', data),

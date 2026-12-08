@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { prisma } from '../lib/prisma';
 import { authMiddleware, type AuthRequest } from '../middleware/auth';
 import { requireAnyPermission } from '../lib/rbac';
+import { computeSaleExchangeCredit, computeSaleNetRevenue, isReplacementSale } from '../lib/cashDrawerMath';
 
 const router = Router();
 
@@ -67,10 +68,14 @@ router.get('/revenue', async (req, res) => {
             where: {
                 status: 'COMPLETED',
                 ...buildEffectiveSaleDateWhere(startDate)
+            },
+            include: {
+                payments: { select: { paymentMode: true, amount: true } },
+                refunds: { select: { totalRefundAmount: true } }
             }
         });
 
-        const totalRevenue = sales.reduce((sum, s) => sum + s.grandTotal, 0);
+        const totalRevenue = sales.reduce((sum, s) => sum + computeSaleNetRevenue(s), 0);
         const averageRevenue = sales.length > 0 ? totalRevenue / sales.length : 0;
 
         res.json({
@@ -294,7 +299,7 @@ router.get('/gst', async (req, res) => {
         for (const sale of sales) {
             if (sale.status === 'VOIDED') continue;
 
-            const isReplacement = sale.paymentMethod === 'EXCHANGE' || (sale.remarks || '').includes('Replacement sale for Invoice');
+            const isReplacement = isReplacementSale(sale);
             let freshCash = 0, freshUpi = 0, freshCard = 0;
             if (sale.payments && sale.payments.length > 0) {
                 for (const p of sale.payments) {
@@ -415,6 +420,7 @@ router.get('/gst', async (req, res) => {
                 hsnEntry.totalAmount = round2(hsnEntry.totalAmount + itemNet);
             }
 
+            const freshPayments = sale.payments?.filter((p: any) => String(p.paymentMode || '').toUpperCase() !== 'EXCHANGE_CREDIT') || [];
             completedSaleRows.push({
                 id: sale.id,
                 billNo: sale.billNo,
@@ -428,9 +434,11 @@ router.get('/gst', async (req, res) => {
                 sgst,
                 totalTax,
                 grandTotal,
+                isReplacementBill: isReplacementSale(sale),
+                exchangeCreditAmount: isReplacementSale(sale) ? computeSaleExchangeCredit(sale) : 0,
                 paymentMethod: sale.paymentMethod,
-                payments: sale.paymentMethod === 'SPLIT' && sale.payments?.length
-                    ? sale.payments.map(p => ({ paymentMode: p.paymentMode, amount: p.amount }))
+                payments: sale.paymentMethod === 'SPLIT' && freshPayments.length
+                    ? freshPayments.map(p => ({ paymentMode: p.paymentMode, amount: p.amount }))
                     : undefined
             });
         }

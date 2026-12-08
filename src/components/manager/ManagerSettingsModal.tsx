@@ -47,12 +47,12 @@ export const ManagerSettingsModal: React.FC<ManagerSettingsModalProps> = ({
         setSaving(true);
         try {
             await onSave({
-                minGrossMarginPercent,
-                deadStockDays,
-                slowStockDays,
-                leadTimeDays,
-                bufferDays,
-                highBillDiscountPercent,
+                minGrossMarginPercent: Number.isFinite(minGrossMarginPercent) ? minGrossMarginPercent : 0,
+                deadStockDays: Number.isFinite(deadStockDays) ? deadStockDays : config.deadStockDays,
+                slowStockDays: Number.isFinite(slowStockDays) ? slowStockDays : config.slowStockDays,
+                leadTimeDays: Number.isFinite(leadTimeDays) ? leadTimeDays : 0,
+                bufferDays: Number.isFinite(bufferDays) ? bufferDays : 1,
+                highBillDiscountPercent: Number.isFinite(highBillDiscountPercent) ? highBillDiscountPercent : config.highBillDiscountPercent,
                 includeTaxInFloorCheck,
                 ...(geminiApiKey.trim() ? { geminiApiKey: geminiApiKey.trim() } : {}),
             });
@@ -79,8 +79,9 @@ export const ManagerSettingsModal: React.FC<ManagerSettingsModalProps> = ({
                             type="number"
                             min={0}
                             max={60}
-                            value={minGrossMarginPercent}
-                            onChange={(e) => setMinGrossMarginPercent(Number(e.target.value))}
+                            placeholder="0"
+                            value={Number.isNaN(minGrossMarginPercent) ? '' : minGrossMarginPercent}
+                            onChange={(e) => setMinGrossMarginPercent(e.target.value === '' ? NaN : Number(e.target.value))}
                             className="input text-sm"
                             disabled={!canEdit}
                         />
@@ -92,8 +93,9 @@ export const ManagerSettingsModal: React.FC<ManagerSettingsModalProps> = ({
                             type="number"
                             min={1}
                             max={80}
-                            value={highBillDiscountPercent}
-                            onChange={(e) => setHighBillDiscountPercent(Number(e.target.value))}
+                            placeholder="1"
+                            value={Number.isNaN(highBillDiscountPercent) ? '' : highBillDiscountPercent}
+                            onChange={(e) => setHighBillDiscountPercent(e.target.value === '' ? NaN : Number(e.target.value))}
                             className="input text-sm"
                             disabled={!canEdit}
                         />
@@ -105,8 +107,9 @@ export const ManagerSettingsModal: React.FC<ManagerSettingsModalProps> = ({
                             type="number"
                             min={14}
                             max={365}
-                            value={deadStockDays}
-                            onChange={(e) => setDeadStockDays(Number(e.target.value))}
+                            placeholder="14"
+                            value={Number.isNaN(deadStockDays) ? '' : deadStockDays}
+                            onChange={(e) => setDeadStockDays(e.target.value === '' ? NaN : Number(e.target.value))}
                             className="input text-sm"
                             disabled={!canEdit}
                         />
@@ -117,8 +120,9 @@ export const ManagerSettingsModal: React.FC<ManagerSettingsModalProps> = ({
                             type="number"
                             min={7}
                             max={180}
-                            value={slowStockDays}
-                            onChange={(e) => setSlowStockDays(Number(e.target.value))}
+                            placeholder="7"
+                            value={Number.isNaN(slowStockDays) ? '' : slowStockDays}
+                            onChange={(e) => setSlowStockDays(e.target.value === '' ? NaN : Number(e.target.value))}
                             className="input text-sm"
                             disabled={!canEdit}
                         />
@@ -129,8 +133,9 @@ export const ManagerSettingsModal: React.FC<ManagerSettingsModalProps> = ({
                             type="number"
                             min={0}
                             max={90}
-                            value={leadTimeDays}
-                            onChange={(e) => setLeadTimeDays(Number(e.target.value))}
+                            placeholder="0"
+                            value={Number.isNaN(leadTimeDays) ? '' : leadTimeDays}
+                            onChange={(e) => setLeadTimeDays(e.target.value === '' ? NaN : Number(e.target.value))}
                             className="input text-sm"
                             disabled={!canEdit}
                         />
@@ -141,8 +146,9 @@ export const ManagerSettingsModal: React.FC<ManagerSettingsModalProps> = ({
                             type="number"
                             min={1}
                             max={90}
-                            value={bufferDays}
-                            onChange={(e) => setBufferDays(Number(e.target.value))}
+                            placeholder="1"
+                            value={Number.isNaN(bufferDays) ? '' : bufferDays}
+                            onChange={(e) => setBufferDays(e.target.value === '' ? NaN : Number(e.target.value))}
                             className="input text-sm"
                             disabled={!canEdit}
                         />

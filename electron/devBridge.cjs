@@ -486,6 +486,49 @@ function createDevBridgeHandler(options = {}) {
                         break;
                     }
 
+                    case 'sales:canResumeActiveSession': {
+                        const sale = await prisma.sale.findUnique({
+                            where: { id: args?.saleId },
+                            include: { exchanges: { select: { id: true } }, refunds: { select: { id: true } }, payments: true },
+                        });
+                        if (!sale) {
+                            responseData = { success: true, data: { canResume: false, reason: 'Saved bill no longer exists.' } };
+                            break;
+                        }
+                        const saleEdit = loadTypeScriptModule(path.resolve(__dirname, '../src/lib/saleEdit.ts'));
+                        const saleDate = sale.actualSaleDate || sale.createdAt;
+                        if (!saleEdit.isSameLocalBusinessDay(saleDate)) {
+                            responseData = { success: true, data: { canResume: false, reason: `Saved bill #${sale.billNo} is from another business day.` } };
+                            break;
+                        }
+                        const lockReason = saleEdit.getSaleEditLockReason(sale);
+                        if (lockReason) {
+                            responseData = { success: true, data: { canResume: false, reason: lockReason } };
+                            break;
+                        }
+                        const date = saleDate instanceof Date ? saleDate : new Date(saleDate);
+                        const dayStart = new Date(date);
+                        dayStart.setHours(0, 0, 0, 0);
+                        const nextDay = new Date(dayStart);
+                        nextDay.setDate(nextDay.getDate() + 1);
+                        const candidates = await prisma.sale.findMany({
+                            where: {
+                                createdAt: { gt: sale.createdAt },
+                                OR: [
+                                    { actualSaleDate: { gte: dayStart, lt: nextDay } },
+                                    { actualSaleDate: null, createdAt: { gte: dayStart, lt: nextDay } },
+                                ],
+                            },
+                            select: { id: true, billNo: true, createdAt: true, actualSaleDate: true },
+                            orderBy: { createdAt: 'desc' },
+                        });
+                        const laterSale = candidates.find(candidate => saleEdit.hasLaterSaleOnBusinessDay(sale, [candidate]));
+                        responseData = laterSale
+                            ? { success: true, data: { canResume: false, reason: `A newer bill (#${laterSale.billNo}) already exists. Starting a fresh bill to protect the saved sale.` } }
+                            : { success: true, data: { canResume: true } };
+                        break;
+                    }
+
                     case 'sales:updateCustomer': {
                         const { saleId, customerName, customerPhone } = args || {};
                         if (!saleId) {

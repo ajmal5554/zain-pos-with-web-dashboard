@@ -397,7 +397,7 @@ export const LabelDesigner: React.FC = () => {
                             {(selectedBlock.type === 'barcode' || selectedBlock.type === 'spacer') && (
                                 <div>
                                     <label className="text-xs font-bold text-gray-500 uppercase">Height (px)</label>
-                                    <Input type="number" min="1" max="300" value={selectedBlock.styles.height || (selectedBlock.type === 'spacer' ? 10 : 30)} onChange={(e) => updateSelectedBlock({ height: Number(e.target.value) })} />
+                                    <Input type="number" min="1" max="300" placeholder="30" value={selectedBlock.styles.height ?? ''} onChange={(e) => updateSelectedBlock({ height: e.target.value === '' ? undefined : Number(e.target.value) })} />
                                 </div>
                             )}
 
@@ -405,11 +405,11 @@ export const LabelDesigner: React.FC = () => {
                             <div className="grid grid-cols-2 gap-2">
                                 <div>
                                     <label className="text-xs font-bold text-gray-500 uppercase">Top</label>
-                                    <Input type="number" value={selectedBlock.styles.marginTop || 0} onChange={(e) => updateSelectedBlock({ marginTop: parseInt(e.target.value) })} />
+                                    <Input type="number" placeholder="0" value={selectedBlock.styles.marginTop ?? ''} onChange={(e) => updateSelectedBlock({ marginTop: e.target.value === '' ? undefined : parseInt(e.target.value, 10) })} />
                                 </div>
                                 <div>
                                     <label className="text-xs font-bold text-gray-500 uppercase">Bottom</label>
-                                    <Input type="number" value={selectedBlock.styles.marginBottom || 0} onChange={(e) => updateSelectedBlock({ marginBottom: parseInt(e.target.value) })} />
+                                    <Input type="number" placeholder="0" value={selectedBlock.styles.marginBottom ?? ''} onChange={(e) => updateSelectedBlock({ marginBottom: e.target.value === '' ? undefined : parseInt(e.target.value, 10) })} />
                                 </div>
                             </div>
 
@@ -459,10 +459,10 @@ export const LabelDesigner: React.FC = () => {
                         <div className="rounded-lg border border-gray-200 dark:border-gray-700 p-4">
                             <h5 className="text-xs font-black uppercase tracking-widest text-gray-400 mb-3">Spacing & Offsets</h5>
                             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                                <Input label="Gap X" type="number" value={stickConfig.gapX} onChange={e => setStickConfig({ ...stickConfig, gapX: Number(e.target.value) })} />
-                                <Input label="Preview row gap (mm)" type="number" value={stickConfig.gapY} onChange={e => setStickConfig({ ...stickConfig, gapY: Number(e.target.value) })} />
-                                <Input label="Margin L" type="number" value={stickConfig.marginLeft} onChange={e => setStickConfig({ ...stickConfig, marginLeft: Number(e.target.value) })} />
-                                <Input label="Margin T" type="number" value={stickConfig.marginTop} onChange={e => setStickConfig({ ...stickConfig, marginTop: Number(e.target.value) })} />
+                                <Input label="Gap X" type="number" placeholder="0" value={Number.isNaN(stickConfig.gapX) ? '' : stickConfig.gapX} onChange={e => setStickConfig({ ...stickConfig, gapX: e.target.value === '' ? NaN : Number(e.target.value) })} onBlur={() => { if (Number.isNaN(stickConfig.gapX)) setStickConfig({ ...stickConfig, gapX: 0 }); }} />
+                                <Input label="Preview row gap (mm)" type="number" placeholder="0" value={Number.isNaN(stickConfig.gapY) ? '' : stickConfig.gapY} onChange={e => setStickConfig({ ...stickConfig, gapY: e.target.value === '' ? NaN : Number(e.target.value) })} onBlur={() => { if (Number.isNaN(stickConfig.gapY)) setStickConfig({ ...stickConfig, gapY: 0 }); }} />
+                                <Input label="Margin L" type="number" placeholder="0" value={Number.isNaN(stickConfig.marginLeft) ? '' : stickConfig.marginLeft} onChange={e => setStickConfig({ ...stickConfig, marginLeft: e.target.value === '' ? NaN : Number(e.target.value) })} onBlur={() => { if (Number.isNaN(stickConfig.marginLeft)) setStickConfig({ ...stickConfig, marginLeft: 0 }); }} />
+                                <Input label="Margin T" type="number" placeholder="0" value={Number.isNaN(stickConfig.marginTop) ? '' : stickConfig.marginTop} onChange={e => setStickConfig({ ...stickConfig, marginTop: e.target.value === '' ? NaN : Number(e.target.value) })} onBlur={() => { if (Number.isNaN(stickConfig.marginTop)) setStickConfig({ ...stickConfig, marginTop: 0 }); }} />
                             </div>
                             <p className="text-xs text-gray-500 mt-2">Printing sends one row at a time. Physical vertical label gaps and feed are controlled by the printer driver; preview row gap only spaces the on-screen rows.</p>
                         </div>

@@ -431,6 +431,7 @@ class CloudSyncService {
 
             let salesCount = 0;
             let productsCount = 0;
+            let customersCount = 0;
             let exchangesCount = 0;
             let refundsCount = 0;
             let cataloguePending = 0;
@@ -444,6 +445,14 @@ class CloudSyncService {
             } catch (prodErr: any) {
                 console.warn('⚡ [Smart Sync] Product sync step warning:', prodErr?.message || prodErr);
                 stepErrors.push(prodErr?.message || 'Product sync failed');
+            }
+
+            // 3b. Delta Sync: Customers
+            try {
+                customersCount += await this.syncCustomersDelta();
+            } catch (custErr: any) {
+                console.warn('⚡ [Smart Sync] Customer sync step warning:', custErr?.message || custErr);
+                stepErrors.push(custErr?.message || 'Customer sync failed');
             }
 
             // 4. Delta Sync: Sales & Voids (verifying status, totals, and cash split against cloud)
@@ -614,10 +623,10 @@ class CloudSyncService {
                 console.warn('AI Manager snapshot sync skipped:', err?.message || err)
             );
 
-            const totalSynced = salesCount + productsCount + exchangesCount + refundsCount;
+            const totalSynced = salesCount + productsCount + customersCount + exchangesCount + refundsCount;
             const baseMessage = totalSynced === 0
                 ? 'All data is fully synchronized with cloud.'
-                : `Synced: ${salesCount} sales/voids, ${productsCount} products, ${exchangesCount} exchanges, ${refundsCount} refunds.`;
+                : `Synced: ${salesCount} sales/voids, ${productsCount} products, ${customersCount} customers, ${exchangesCount} exchanges, ${refundsCount} refunds.`;
             const message = cataloguePending > 0
                 ? `Sales sync completed. ${cataloguePending} catalogue products remain safely on this PC pending a compatible cloud catalogue update.`
                 : stepErrors.length > 0
@@ -632,6 +641,7 @@ class CloudSyncService {
                     message,
                     salesSynced: salesCount,
                     productsSynced: productsCount,
+                    customersSynced: customersCount,
                     exchangesSynced: exchangesCount,
                     refundsSynced: refundsCount,
                     cataloguePending
@@ -642,6 +652,7 @@ class CloudSyncService {
                 message,
                 salesSynced: salesCount,
                 productsSynced: productsCount,
+                customersSynced: customersCount,
                 exchangesSynced: exchangesCount,
                 refundsSynced: refundsCount,
                 cataloguePending
@@ -652,6 +663,27 @@ class CloudSyncService {
         } finally {
             this.isSyncing = false;
         }
+    }
+
+    // Fast Delta Sync for Customers (used on customer create/update and inside verifyAndSync)
+    async syncCustomersDelta(): Promise<number> {
+        if (!this.apiUrl || !prisma) return 0;
+        const customers = await prisma.customer.findMany({
+            where: { isSynced: false }
+        });
+        if (customers.length === 0) return 0;
+
+        await axios.post(`${this.apiUrl}/api/sync/customers`, { customers }, {
+            headers: this.getSyncHeaders(),
+            timeout: 15000
+        });
+
+        await prisma.customer.updateMany({
+            where: { id: { in: customers.map((c: any) => c.id) } },
+            data: { isSynced: true, lastSyncedAt: new Date() }
+        });
+
+        return customers.length;
     }
 
     // Legacy/Manual Sync methods
