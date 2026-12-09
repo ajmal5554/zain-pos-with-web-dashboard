@@ -241,13 +241,27 @@ export default function CustomersPage() {
                         {customer.name.slice(0, 2).toUpperCase()}
                     </div>
                     <div>
-                        <button
-                            onClick={() => viewCustomerDetails(customer)}
-                            className="font-medium text-sm hover:underline text-left"
-                        >
-                            {customer.name}
-                        </button>
-                        <p className="text-xs text-muted-foreground">ID: {customer.id.slice(0, 8).toUpperCase()}</p>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                                onClick={() => viewCustomerDetails(customer)}
+                                className="font-medium text-sm hover:underline text-left"
+                            >
+                                {customer.name}
+                            </button>
+                            {(customer.fromSales || customer.id.startsWith('sale-cust-')) && (
+                                <Badge
+                                    variant="secondary"
+                                    className="text-[10px] px-1.5 py-0 font-medium bg-amber-50 text-amber-700 border border-amber-200"
+                                >
+                                    From Bill
+                                </Badge>
+                            )}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                            {customer.id.startsWith('sale-cust-')
+                                ? 'Synced from invoice'
+                                : `ID: ${customer.id.slice(0, 8).toUpperCase()}`}
+                        </p>
                     </div>
                 </div>
             )

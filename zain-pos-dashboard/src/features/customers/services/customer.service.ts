@@ -9,6 +9,7 @@ export interface Customer {
     gstin: string | null;
     createdAt: string;
     updatedAt: string;
+    fromSales?: boolean;
 }
 
 export interface CustomerResponse {
