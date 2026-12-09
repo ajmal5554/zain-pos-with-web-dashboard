@@ -30,7 +30,7 @@ export interface CloudWhatsAppConfig {
 }
 
 const DEFAULT_AUTO_REPLY_MSG =
-    'Thank you for messaging *Zain Gents Palace*! 🙏 We have received your message and our team can reply directly here.\n\nFor immediate stock & size inquiries on WhatsApp, message our store desk:\n👉 https://wa.me/919037106449\n\nOr call us at 📞 +91 90371 06449';
+    'Thank you for messaging *Zain Gents Palace*! 🙏 Reply right here with your size/stock inquiry or payment screenshot — our team will respond directly in this chat.\n\nFor urgent calls: 📞 +91 90371 06449';
 
 function normalizeWaPhone(phone: string): string {
     const digits = (phone || '').replace(/\D/g, '');
@@ -174,6 +174,73 @@ async function sendMetaTextMessage(
             type: 'text',
             text: { preview_url: true, body: bodyText },
         }),
+    });
+
+    const data: any = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        const errMsg = data?.error?.message || `Meta API HTTP ${response.status}`;
+        return { error: errMsg };
+    }
+
+    return { messageId: data?.messages?.[0]?.id };
+}
+
+async function uploadMetaMediaBuffer(
+    base64Data: string,
+    mimeType: string,
+    filename: string,
+    config: CloudWhatsAppConfig
+): Promise<{ mediaId?: string; cleanBase64: string; cleanMime: string; error?: string }> {
+    if (!config.metaPhoneNumberId || !config.metaAccessToken) {
+        return { cleanBase64: '', cleanMime: 'image/jpeg', error: 'Meta credentials not yet synced to cloud server.' };
+    }
+
+    const stripped = String(base64Data || '').replace(/^data:[^;]+;base64,/i, '').trim();
+    const cleanMime = String(mimeType || 'image/jpeg').trim() || 'image/jpeg';
+    const buf = Buffer.from(stripped, 'base64');
+    if (!buf.length) {
+        return { cleanBase64: '', cleanMime, error: 'Empty image payload.' };
+    }
+
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', cleanMime);
+    form.append('file', new Blob([buf], { type: cleanMime }), filename || 'poster.jpg');
+
+    const url = `https://graph.facebook.com/v22.0/${config.metaPhoneNumberId}/media`;
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${config.metaAccessToken}`,
+        },
+        body: form,
+    });
+
+    const data: any = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.id) {
+        const errMsg = data?.error?.message || `Meta Media API HTTP ${response.status}`;
+        return { cleanBase64: stripped, cleanMime, error: errMsg };
+    }
+
+    return { mediaId: String(data.id), cleanBase64: stripped, cleanMime };
+}
+
+async function sendMetaGraphMessage(
+    payload: Record<string, any>,
+    config: CloudWhatsAppConfig
+): Promise<{ messageId?: string; error?: string }> {
+    if (!config.metaPhoneNumberId || !config.metaAccessToken) {
+        return { error: 'Meta credentials not yet synced to cloud server.' };
+    }
+
+    const url = `https://graph.facebook.com/v22.0/${config.metaPhoneNumberId}/messages`;
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${config.metaAccessToken}`,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
     });
 
     const data: any = await response.json().catch(() => ({}));
@@ -742,6 +809,229 @@ router.post('/reply', requireInboxAuth, async (req, res) => {
         }
 
         res.json({ success: true, data: saved });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+router.post('/reply-media', requireInboxAuth, async (req, res) => {
+    try {
+        const { phone, mode, caption, images } = req.body || {};
+        const rawImages: any[] = Array.isArray(images) ? images : [];
+        if (!phone || rawImages.length === 0) {
+            return res.status(400).json({ success: false, error: 'Phone and at least one image are required.' });
+        }
+        if (rawImages.length > 10) {
+            return res.status(400).json({ success: false, error: 'Maximum 10 images can be sent in one batch.' });
+        }
+
+        const normalizedPhone = normalizeWaPhone(String(phone));
+        const config = await getWebhookConfig();
+        const contact = await prisma.whatsAppContact.findUnique({ where: { phone: normalizedPhone } });
+
+        const lastInboundMs = contact?.lastInboundAt ? new Date(contact.lastInboundAt).getTime() : 0;
+        const windowOpen = lastInboundMs > 0 && Date.now() - lastInboundMs < 24 * 60 * 60 * 1000;
+        if (!windowOpen) {
+            return res.status(400).json({
+                success: false,
+                error: '24-hour customer reply window has expired. Meta only allows free-form images/carousels within 24 hours of a customer message.',
+            });
+        }
+
+        const uploaded: Array<{ mediaId: string; cleanBase64: string; cleanMime: string; caption: string }> = [];
+        for (let idx = 0; idx < rawImages.length; idx++) {
+            const img = rawImages[idx] || {};
+            const up = await uploadMetaMediaBuffer(
+                String(img.base64 || ''),
+                String(img.mimeType || 'image/jpeg'),
+                String(img.filename || `poster-${idx + 1}.jpg`),
+                config
+            );
+            if (up.error || !up.mediaId) {
+                return res.status(502).json({ success: false, error: up.error || 'Failed to upload media to Meta.' });
+            }
+            uploaded.push({
+                mediaId: up.mediaId,
+                cleanBase64: up.cleanBase64,
+                cleanMime: up.cleanMime,
+                caption: String(img.caption || '').trim(),
+            });
+        }
+
+        const wantCarousel = String(mode || '').toUpperCase() === 'CAROUSEL' && uploaded.length >= 2;
+        const savedMessages: any[] = [];
+        const introText = String(caption || '').trim() || 'Shared from *Zain Gents Palace* — swipe to view all styles 👇';
+
+        if (wantCarousel) {
+            const ctaBasePhone = '919778404804';
+            const sendRes = await sendMetaGraphMessage(
+                {
+                    messaging_product: 'whatsapp',
+                    recipient_type: 'individual',
+                    to: normalizedPhone,
+                    type: 'interactive',
+                    interactive: {
+                        type: 'carousel',
+                        body: { text: introText.slice(0, 1024) },
+                        action: {
+                            cards: uploaded.map((item, idx) => {
+                                const cardBody = (item.caption || `Style ${idx + 1} — Zain Gents Palace`).slice(0, 160);
+                                const prefill = encodeURIComponent(`Hi Zain Gents Palace, I'm interested in: ${cardBody}`);
+                                return {
+                                    card_index: idx,
+                                    type: 'cta_url',
+                                    header: {
+                                        type: 'image',
+                                        image: { id: item.mediaId },
+                                    },
+                                    body: { text: cardBody },
+                                    action: {
+                                        name: 'cta_url',
+                                        parameters: {
+                                            display_text: 'Enquire on Chat',
+                                            url: `https://wa.me/${ctaBasePhone}?text=${prefill}`,
+                                        },
+                                    },
+                                };
+                            }),
+                        },
+                    },
+                },
+                config
+            );
+
+            if (sendRes.error) {
+                return res.status(502).json({ success: false, error: sendRes.error });
+            }
+
+            const wamid = sendRes.messageId || `out-carousel-${Date.now()}`;
+            const saved = await prisma.whatsAppMessage.create({
+                data: {
+                    waMessageId: wamid,
+                    customerPhone: normalizedPhone,
+                    customerName: contact?.name || null,
+                    direction: 'OUTBOUND',
+                    type: 'carousel',
+                    body: `[Carousel: ${uploaded.length} photos] ${introText}`,
+                    mediaId: uploaded[0].mediaId,
+                    mediaMimeType: uploaded[0].cleanMime,
+                    mediaBase64: uploaded[0].cleanBase64,
+                    isAutoReply: false,
+                    read: true,
+                    status: 'SENT',
+                },
+            });
+
+            await prisma.whatsAppDispatchStatus
+                .upsert({
+                    where: { waMessageId: wamid },
+                    create: {
+                        waMessageId: wamid,
+                        recipientPhone: normalizedPhone,
+                        campaignName: 'WA Inbox Carousel',
+                        templateName: '24h_interactive_carousel',
+                        status: 'SENT',
+                    },
+                    update: {
+                        campaignName: 'WA Inbox Carousel',
+                        templateName: '24h_interactive_carousel',
+                    },
+                })
+                .catch(() => {});
+
+            savedMessages.push({
+                ...saved,
+                mediaBase64: undefined,
+                mediaDataUrl: `data:${uploaded[0].cleanMime};base64,${uploaded[0].cleanBase64}`,
+            });
+        } else {
+            for (let idx = 0; idx < uploaded.length; idx++) {
+                const item = uploaded[idx];
+                const effectiveCaption = item.caption || (idx === 0 ? String(caption || '').trim() : '');
+                const sendRes = await sendMetaGraphMessage(
+                    {
+                        messaging_product: 'whatsapp',
+                        recipient_type: 'individual',
+                        to: normalizedPhone,
+                        type: 'image',
+                        image: {
+                            id: item.mediaId,
+                            ...(effectiveCaption ? { caption: effectiveCaption.slice(0, 1024) } : {}),
+                        },
+                    },
+                    config
+                );
+
+                if (sendRes.error) {
+                    return res.status(502).json({
+                        success: false,
+                        error: `Sent ${savedMessages.length}/${uploaded.length} images before error: ${sendRes.error}`,
+                        data: savedMessages,
+                    });
+                }
+
+                const wamid = sendRes.messageId || `out-img-${Date.now()}-${idx}`;
+                const saved = await prisma.whatsAppMessage.create({
+                    data: {
+                        waMessageId: wamid,
+                        customerPhone: normalizedPhone,
+                        customerName: contact?.name || null,
+                        direction: 'OUTBOUND',
+                        type: 'image',
+                        body: effectiveCaption || 'Photo attachment',
+                        mediaId: item.mediaId,
+                        mediaMimeType: item.cleanMime,
+                        mediaBase64: item.cleanBase64,
+                        isAutoReply: false,
+                        read: true,
+                        status: 'SENT',
+                    },
+                });
+
+                await prisma.whatsAppDispatchStatus
+                    .upsert({
+                        where: { waMessageId: wamid },
+                        create: {
+                            waMessageId: wamid,
+                            recipientPhone: normalizedPhone,
+                            campaignName: 'WA Inbox Photo',
+                            templateName: '24h_image_attachment',
+                            status: 'SENT',
+                        },
+                        update: {
+                            campaignName: 'WA Inbox Photo',
+                            templateName: '24h_image_attachment',
+                        },
+                    })
+                    .catch(() => {});
+
+                savedMessages.push({
+                    ...saved,
+                    mediaBase64: undefined,
+                    mediaDataUrl: `data:${item.cleanMime};base64,${item.cleanBase64}`,
+                });
+            }
+        }
+
+        await prisma.whatsAppMessage.updateMany({
+            where: { customerPhone: normalizedPhone, direction: 'INBOUND', read: false },
+            data: { read: true },
+        });
+
+        try {
+            const io = getIO();
+            for (const msg of savedMessages) {
+                io.to(`shop_${getShopId()}`).emit('whatsapp:status', {
+                    waMessageId: msg.waMessageId,
+                    customerPhone: normalizedPhone,
+                    status: 'SENT',
+                });
+            }
+        } catch {
+            // Socket optional
+        }
+
+        res.json({ success: true, data: savedMessages });
     } catch (err: any) {
         res.status(500).json({ success: false, error: err.message });
     }

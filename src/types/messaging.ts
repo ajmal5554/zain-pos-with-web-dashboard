@@ -69,7 +69,7 @@ export const DEFAULT_MESSAGING_CONFIG: MessagingConfig = {
     autoReplyEnabled: true,
     autoReplyForwardPhone: '9037106449',
     autoReplyMessage:
-        'Thank you for messaging *Zain Gents Palace*! 🙏 We have received your message and our team can reply directly here.\n\nFor immediate stock & size inquiries on WhatsApp, message our store desk:\n👉 https://wa.me/919037106449\n\nOr call us at 📞 +91 90371 06449',
+        'Thank you for messaging *Zain Gents Palace*! 🙏 Reply right here with your size/stock inquiry or payment screenshot — our team will respond directly in this chat.\n\nFor urgent calls: 📞 +91 90371 06449',
     webhookVerifyToken: 'zain_pos_wa_webhook_2026',
     smsProvider: 'DIRECT',
 };

@@ -13,11 +13,14 @@ import {
     FileText,
     History,
     Image as ImageIcon,
+    ImagePlus,
+    LayoutGrid,
     MessageCircle,
     Phone,
     RefreshCw,
     Search,
     Send,
+    Trash2,
     ZoomIn,
 } from 'lucide-react';
 import api from '@/lib/api';
@@ -86,6 +89,74 @@ function renderMessageTextWithLinks(text: string) {
     });
 }
 
+interface PendingInboxPoster {
+    id: string;
+    filename: string;
+    mimeType: string;
+    base64: string;
+    previewUrl: string;
+    caption: string;
+}
+
+async function compressImageForWhatsApp(file: File): Promise<{
+    base64: string;
+    mimeType: string;
+    previewUrl: string;
+    filename: string;
+}> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Could not read selected file.'));
+        reader.onload = () => {
+            const rawDataUrl = String(reader.result || '');
+            const img = new Image();
+            img.onerror = () => {
+                const idx = rawDataUrl.indexOf(',');
+                resolve({
+                    base64: idx >= 0 ? rawDataUrl.slice(idx + 1) : rawDataUrl,
+                    mimeType: file.type || 'image/jpeg',
+                    previewUrl: rawDataUrl,
+                    filename: file.name || 'poster.jpg',
+                });
+            };
+            img.onload = () => {
+                const maxEdge = 1600;
+                const scale = Math.min(1, maxEdge / Math.max(img.width || 1, img.height || 1));
+                const targetW = Math.max(1, Math.round(img.width * scale));
+                const targetH = Math.max(1, Math.round(img.height * scale));
+                const canvas = document.createElement('canvas');
+                canvas.width = targetW;
+                canvas.height = targetH;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    const idx = rawDataUrl.indexOf(',');
+                    resolve({
+                        base64: idx >= 0 ? rawDataUrl.slice(idx + 1) : rawDataUrl,
+                        mimeType: file.type || 'image/jpeg',
+                        previewUrl: rawDataUrl,
+                        filename: file.name || 'poster.jpg',
+                    });
+                    return;
+                }
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, targetW, targetH);
+                ctx.drawImage(img, 0, 0, targetW, targetH);
+                const compressedUrl = canvas.toDataURL('image/jpeg', 0.86);
+                const base64 = compressedUrl.split(',')[1] || '';
+                const cleanName = (file.name || 'poster').replace(/\.[^.]+$/, '') + '.jpg';
+                resolve({
+                    base64,
+                    mimeType: 'image/jpeg',
+                    previewUrl: compressedUrl,
+                    filename: cleanName,
+                });
+            };
+            img.src = rawDataUrl;
+        };
+        reader.readAsDataURL(file);
+    });
+}
+
 export default function WhatsAppInboxPage() {
     const [conversations, setConversations] = useState<InboxConversation[]>([]);
     const [loadingThreads, setLoadingThreads] = useState(true);
@@ -99,6 +170,11 @@ export default function WhatsAppInboxPage() {
     const [sendingReply, setSendingReply] = useState(false);
     const [socketLive, setSocketLive] = useState(socket.connected);
     const [copiedId, setCopiedId] = useState<string | null>(null);
+    const [mediaDialogOpen, setMediaDialogOpen] = useState(false);
+    const [pendingPosters, setPendingPosters] = useState<PendingInboxPoster[]>([]);
+    const [mediaSendMode, setMediaSendMode] = useState<'CAROUSEL' | 'IMAGES'>('CAROUSEL');
+    const [mediaIntroText, setMediaIntroText] = useState('');
+    const [sendingMedia, setSendingMedia] = useState(false);
     const [previewMedia, setPreviewMedia] = useState<{
         url: string;
         caption: string;
@@ -107,6 +183,7 @@ export default function WhatsAppInboxPage() {
     } | null>(null);
 
     const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+    const posterFileInputRef = useRef<HTMLInputElement | null>(null);
 
     const loadConversations = useCallback(async (silent = false) => {
         if (!silent) setLoadingThreads(true);
@@ -310,6 +387,87 @@ export default function WhatsAppInboxPage() {
             setTimeout(() => setCopiedId(null), 1800);
         } catch {
             toast.error('Could not copy text.');
+        }
+    };
+
+    const handleSelectPosterFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const files = Array.from(e.target.files || []);
+        e.target.value = '';
+        if (files.length === 0) return;
+
+        const remainingSlots = Math.max(0, 10 - pendingPosters.length);
+        if (remainingSlots === 0) {
+            toast.error('Maximum 10 photos can be attached at once.');
+            return;
+        }
+
+        const slice = files.slice(0, remainingSlots);
+        try {
+            const processed = await Promise.all(
+                slice.map(async (f, idx) => {
+                    const c = await compressImageForWhatsApp(f);
+                    return {
+                        id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+                        filename: c.filename,
+                        mimeType: c.mimeType,
+                        base64: c.base64,
+                        previewUrl: c.previewUrl,
+                        caption: '',
+                    };
+                })
+            );
+            setPendingPosters((prev) => {
+                const next = [...prev, ...processed];
+                if (next.length >= 2 && prev.length === 0) {
+                    setMediaSendMode('CAROUSEL');
+                }
+                return next;
+            });
+            setMediaDialogOpen(true);
+        } catch {
+            toast.error('Could not load one or more selected images.');
+        }
+    };
+
+    const handleSendMediaReply = async () => {
+        if (!selectedPhone || pendingPosters.length === 0 || sendingMedia) return;
+        setSendingMedia(true);
+        try {
+            const effectiveMode = pendingPosters.length >= 2 ? mediaSendMode : 'IMAGES';
+            const res = await api.post(
+                '/whatsapp/reply-media',
+                {
+                    phone: selectedPhone,
+                    mode: effectiveMode,
+                    caption: mediaIntroText.trim() || undefined,
+                    images: pendingPosters.map((p) => ({
+                        base64: p.base64,
+                        mimeType: p.mimeType,
+                        filename: p.filename,
+                        caption: p.caption.trim() || undefined,
+                    })),
+                },
+                { timeout: 120000 }
+            );
+
+            if (res.data?.success && Array.isArray(res.data.data)) {
+                setMessages((prev) => [...prev, ...res.data.data]);
+                setPendingPosters([]);
+                setMediaIntroText('');
+                setMediaDialogOpen(false);
+                void loadConversations(true);
+                toast.success(
+                    effectiveMode === 'CAROUSEL'
+                        ? `Sent ${pendingPosters.length}-card carousel!`
+                        : `Sent ${res.data.data.length} photo${res.data.data.length === 1 ? '' : 's'}!`
+                );
+            } else {
+                toast.error(res.data?.error || 'Failed to send photos.');
+            }
+        } catch (err: any) {
+            toast.error(err?.response?.data?.error || 'Failed to send photos.');
+        } finally {
+            setSendingMedia(false);
         }
     };
 
@@ -576,6 +734,7 @@ export default function WhatsAppInboxPage() {
                                             Boolean(m.mediaDataUrl) &&
                                             (m.mediaMimeType?.startsWith('image/') ||
                                                 m.type === 'image' ||
+                                                m.type === 'carousel' ||
                                                 m.type === 'sticker');
                                         const isAudio =
                                             Boolean(m.mediaDataUrl) &&
@@ -601,7 +760,13 @@ export default function WhatsAppInboxPage() {
                                                     {m.isAutoReply && (
                                                         <div className="flex items-center gap-1 text-[10px] font-bold text-teal-700 dark:text-teal-300">
                                                             <Bot className="h-3 w-3" />
-                                                            <span>Automated Redirect Reply (₹0)</span>
+                                                            <span>Automated Reply (₹0)</span>
+                                                        </div>
+                                                    )}
+                                                    {m.type === 'carousel' && (
+                                                        <div className="flex items-center gap-1 text-[10px] font-bold text-indigo-700">
+                                                            <LayoutGrid className="h-3 w-3" />
+                                                            <span>Interactive Carousel (₹0)</span>
                                                         </div>
                                                     )}
 
@@ -693,6 +858,31 @@ export default function WhatsAppInboxPage() {
                             <div className="shrink-0 border-t border-slate-100 bg-white p-2.5 sm:p-3">
                                 {windowOpen ? (
                                     <form onSubmit={handleSendReply} className="flex items-center gap-2 min-w-0">
+                                        <input
+                                            ref={posterFileInputRef}
+                                            type="file"
+                                            accept="image/*"
+                                            multiple
+                                            onChange={handleSelectPosterFiles}
+                                            className="hidden"
+                                        />
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="icon"
+                                            onClick={() => {
+                                                if (pendingPosters.length > 0) {
+                                                    setMediaDialogOpen(true);
+                                                } else {
+                                                    posterFileInputRef.current?.click();
+                                                }
+                                            }}
+                                            disabled={sendingReply || sendingMedia}
+                                            title="Attach posters / photos or send carousel (₹0 within 24h)"
+                                            className="h-10 w-10 shrink-0 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                                        >
+                                            <ImagePlus className="h-4 w-4" />
+                                        </Button>
                                         <Input
                                             value={replyText}
                                             onChange={(e) => setReplyText(e.target.value)}
@@ -768,6 +958,148 @@ export default function WhatsAppInboxPage() {
                             )}
                         </div>
                     )}
+                </DialogContent>
+            </Dialog>
+
+            {/* Send Posters / Multi-Image Carousel Dialog */}
+            <Dialog open={mediaDialogOpen} onOpenChange={(open) => !sendingMedia && setMediaDialogOpen(open)}>
+                <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2 text-base">
+                            <ImagePlus className="h-4 w-4 text-emerald-600" />
+                            <span>Send Posters / Photos (₹0 Free 24h)</span>
+                        </DialogTitle>
+                    </DialogHeader>
+
+                    <div className="space-y-3 text-xs">
+                        {pendingPosters.length >= 2 && (
+                            <div className="grid grid-cols-2 gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setMediaSendMode('CAROUSEL')}
+                                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 font-semibold transition ${
+                                        mediaSendMode === 'CAROUSEL'
+                                            ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                                            : 'border-slate-200 bg-white text-slate-600'
+                                    }`}
+                                >
+                                    <LayoutGrid className="h-3.5 w-3.5" />
+                                    <span>Swipeable Carousel</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setMediaSendMode('IMAGES')}
+                                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 font-semibold transition ${
+                                        mediaSendMode === 'IMAGES'
+                                            ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                                            : 'border-slate-200 bg-white text-slate-600'
+                                    }`}
+                                >
+                                    <ImageIcon className="h-3.5 w-3.5" />
+                                    <span>Separate Images</span>
+                                </button>
+                            </div>
+                        )}
+
+                        <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                                {pendingPosters.length >= 2 && mediaSendMode === 'CAROUSEL'
+                                    ? 'Carousel Intro Message'
+                                    : 'Message / Caption (optional)'}
+                            </label>
+                            <Input
+                                value={mediaIntroText}
+                                onChange={(e) => setMediaIntroText(e.target.value)}
+                                placeholder={
+                                    pendingPosters.length >= 2 && mediaSendMode === 'CAROUSEL'
+                                        ? 'New Arrivals at *Zain Gents Palace*! Swipe left to browse 👇'
+                                        : 'Write a caption for the poster(s)...'
+                                }
+                                className="h-9 text-xs"
+                                disabled={sendingMedia}
+                            />
+                        </div>
+
+                        <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                            {pendingPosters.map((poster, idx) => (
+                                <div
+                                    key={poster.id}
+                                    className="flex items-center gap-2.5 rounded-xl border border-slate-200 p-2"
+                                >
+                                    <img
+                                        src={poster.previewUrl}
+                                        alt={poster.filename}
+                                        className="h-14 w-14 shrink-0 rounded-lg object-cover border border-slate-100"
+                                    />
+                                    <div className="min-w-0 flex-1 space-y-1">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="truncate text-[11px] font-semibold text-slate-700">
+                                                #{idx + 1} • {poster.filename}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    setPendingPosters((prev) => prev.filter((p) => p.id !== poster.id))
+                                                }
+                                                disabled={sendingMedia}
+                                                className="text-slate-400 hover:text-rose-600"
+                                                title="Remove photo"
+                                            >
+                                                <Trash2 className="h-3.5 w-3.5" />
+                                            </button>
+                                        </div>
+                                        <Input
+                                            value={poster.caption}
+                                            onChange={(e) =>
+                                                setPendingPosters((prev) =>
+                                                    prev.map((p) =>
+                                                        p.id === poster.id ? { ...p, caption: e.target.value } : p
+                                                    )
+                                                )
+                                            }
+                                            placeholder={
+                                                pendingPosters.length >= 2 && mediaSendMode === 'CAROUSEL'
+                                                    ? `Card ${idx + 1} label (e.g. Deep Teal Shirt)`
+                                                    : 'Optional photo caption...'
+                                            }
+                                            className="h-8 text-xs"
+                                            disabled={sendingMedia}
+                                        />
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => posterFileInputRef.current?.click()}
+                                disabled={sendingMedia || pendingPosters.length >= 10}
+                                className="h-9 gap-1.5 text-xs"
+                            >
+                                <ImagePlus className="h-3.5 w-3.5" />
+                                <span>Add Photos ({pendingPosters.length}/10)</span>
+                            </Button>
+
+                            <Button
+                                type="button"
+                                onClick={handleSendMediaReply}
+                                disabled={sendingMedia || pendingPosters.length === 0}
+                                className="h-9 gap-1.5 bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700"
+                            >
+                                <Send className="h-3.5 w-3.5" />
+                                <span>
+                                    {sendingMedia
+                                        ? 'Sending...'
+                                        : pendingPosters.length >= 2 && mediaSendMode === 'CAROUSEL'
+                                          ? `Send ${pendingPosters.length}-Card Carousel`
+                                          : `Send ${pendingPosters.length} Photo${pendingPosters.length === 1 ? '' : 's'}`}
+                                </span>
+                            </Button>
+                        </div>
+                    </div>
                 </DialogContent>
             </Dialog>
         </div>

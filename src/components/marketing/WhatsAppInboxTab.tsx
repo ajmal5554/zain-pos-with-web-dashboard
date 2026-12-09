@@ -643,10 +643,10 @@ export const WhatsAppInboxTab: React.FC = () => {
                                                     {m.isAutoReply && (
                                                         <div className="flex items-center gap-1 text-[10px] font-bold text-teal-700 dark:text-teal-300">
                                                             <Bot className="w-3 h-3" />
-                                                            <span>Automated Redirect Reply (₹0)</span>
+                                                            <span>Automated Reply (₹0)</span>
                                                         </div>
                                                     )}
-                                                    {m.mediaDataUrl && (m.mediaMimeType?.startsWith('image/') || m.type === 'image' || m.type === 'sticker') && (
+                                                    {m.mediaDataUrl && (m.mediaMimeType?.startsWith('image/') || m.type === 'image' || m.type === 'carousel' || m.type === 'sticker') && (
                                                         <button
                                                             type="button"
                                                             onClick={() =>
