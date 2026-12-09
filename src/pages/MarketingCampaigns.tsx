@@ -129,6 +129,7 @@ export const MarketingCampaigns: React.FC = () => {
     const [stitchedCollage, setStitchedCollage] = useState<StitchedCollageResult | null>(null);
     const [uploadedCollageMediaId, setUploadedCollageMediaId] = useState<string | null>(null);
     const [carouselCards, setCarouselCards] = useState<ColorPhotoSlot[]>(DEFAULT_CAROUSEL_SLOTS);
+    const [carouselCardCount, setCarouselCardCount] = useState<2 | 3 | 4>(4);
     const [isUploadingMedia, setIsUploadingMedia] = useState(false);
 
     // Saved Campaign Drafts & Presets State
@@ -140,7 +141,14 @@ export const MarketingCampaigns: React.FC = () => {
     const draftLoadedRef = useRef(false);
     const presetsRef = useRef<MarketingCampaignSnapshot[]>([]);
 
-    const activeTemplateName = mediaMode === 'CAROUSEL' ? 'new_stock_carousel' : 'new_stock_arrival';
+    const activeTemplateName =
+        mediaMode === 'CAROUSEL'
+            ? carouselCardCount === 2
+                ? 'new_stock_carousel_2'
+                : carouselCardCount === 3
+                  ? 'new_stock_carousel_3'
+                  : 'new_stock_carousel'
+            : 'new_stock_arrival';
 
     // Dispatching Progress State
     const [isSending, setIsSending] = useState(false);
@@ -583,8 +591,8 @@ export const MarketingCampaigns: React.FC = () => {
             showToast('Please add 2 to 6 color photos for the stitched color grid.', 'warning');
             return;
         }
-        if (mediaMode === 'CAROUSEL' && carouselCards.some((c) => !c.dataUrl)) {
-            showToast('Please select photos for all 4 Carousel cards before broadcasting.', 'warning');
+        if (mediaMode === 'CAROUSEL' && carouselCards.slice(0, carouselCardCount).some((c) => !c.dataUrl)) {
+            showToast(`Please select photos for all ${carouselCardCount} Carousel cards before broadcasting.`, 'warning');
             return;
         }
 
@@ -629,8 +637,9 @@ export const MarketingCampaigns: React.FC = () => {
                 const uploadedSlots: CarouselCardPayload[] = [];
                 const updatedCards = [...carouselCards];
 
-                for (let i = 0; i < updatedCards.length; i++) {
+                for (let i = 0; i < carouselCardCount; i++) {
                     const card = updatedCards[i];
+                    if (!card) continue;
                     const isFresh = card.uploadedMediaId && card.uploadedAt && Date.now() - card.uploadedAt < MEDIA_CACHE_TTL_MS;
                     const id =
                         (isFresh ? card.uploadedMediaId : undefined) ||
@@ -1026,6 +1035,8 @@ export const MarketingCampaigns: React.FC = () => {
                                 stitchedPreviewUrl={stitchedCollage?.dataUrl || null}
                                 carouselCards={carouselCards}
                                 onCarouselCardsChange={setCarouselCards}
+                                carouselCardCount={carouselCardCount}
+                                onCarouselCardCountChange={setCarouselCardCount}
                             />
                         </div>
 

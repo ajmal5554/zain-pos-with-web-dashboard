@@ -37,9 +37,11 @@ interface CampaignMediaPickerProps {
     collagePhotos: ColorPhotoSlot[];
     onCollagePhotosChange: (photos: ColorPhotoSlot[]) => void;
     stitchedPreviewUrl: string | null;
-    // 4-Card Carousel
+    // Carousel (2, 3, or 4 cards)
     carouselCards: ColorPhotoSlot[];
     onCarouselCardsChange: (cards: ColorPhotoSlot[]) => void;
+    carouselCardCount: 2 | 3 | 4;
+    onCarouselCardCountChange: (count: 2 | 3 | 4) => void;
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -75,6 +77,8 @@ export const CampaignMediaPicker: React.FC<CampaignMediaPickerProps> = ({
     stitchedPreviewUrl,
     carouselCards,
     onCarouselCardsChange,
+    carouselCardCount,
+    onCarouselCardCountChange,
 }) => {
     const handleSingleInput = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -338,15 +342,41 @@ export const CampaignMediaPicker: React.FC<CampaignMediaPickerProps> = ({
                 </div>
             )}
 
-            {/* MODE 3: 4-CARD SWIPEABLE CAROUSEL (new_stock_carousel) */}
+            {/* MODE 3: 2-4 CARD SWIPEABLE CAROUSEL */}
             {mode === 'CAROUSEL' && (
                 <div className="space-y-3">
-                    <div className="text-[11px] text-gray-500 bg-indigo-50/70 dark:bg-indigo-950/20 border border-indigo-200/70 dark:border-indigo-800/40 rounded-xl px-3 py-2">
-                        Meta&apos;s <code>new_stock_carousel</code> sends <strong>4 swipeable product cards</strong> — each card shows its own shirt color photo, shade name, available sizes, price, and quick <strong>Book This Color</strong> button.
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-indigo-50/70 dark:bg-indigo-950/20 border border-indigo-200/70 dark:border-indigo-800/40 rounded-xl px-3 py-2">
+                        <div className="text-[11px] text-gray-600 dark:text-gray-300">
+                            Uses Meta&apos;s{' '}
+                            <code>
+                                {carouselCardCount === 2
+                                    ? 'new_stock_carousel_2'
+                                    : carouselCardCount === 3
+                                      ? 'new_stock_carousel_3'
+                                      : 'new_stock_carousel'}
+                            </code>{' '}
+                            for <strong>{carouselCardCount} swipeable cards</strong> with <strong>Book This Color</strong>.
+                        </div>
+                        <div className="inline-flex items-center gap-1 rounded-lg bg-white dark:bg-gray-900 p-0.5 border border-indigo-200/80 dark:border-indigo-800/60 shrink-0">
+                            {([2, 3, 4] as const).map((cnt) => (
+                                <button
+                                    key={cnt}
+                                    type="button"
+                                    onClick={() => onCarouselCardCountChange(cnt)}
+                                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition ${
+                                        carouselCardCount === cnt
+                                            ? 'bg-indigo-600 text-white shadow-sm'
+                                            : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
+                                    }`}
+                                >
+                                    {cnt} Cards
+                                </button>
+                            ))}
+                        </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {carouselCards.map((card, idx) => (
+                        {carouselCards.slice(0, carouselCardCount).map((card, idx) => (
                             <div
                                 key={card.id}
                                 className="border border-gray-200 dark:border-gray-700 rounded-2xl p-3 bg-gray-50/60 dark:bg-gray-800/40 space-y-2.5"
