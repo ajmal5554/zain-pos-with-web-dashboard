@@ -72,6 +72,7 @@ import {
     sendInvoiceMessage,
     sendStoreCreditMessage,
     getMessageLogs,
+    getUnifiedMessageLogs,
     updateCustomerWhatsAppStatus,
     uploadWhatsAppMedia,
     sendCampaignMessages,
@@ -7146,7 +7147,7 @@ createSecureIpcHandler(
     PermissionMiddleware.authenticated,
     async (_event, query: any, _user) => {
         try {
-            const logs = await getMessageLogs(prisma, query);
+            const logs = await getUnifiedMessageLogs(prisma, query);
             return { success: true, data: logs };
         } catch (error: any) {
             console.error('messaging:getLogs error:', error);

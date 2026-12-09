@@ -1197,6 +1197,105 @@ export async function getMessageLogs(db: any, query?: { saleId?: string; phone?:
 }
 
 /**
+ * Retrieve unified message logs combining local SQLite MessageLog and Cloud dispatches
+ * (including Web Dashboard inbox replies, auto-replies, carousels, voice notes, and webhook statuses).
+ */
+export async function getUnifiedMessageLogs(
+    db: any,
+    query?: { saleId?: string; phone?: string; limit?: number }
+): Promise<MessageLogRecord[]> {
+    const localLogs = await getMessageLogs(db, query);
+    if (query?.saleId || process.env.ZAIN_POS_DEMO_MODE === '1') {
+        return localLogs;
+    }
+
+    const limit = Math.min(Math.max(Number(query?.limit) || 100, 1), 250);
+    try {
+        const { apiUrl, syncSecret } = await getCloudApiConnection(db);
+        if (!apiUrl || !syncSecret) {
+            return localLogs;
+        }
+
+        const params: Record<string, any> = { limit };
+        if (query?.phone) {
+            const norm = normalizePhoneNumber(query.phone);
+            params.q = norm.tenDigit || query.phone;
+        }
+
+        const res = await axios.get(`${apiUrl}/api/whatsapp/dispatches`, {
+            params,
+            headers: { 'x-sync-secret': syncSecret },
+            timeout: 30000,
+        });
+
+        const cloudRows: any[] = Array.isArray(res.data?.data) ? res.data.data : [];
+        if (cloudRows.length === 0) {
+            return localLogs;
+        }
+
+        const localByWaId = new Map<string, MessageLogRecord>();
+        for (const l of localLogs) {
+            if (l.waMessageId) {
+                localByWaId.set(String(l.waMessageId), l);
+            }
+        }
+
+        const seenWaIds = new Set<string>();
+        const merged: MessageLogRecord[] = [];
+
+        const mapStatus = (raw: unknown): MessageLogRecord['status'] => {
+            const s = String(raw || '').toUpperCase();
+            if (s === 'DELIVERED' || s === 'READ' || s === 'FAILED' || s === 'OPENED') {
+                return s;
+            }
+            return 'SENT';
+        };
+
+        for (const c of cloudRows) {
+            const wamid = c?.waMessageId ? String(c.waMessageId) : '';
+            if (wamid) seenWaIds.add(wamid);
+            const matchedLocal = wamid ? localByWaId.get(wamid) : undefined;
+            const phoneRaw = String(c?.recipientPhone || matchedLocal?.customerPhone || '');
+            const normPhone = normalizePhoneNumber(phoneRaw);
+
+            if (query?.phone) {
+                const targetNorm = normalizePhoneNumber(query.phone);
+                if (targetNorm.tenDigit && normPhone.tenDigit !== targetNorm.tenDigit) {
+                    continue;
+                }
+            }
+
+            merged.push({
+                id: matchedLocal?.id || String(c?.id || `cloud-${wamid || Math.random().toString(36).slice(2)}`),
+                saleId: matchedLocal?.saleId || c?.saleId || null,
+                billNo: matchedLocal?.billNo || c?.billNo || null,
+                customerName: c?.customerName || matchedLocal?.customerName || null,
+                customerPhone: matchedLocal?.customerPhone || normPhone.tenDigit || phoneRaw,
+                channel: String(c?.channel || matchedLocal?.channel || 'WHATSAPP'),
+                provider: String(c?.provider || matchedLocal?.provider || 'WhatsApp Cloud API'),
+                status: mapStatus(c?.status || matchedLocal?.status),
+                fallback: Boolean(matchedLocal?.fallback ?? c?.fallback),
+                fallbackReason: matchedLocal?.fallbackReason || c?.fallbackReason || null,
+                messageText: String(matchedLocal?.messageText || c?.messageText || ''),
+                error: c?.errorSummary || matchedLocal?.error || null,
+                waMessageId: wamid || null,
+                createdAt: String(matchedLocal?.createdAt || c?.createdAt || c?.updatedAt || new Date().toISOString()),
+            });
+        }
+
+        for (const l of localLogs) {
+            if (l.waMessageId && seenWaIds.has(String(l.waMessageId))) continue;
+            merged.push(l);
+        }
+
+        merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        return merged.slice(0, limit);
+    } catch {
+        return localLogs;
+    }
+}
+
+/**
  * Upload an image file directly to Meta WhatsApp Cloud API Media endpoint
  */
 export async function uploadWhatsAppMedia(
@@ -1665,7 +1764,7 @@ export async function getCloudConversations(db: any): Promise<{ conversations: W
     try {
         const res = await axios.get(`${apiUrl}/api/whatsapp/conversations`, {
             headers: { 'x-sync-secret': syncSecret },
-            timeout: 20000,
+            timeout: 35000,
         });
 
         const threads: WhatsAppConversation[] = Array.isArray(res.data?.data) ? res.data.data : [];
@@ -1728,7 +1827,7 @@ export async function getCloudConversationMessages(
         const target = normalizeWaThreadPhone(phone);
         const res = await axios.get(`${apiUrl}/api/whatsapp/messages/${encodeURIComponent(target)}`, {
             headers: { 'x-sync-secret': syncSecret },
-            timeout: 10000,
+            timeout: 35000,
         });
 
         const data = res.data?.data || {};
@@ -1768,7 +1867,7 @@ export async function sendCloudInboxReply(
             { phone: target, text },
             {
                 headers: { 'x-sync-secret': syncSecret },
-                timeout: 12000,
+                timeout: 35000,
             }
         );
 
@@ -1805,7 +1904,7 @@ export async function markCloudConversationRead(db: any, phone: string): Promise
             {},
             {
                 headers: { 'x-sync-secret': syncSecret },
-                timeout: 6000,
+                timeout: 15000,
             }
         );
         return true;
