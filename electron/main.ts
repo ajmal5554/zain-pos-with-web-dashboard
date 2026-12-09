@@ -6390,6 +6390,7 @@ async function reopenTodayClosedRegisterIfNeeded(): Promise<boolean> {
              WHERE id = ?`,
             closed[0].id
         );
+        cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer auto-reopen sync skipped:', err?.message));
         return true;
     });
 }
