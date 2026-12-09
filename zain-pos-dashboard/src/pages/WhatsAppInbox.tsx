@@ -16,14 +16,17 @@ import {
     ImagePlus,
     LayoutGrid,
     MessageCircle,
+    Mic,
     Phone,
     RefreshCw,
     Search,
     Send,
+    Square,
     Trash2,
     ZoomIn,
 } from 'lucide-react';
 import api from '@/lib/api';
+import { pickSupportedRecorderMime, prepareVoiceBlobForWhatsApp, type EncodedVoicePayload } from '@/lib/audioEncoder';
 import { socket } from '@/lib/socket';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -175,6 +178,11 @@ export default function WhatsAppInboxPage() {
     const [mediaSendMode, setMediaSendMode] = useState<'CAROUSEL' | 'IMAGES'>('CAROUSEL');
     const [mediaIntroText, setMediaIntroText] = useState('');
     const [sendingMedia, setSendingMedia] = useState(false);
+    const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+    const [recordingSeconds, setRecordingSeconds] = useState(0);
+    const [encodingVoice, setEncodingVoice] = useState(false);
+    const [sendingVoice, setSendingVoice] = useState(false);
+    const [recordedVoice, setRecordedVoice] = useState<(EncodedVoicePayload & { durationSeconds: number }) | null>(null);
     const [previewMedia, setPreviewMedia] = useState<{
         url: string;
         caption: string;
@@ -184,6 +192,12 @@ export default function WhatsAppInboxPage() {
 
     const messagesContainerRef = useRef<HTMLDivElement | null>(null);
     const posterFileInputRef = useRef<HTMLInputElement | null>(null);
+    const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+    const mediaStreamRef = useRef<MediaStream | null>(null);
+    const audioChunksRef = useRef<Blob[]>([]);
+    const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const recordDiscardRef = useRef(false);
+    const recordingStartRef = useRef(0);
 
     const loadConversations = useCallback(async (silent = false) => {
         if (!silent) setLoadingThreads(true);
@@ -468,6 +482,156 @@ export default function WhatsAppInboxPage() {
             toast.error(err?.response?.data?.error || 'Failed to send photos.');
         } finally {
             setSendingMedia(false);
+        }
+    };
+
+    const cleanupVoiceRecorder = useCallback((discardPreview = false) => {
+        if (recordTimerRef.current) {
+            clearInterval(recordTimerRef.current);
+            recordTimerRef.current = null;
+        }
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+            try {
+                mediaRecorderRef.current.stop();
+            } catch {
+                // Ignore stop errors
+            }
+        }
+        mediaRecorderRef.current = null;
+        if (mediaStreamRef.current) {
+            mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+            mediaStreamRef.current = null;
+        }
+        setIsRecordingVoice(false);
+        setRecordingSeconds(0);
+        if (discardPreview) {
+            setRecordedVoice((prev) => {
+                if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+                return null;
+            });
+        }
+    }, []);
+
+    useEffect(() => {
+        return () => {
+            recordDiscardRef.current = true;
+            cleanupVoiceRecorder(true);
+        };
+    }, [cleanupVoiceRecorder]);
+
+    const handleStartRecording = async () => {
+        if (isRecordingVoice || encodingVoice || sendingVoice) return;
+        if (!navigator.mediaDevices?.getUserMedia) {
+            toast.error('Microphone recording is not supported in this browser.');
+            return;
+        }
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            const mime = pickSupportedRecorderMime();
+            const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+
+            recordDiscardRef.current = false;
+            audioChunksRef.current = [];
+            mediaStreamRef.current = stream;
+            mediaRecorderRef.current = recorder;
+            recordingStartRef.current = Date.now();
+            setRecordedVoice((prev) => {
+                if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+                return null;
+            });
+
+            recorder.ondataavailable = (ev) => {
+                if (ev.data && ev.data.size > 0) {
+                    audioChunksRef.current.push(ev.data);
+                }
+            };
+
+            recorder.onstop = async () => {
+                if (recordTimerRef.current) {
+                    clearInterval(recordTimerRef.current);
+                    recordTimerRef.current = null;
+                }
+                if (mediaStreamRef.current) {
+                    mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+                    mediaStreamRef.current = null;
+                }
+                setIsRecordingVoice(false);
+
+                const elapsed = Math.max(1, Math.round((Date.now() - recordingStartRef.current) / 1000));
+                if (recordDiscardRef.current || audioChunksRef.current.length === 0) {
+                    return;
+                }
+
+                const rawBlob = new Blob(audioChunksRef.current, {
+                    type: recorder.mimeType || mime || 'audio/webm',
+                });
+                setEncodingVoice(true);
+                try {
+                    const prepared = await prepareVoiceBlobForWhatsApp(rawBlob);
+                    setRecordedVoice({ ...prepared, durationSeconds: elapsed });
+                } catch (err: any) {
+                    toast.error(err?.message || 'Could not process voice recording.');
+                } finally {
+                    setEncodingVoice(false);
+                }
+            };
+
+            recorder.start(250);
+            setIsRecordingVoice(true);
+            setRecordingSeconds(0);
+            recordTimerRef.current = setInterval(() => {
+                setRecordingSeconds(Math.round((Date.now() - recordingStartRef.current) / 1000));
+            }, 500);
+        } catch (err: any) {
+            cleanupVoiceRecorder(false);
+            toast.error(
+                err?.name === 'NotAllowedError'
+                    ? 'Microphone permission denied. Allow mic access in browser settings.'
+                    : 'Could not start microphone recording.'
+            );
+        }
+    };
+
+    const handleCancelRecording = () => {
+        recordDiscardRef.current = true;
+        cleanupVoiceRecorder(true);
+    };
+
+    const handleStopRecording = () => {
+        recordDiscardRef.current = false;
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+            mediaRecorderRef.current.stop();
+        }
+    };
+
+    const handleSendVoiceReply = async () => {
+        if (!selectedPhone || !recordedVoice || sendingVoice) return;
+        setSendingVoice(true);
+        try {
+            const res = await api.post(
+                '/whatsapp/reply-audio',
+                {
+                    phone: selectedPhone,
+                    base64: recordedVoice.base64,
+                    mimeType: recordedVoice.mimeType,
+                    filename: recordedVoice.filename,
+                    durationSeconds: recordedVoice.durationSeconds,
+                },
+                { timeout: 120000 }
+            );
+            if (res.data?.success && res.data.data) {
+                setMessages((prev) => [...prev, res.data.data]);
+                if (recordedVoice.previewUrl) URL.revokeObjectURL(recordedVoice.previewUrl);
+                setRecordedVoice(null);
+                void loadConversations(true);
+                toast.success('Voice message sent!');
+            } else {
+                toast.error(res.data?.error || 'Failed to send voice message.');
+            }
+        } catch (err: any) {
+            toast.error(err?.response?.data?.error || 'Failed to send voice message.');
+        } finally {
+            setSendingVoice(false);
         }
     };
 
@@ -857,48 +1021,124 @@ export default function WhatsAppInboxPage() {
                             {/* Reply Bar */}
                             <div className="shrink-0 border-t border-slate-100 bg-white p-2.5 sm:p-3">
                                 {windowOpen ? (
-                                    <form onSubmit={handleSendReply} className="flex items-center gap-2 min-w-0">
-                                        <input
-                                            ref={posterFileInputRef}
-                                            type="file"
-                                            accept="image/*"
-                                            multiple
-                                            onChange={handleSelectPosterFiles}
-                                            className="hidden"
-                                        />
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            size="icon"
-                                            onClick={() => {
-                                                if (pendingPosters.length > 0) {
-                                                    setMediaDialogOpen(true);
-                                                } else {
-                                                    posterFileInputRef.current?.click();
-                                                }
-                                            }}
-                                            disabled={sendingReply || sendingMedia}
-                                            title="Attach posters / photos or send carousel (₹0 within 24h)"
-                                            className="h-10 w-10 shrink-0 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
-                                        >
-                                            <ImagePlus className="h-4 w-4" />
-                                        </Button>
-                                        <Input
-                                            value={replyText}
-                                            onChange={(e) => setReplyText(e.target.value)}
-                                            placeholder="Type a free reply (₹0 within 24h)..."
-                                            className="h-10 min-w-0 flex-1 text-sm sm:text-xs"
-                                            disabled={sendingReply}
-                                        />
-                                        <Button
-                                            type="submit"
-                                            disabled={!replyText.trim() || sendingReply}
-                                            className="h-10 shrink-0 gap-1.5 bg-emerald-600 px-3.5 sm:px-4 text-xs font-bold text-white hover:bg-emerald-700"
-                                        >
-                                            <Send className="h-3.5 w-3.5" />
-                                            <span>{sendingReply ? 'Sending...' : 'Send'}</span>
-                                        </Button>
-                                    </form>
+                                    isRecordingVoice ? (
+                                        <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2">
+                                            <div className="flex items-center gap-2 text-xs font-bold text-rose-700">
+                                                <span className="h-2.5 w-2.5 rounded-full bg-rose-600 animate-pulse" />
+                                                <span>
+                                                    Recording {Math.floor(recordingSeconds / 60)}:
+                                                    {String(recordingSeconds % 60).padStart(2, '0')}
+                                                </span>
+                                            </div>
+                                            <div className="flex items-center gap-1.5">
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={handleCancelRecording}
+                                                    className="h-8 gap-1 border-rose-200 bg-white px-2.5 text-xs text-rose-700 hover:bg-rose-100"
+                                                >
+                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                    <span>Cancel</span>
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    onClick={handleStopRecording}
+                                                    className="h-8 gap-1 bg-rose-600 px-3 text-xs font-bold text-white hover:bg-rose-700"
+                                                >
+                                                    <Square className="h-3 w-3 fill-current" />
+                                                    <span>Stop</span>
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    ) : encodingVoice ? (
+                                        <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+                                            <RefreshCw className="h-3.5 w-3.5 animate-spin text-emerald-600" />
+                                            <span>Preparing voice note for WhatsApp...</span>
+                                        </div>
+                                    ) : recordedVoice ? (
+                                        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-2">
+                                            <audio controls src={recordedVoice.previewUrl} className="h-9 min-w-[180px] flex-1" />
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={handleCancelRecording}
+                                                    disabled={sendingVoice}
+                                                    className="h-9 gap-1 bg-white px-2.5 text-xs text-slate-600"
+                                                >
+                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                    <span>Discard</span>
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    onClick={handleSendVoiceReply}
+                                                    disabled={sendingVoice}
+                                                    className="h-9 gap-1.5 bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-700"
+                                                >
+                                                    <Send className="h-3.5 w-3.5" />
+                                                    <span>{sendingVoice ? 'Sending...' : 'Send Voice (₹0)'}</span>
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <form onSubmit={handleSendReply} className="flex items-center gap-2 min-w-0">
+                                            <input
+                                                ref={posterFileInputRef}
+                                                type="file"
+                                                accept="image/*"
+                                                multiple
+                                                onChange={handleSelectPosterFiles}
+                                                className="hidden"
+                                            />
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="icon"
+                                                onClick={() => {
+                                                    if (pendingPosters.length > 0) {
+                                                        setMediaDialogOpen(true);
+                                                    } else {
+                                                        posterFileInputRef.current?.click();
+                                                    }
+                                                }}
+                                                disabled={sendingReply || sendingMedia}
+                                                title="Attach posters / photos or send carousel (₹0 within 24h)"
+                                                className="h-10 w-10 shrink-0 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                                            >
+                                                <ImagePlus className="h-4 w-4" />
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="icon"
+                                                onClick={handleStartRecording}
+                                                disabled={sendingReply || sendingMedia}
+                                                title="Record voice message (₹0 within 24h)"
+                                                className="h-10 w-10 shrink-0 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                                            >
+                                                <Mic className="h-4 w-4" />
+                                            </Button>
+                                            <Input
+                                                value={replyText}
+                                                onChange={(e) => setReplyText(e.target.value)}
+                                                placeholder="Type a free reply (₹0 within 24h)..."
+                                                className="h-10 min-w-0 flex-1 text-sm sm:text-xs"
+                                                disabled={sendingReply}
+                                            />
+                                            <Button
+                                                type="submit"
+                                                disabled={!replyText.trim() || sendingReply}
+                                                className="h-10 shrink-0 gap-1.5 bg-emerald-600 px-3.5 sm:px-4 text-xs font-bold text-white hover:bg-emerald-700"
+                                            >
+                                                <Send className="h-3.5 w-3.5" />
+                                                <span>{sendingReply ? 'Sending...' : 'Send'}</span>
+                                            </Button>
+                                        </form>
+                                    )
                                 ) : (
                                     <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                                         <Clock className="h-4 w-4 shrink-0" />

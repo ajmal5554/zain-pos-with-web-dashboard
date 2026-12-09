@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@babel/types": "^7.29.0",
+    "@breezystack/lamejs": "^1.2.7",
     "@fontsource-variable/geist": "^5.2.8",
     "@fontsource-variable/roboto-slab": "^5.2.8",
     "@hugeicons/core-free-icons": "^4.1.1",

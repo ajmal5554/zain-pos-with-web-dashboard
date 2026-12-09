@@ -1037,6 +1037,132 @@ router.post('/reply-media', requireInboxAuth, async (req, res) => {
     }
 });
 
+function normalizeMetaAudioMime(rawMime: string): { mime: string; ext: string } {
+    const base = String(rawMime || '').split(';')[0].trim().toLowerCase();
+    if (base === 'audio/ogg' || base === 'audio/opus') {
+        return { mime: 'audio/ogg', ext: 'ogg' };
+    }
+    if (base === 'audio/mp4' || base === 'audio/x-m4a' || base === 'audio/m4a') {
+        return { mime: 'audio/mp4', ext: 'm4a' };
+    }
+    if (base === 'audio/aac') {
+        return { mime: 'audio/aac', ext: 'aac' };
+    }
+    if (base === 'audio/amr') {
+        return { mime: 'audio/amr', ext: 'amr' };
+    }
+    return { mime: 'audio/mpeg', ext: 'mp3' };
+}
+
+router.post('/reply-audio', requireInboxAuth, async (req, res) => {
+    try {
+        const { phone, base64, mimeType, filename, durationSeconds } = req.body || {};
+        if (!phone || !base64) {
+            return res.status(400).json({ success: false, error: 'Phone and audio recording data are required.' });
+        }
+
+        const normalizedPhone = normalizeWaPhone(String(phone));
+        const config = await getWebhookConfig();
+        const contact = await prisma.whatsAppContact.findUnique({ where: { phone: normalizedPhone } });
+
+        const lastInboundMs = contact?.lastInboundAt ? new Date(contact.lastInboundAt).getTime() : 0;
+        const windowOpen = lastInboundMs > 0 && Date.now() - lastInboundMs < 24 * 60 * 60 * 1000;
+        if (!windowOpen) {
+            return res.status(400).json({
+                success: false,
+                error: '24-hour customer reply window has expired. Meta only allows free-form voice replies within 24 hours of a customer message.',
+            });
+        }
+
+        const { mime, ext } = normalizeMetaAudioMime(String(mimeType || 'audio/mpeg'));
+        const safeFilename = String(filename || `voice-note.${ext}`);
+        const up = await uploadMetaMediaBuffer(String(base64), mime, safeFilename, config);
+        if (up.error || !up.mediaId) {
+            return res.status(502).json({ success: false, error: up.error || 'Failed to upload voice message to Meta.' });
+        }
+
+        const sendRes = await sendMetaGraphMessage(
+            {
+                messaging_product: 'whatsapp',
+                recipient_type: 'individual',
+                to: normalizedPhone,
+                type: 'audio',
+                audio: { id: up.mediaId },
+            },
+            config
+        );
+
+        if (sendRes.error) {
+            return res.status(502).json({ success: false, error: sendRes.error });
+        }
+
+        const secs = Math.max(0, Math.round(Number(durationSeconds) || 0));
+        const durationLabel = secs > 0 ? ` (${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')})` : '';
+        const wamid = sendRes.messageId || `out-audio-${Date.now()}`;
+
+        const saved = await prisma.whatsAppMessage.create({
+            data: {
+                waMessageId: wamid,
+                customerPhone: normalizedPhone,
+                customerName: contact?.name || null,
+                direction: 'OUTBOUND',
+                type: 'audio',
+                body: `Voice message${durationLabel}`,
+                mediaId: up.mediaId,
+                mediaMimeType: mime,
+                mediaBase64: up.cleanBase64,
+                isAutoReply: false,
+                read: true,
+                status: 'SENT',
+            },
+        });
+
+        await prisma.whatsAppDispatchStatus
+            .upsert({
+                where: { waMessageId: wamid },
+                create: {
+                    waMessageId: wamid,
+                    recipientPhone: normalizedPhone,
+                    campaignName: 'WA Inbox Voice Note',
+                    templateName: '24h_voice_message',
+                    status: 'SENT',
+                },
+                update: {
+                    campaignName: 'WA Inbox Voice Note',
+                    templateName: '24h_voice_message',
+                },
+            })
+            .catch(() => {});
+
+        await prisma.whatsAppMessage.updateMany({
+            where: { customerPhone: normalizedPhone, direction: 'INBOUND', read: false },
+            data: { read: true },
+        });
+
+        try {
+            const io = getIO();
+            io.to(`shop_${getShopId()}`).emit('whatsapp:status', {
+                waMessageId: wamid,
+                customerPhone: normalizedPhone,
+                status: 'SENT',
+            });
+        } catch {
+            // Socket optional
+        }
+
+        res.json({
+            success: true,
+            data: {
+                ...saved,
+                mediaBase64: undefined,
+                mediaDataUrl: `data:${mime};base64,${up.cleanBase64}`,
+            },
+        });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
 router.post('/dispatches/register', requireInboxAuth, async (req, res) => {
     try {
         const items = Array.isArray(req.body?.items) ? req.body.items : [];
