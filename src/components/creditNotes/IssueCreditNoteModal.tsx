@@ -64,7 +64,7 @@ export const IssueCreditNoteModal: React.FC<IssueCreditNoteModalProps> = ({
 }) => {
     const [customerName, setCustomerName] = useState(initialData?.customerName || '');
     const [customerPhone, setCustomerPhone] = useState(initialData?.customerPhone || '');
-    const [amount, setAmount] = useState(initialData?.amount ? String(initialData.amount) : '');
+    const [amount, setAmount] = useState(initialData?.amount ? formatIndianInput(String(initialData.amount)) : '');
     const [reason, setReason] = useState(initialData?.reason || '');
     const [linkedBill, setLinkedBill] = useState<{ billNo?: string; invoiceId?: string }>({
         billNo: initialData?.originalBillNo,
@@ -84,7 +84,7 @@ export const IssueCreditNoteModal: React.FC<IssueCreditNoteModalProps> = ({
         setCreatedCreditNote(null);
         setCustomerName(initialData?.customerName || '');
         setCustomerPhone(initialData?.customerPhone || '');
-        setAmount(initialData?.amount ? String(initialData.amount) : '');
+        setAmount(initialData?.amount ? formatIndianInput(String(initialData.amount)) : '');
         setReason(initialData?.reason || '');
         setLinkedBill({
             billNo: initialData?.originalBillNo,
@@ -253,7 +253,7 @@ export const IssueCreditNoteModal: React.FC<IssueCreditNoteModalProps> = ({
     };
 
     const handlePickRecentBill = (bill: RecentSaleSuggestion) => {
-        setAmount(String(bill.grandTotal));
+        setAmount(formatIndianInput(String(bill.grandTotal)));
         setReason((prev) => {
             const trimmed = prev.trim();
             if (!trimmed || trimmed.startsWith('Store credit for Bill #')) {

@@ -1,9 +1,46 @@
 [
   {
+    "version": "3.2.0",
+    "title": "Customer Sync, Exchange Parity, Cash Drawer Auto-Reopen & Indian Formatting",
+    "date": "09 December 2026",
+    "isCurrent": true,
+    "changes": [
+      {
+        "type": "fix",
+        "title": "Customer Updates Propagate to Sales History & Sync Fast to Web Dashboard",
+        "description": "Editing a customer's name or mobile number now updates their past bills and store credit notes automatically and syncs to the cloud within seconds instead of waiting for manual Bulk Sync."
+      },
+      {
+        "type": "fix",
+        "title": "Exchange & Replacement Bills Accurate on Web Dashboard",
+        "description": "Web Dashboard Sales, Dashboard payment cards, GST reports, and Thermal Receipts now properly deduct Exchange Credit, display Replacement badges and original bill references, and avoid inflating cash/UPI totals."
+      },
+      {
+        "type": "improvement",
+        "title": "Sales History Customer Assignment & 'View in Sales History' Navigation",
+        "description": "Clicking 'View in Sales History' from a customer's profile now opens Sales History filtered directly to that customer across all dates. Assigning customers to walk-in bills now loads the directory immediately with a visible Assign button and profile match hints."
+      },
+      {
+        "type": "feature",
+        "title": "Automatic Cash Drawer Reopen on Late Cash Sales",
+        "description": "If a cash sale or cash-difference exchange is completed after today's Cash Drawer was closed, the register automatically reopens for re-reconciliation and warns before closing the app so tomorrow's opening float stays accurate."
+      },
+      {
+        "type": "improvement",
+        "title": "Indian-Standard Comma Formatting & Unstuck Numeric Inputs",
+        "description": "Formatted currency displays, thermal receipts, WhatsApp/SMS bills, and live amount input fields (Business Expenses, Cash Drawer, Credit Notes) with Indian-standard commas (1,00,000.00), and fixed hardcoded 0 inputs across POS and Dashboard."
+      },
+      {
+        "type": "fix",
+        "title": "Reduced Noisy Web Dashboard Push Notifications",
+        "description": "Stopped routine drawer/adjustment logs from triggering false Security Alert pushes and eliminated duplicate or re-sync sales toast notifications."
+      }
+    ]
+  },
+  {
     "version": "3.1.0",
     "title": "Store Credit, WhatsApp/SMS Invoice Messaging & Customer 360",
     "date": "04 November 2026",
-    "isCurrent": true,
     "changes": [
       {
         "type": "fix",

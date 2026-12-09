@@ -2120,7 +2120,7 @@ createSecureIpcHandler(
                         // Queue affected sales for cloud sync in background
                         prisma.sale.findMany({
                             where: { id: { in: saleIds } },
-                            include: { items: true, payments: true, user: { select: { id: true, name: true, role: true } } }
+                            include: { items: true, payments: true, user: { select: { id: true, username: true, name: true, role: true, isActive: true } } }
                         }).then((updatedSales: any[]) => {
                             for (const s of updatedSales) {
                                 cloudSync.queueSale(s).catch(() => {});
@@ -2128,16 +2128,22 @@ createSecureIpcHandler(
                         }).catch(() => {});
                     }
 
-                    const cnWhere = previousCustomer.phone
-                        ? { customerPhone: previousCustomer.phone }
-                        : { customerName: previousCustomer.name, customerPhone: null };
-                    await prisma.creditNote.updateMany({
-                        where: cnWhere,
-                        data: {
-                            customerName: result.name,
-                            customerPhone: result.phone || null
-                        }
-                    }).catch(() => {});
+                    // CreditNote is managed via raw SQL in credit-note.service.ts (not a Prisma model)
+                    if (previousCustomer.phone) {
+                        await prisma.$executeRawUnsafe(
+                            `UPDATE "CreditNote" SET "customerName" = ?, "customerPhone" = ? WHERE "customerPhone" = ?`,
+                            result.name,
+                            result.phone || null,
+                            previousCustomer.phone
+                        ).catch(() => {});
+                    } else if (previousCustomer.name && !previousCustomer.name.toLowerCase().includes('walk-in')) {
+                        await prisma.$executeRawUnsafe(
+                            `UPDATE "CreditNote" SET "customerName" = ?, "customerPhone" = ? WHERE "customerName" = ? AND ("customerPhone" IS NULL OR "customerPhone" = '')`,
+                            result.name,
+                            result.phone || null,
+                            previousCustomer.name
+                        ).catch(() => {});
+                    }
                 } catch (propErr) {
                     console.warn('Customer-to-sales propagation warning:', propErr);
                 }
@@ -2470,7 +2476,7 @@ ipcMain.handle('sales:checkout', async (_event, saleData) => {
 
     if (result?.success && result?.data) {
         cloudSync.queueSale(result.data).catch(err => console.error('Queue Error:', err));
-        debouncedCustomerSync();
+        if (typeof debouncedCustomerSync === 'function') debouncedCustomerSync();
 
         const hasCashPayment =
             String(saleData?.paymentMethod || '').toUpperCase() === 'CASH' ||
@@ -2755,7 +2761,7 @@ ipcMain.handle('sales:updateCustomer', async (_event, { saleId, customerName, cu
                 include: {
                     items: true,
                     payments: true,
-                    user: { select: { id: true, name: true, role: true } }
+                    user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
                 }
             });
 
@@ -2810,7 +2816,7 @@ ipcMain.handle('sales:updateCustomer', async (_event, { saleId, customerName, cu
         // Queue cloud sync
         try {
             cloudSync.queueSale(updatedSale).catch(err => console.error('CloudSync Sale Queue Error:', err));
-            debouncedCustomerSync();
+            if (typeof debouncedCustomerSync === 'function') debouncedCustomerSync();
             if (createdAuditLog) {
                 cloudSync.syncAuditLogs([createdAuditLog]).catch(err => console.error('Audit Sync Error:', err));
             }
@@ -3265,7 +3271,7 @@ ipcMain.handle('sales:updateSale', async (_event, { saleId, saleData, userId }) 
 
     if (result?.success && result?.data) {
         cloudSync.queueSale(result.data).catch(err => console.error('Queue Error:', err));
-        debouncedCustomerSync();
+        if (typeof debouncedCustomerSync === 'function') debouncedCustomerSync();
         if (result.auditLog) {
             cloudSync.syncAuditLogs([result.auditLog]).catch(err => console.error('Audit Sync Error:', err));
         }
@@ -3577,7 +3583,8 @@ createSecureIpcHandler(
             await tx.sale.update({
                 where: { id: originalSale.id },
                 data: {
-                    remarks: originalSale.remarks ? `${originalSale.remarks}\n${replacementTag}` : replacementTag
+                    remarks: originalSale.remarks ? `${originalSale.remarks}\n${replacementTag}` : replacementTag,
+                    isSynced: false
                 }
             });
 
@@ -3736,14 +3743,14 @@ createSecureIpcHandler(
                 if (result.data.exchange.originalInvoiceId) {
                     prisma.sale.findUnique({
                         where: { id: result.data.exchange.originalInvoiceId },
-                        include: { items: true, payments: true, user: { select: { id: true, name: true, role: true } } }
+                        include: { items: true, payments: true, user: { select: { id: true, username: true, name: true, role: true, isActive: true } } }
                     }).then((origSale: any) => {
                         if (origSale) cloudSync.queueSale(origSale).catch(() => {});
                     }).catch(() => {});
                 }
             }
-            const hasCashExchange = Array.isArray(exchangeData?.exchangePayments) &&
-                exchangeData.exchangePayments.some((p: any) => String(p.paymentMode || '').toUpperCase() === 'CASH' && Number(p.amount || 0) > 0);
+            const hasCashExchange = Array.isArray(exchangeData?.payments) &&
+                exchangeData.payments.some((p: any) => String(p.paymentMode || '').toUpperCase() === 'CASH' && Number(p.amount || 0) > 0);
             if (hasCashExchange) {
                 const reopened = await reopenTodayClosedRegisterIfNeeded().catch(() => false);
                 if (reopened) {

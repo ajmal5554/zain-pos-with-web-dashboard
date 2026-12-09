@@ -21,7 +21,9 @@ function fixture(seed=null,denied=false){
         require(name){if(name==='react')return{__esModule:true,default:react,...react};if(name.endsWith('/authStore'))return{useAuthStore:selector=>selector({user:{id:'owner',role:denied?'CASHIER':'ADMIN',permManageCashDrawer:false,isActive:true}})};
             if(name.endsWith('/types/expenses'))return types.exports;
             if(name.endsWith('/expenses.service'))return{ExpenseRequestError,expensesService:Object.fromEntries(['list','detail','create','act','export'].map(key=>[key,input=>call(key,input)]))};
-            if(name.endsWith('/Toast'))return{showToast(){}};for(const component of ['Modal','ConfirmDialog'])if(name.endsWith('/'+component))return{[component]:component};throw new Error(name);},
+            if(name.endsWith('/Toast'))return{showToast(){}};
+            if(name.endsWith('/lib/format')){const f={exports:{}};vm.runInNewContext(compile(fs.readFileSync('src/lib/format.ts','utf8')),{module:f,exports:f.exports,Intl,Math,Number,String});return f.exports;}
+            for(const component of ['Modal','ConfirmDialog'])if(name.endsWith('/'+component))return{[component]:component};throw new Error(name);},
     });
     function render(){for(let n=0;dirty;n++){assert.ok(n<40);dirty=false;index=0;tree=m.exports.Expenses();effects.splice(0).forEach(effect=>effect());}}
     function all(){const nodes=[];function visit(node){if(!node||typeof node!=='object')return;if(Array.isArray(node))return node.forEach(visit);if(['Modal','ConfirmDialog'].includes(node.type)&&!node.props.isOpen)return;nodes.push(node);visit(node.props?.children);}visit(tree);return nodes;}

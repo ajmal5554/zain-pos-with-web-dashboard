@@ -233,6 +233,7 @@ export const Expenses: React.FC = () => {
             setAction(null);
             setConfirm(false);
             setForm(empty());
+            setAmountText('');
             showToast('Expense records updated.', 'success');
             await refresh();
         } catch (failure) {
@@ -329,6 +330,7 @@ export const Expenses: React.FC = () => {
                             disabled={busy || !!pending || addOpen || !!action || !!detail}
                             onClick={() => {
                                 setForm(empty());
+            setAmountText('');
                                 setAmountText('');
                                 setAddOpen(true);
                             }}

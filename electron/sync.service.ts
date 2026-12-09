@@ -665,31 +665,46 @@ class CloudSyncService {
         }
     }
 
+    private customerSyncPromise: Promise<number> | null = null;
+
     // Fast Delta Sync for Customers (used on customer create/update and inside verifyAndSync)
     async syncCustomersDelta(): Promise<number> {
-        if (!this.apiUrl || !prisma) return 0;
-        const customers = await prisma.customer.findMany({
-            where: { isSynced: false }
-        });
-        if (customers.length === 0) return 0;
+        if (!this.apiUrl || !prisma || this.uploadBlocked) return 0;
+        if (this.customerSyncPromise) return this.customerSyncPromise;
 
-        const res = await axios.post(`${this.apiUrl}/api/sync/customers`, { customers }, {
-            headers: this.getSyncHeaders(),
-            timeout: 15000
-        });
-
-        const acknowledgedIds: string[] = Array.isArray(res.data?.syncedIds)
-            ? res.data.syncedIds
-            : customers.map((c: any) => c.id);
-
-        if (acknowledgedIds.length > 0) {
-            await prisma.customer.updateMany({
-                where: { id: { in: acknowledgedIds } },
-                data: { isSynced: true, lastSyncedAt: new Date() }
+        this.customerSyncPromise = (async () => {
+            const customers = await prisma.customer.findMany({
+                where: { isSynced: false }
             });
-        }
+            if (customers.length === 0) return 0;
 
-        return acknowledgedIds.length;
+            const syncStartAt = new Date();
+            const res = await axios.post(`${this.apiUrl}/api/sync/customers`, { customers }, {
+                headers: this.getSyncHeaders(),
+                timeout: 15000
+            });
+            if (res.data?.success === false) return 0;
+
+            const acknowledgedIds: string[] = Array.isArray(res.data?.syncedIds)
+                ? res.data.syncedIds
+                : customers.map((c: any) => c.id);
+
+            if (acknowledgedIds.length > 0) {
+                await prisma.customer.updateMany({
+                    where: {
+                        id: { in: acknowledgedIds },
+                        updatedAt: { lte: syncStartAt }
+                    },
+                    data: { isSynced: true, lastSyncedAt: new Date() }
+                });
+            }
+
+            return acknowledgedIds.length;
+        })().finally(() => {
+            this.customerSyncPromise = null;
+        });
+
+        return this.customerSyncPromise;
     }
 
     // Legacy/Manual Sync methods

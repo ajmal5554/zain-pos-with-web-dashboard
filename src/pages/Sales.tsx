@@ -946,6 +946,9 @@ export const Sales: React.FC = () => {
 
             const result = await window.electronAPI.sales.exchange(exchangeData);
             if (result.success) {
+                if ((result as any).registerAutoReopened) {
+                    showToast('Late cash exchange recorded — Cash Drawer reopened for re-reconciliation.', 'warning');
+                }
                 showToast("Exchange Processed Successfully!", 'success');
                 setIsExchangeModalOpen(false);
                 loadSales();
