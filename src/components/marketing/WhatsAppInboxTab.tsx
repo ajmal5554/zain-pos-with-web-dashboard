@@ -321,7 +321,7 @@ export const WhatsAppInboxTab: React.FC = () => {
             const res = await messagingService.sendInboxMediaReply({
                 phone: selectedPhone,
                 mode: effectiveMode,
-                caption: mediaIntroText.trim() || undefined,
+                caption: effectiveMode === 'CAROUSEL' ? mediaIntroText.trim() || undefined : undefined,
                 images: pendingPosters.map((p) => ({
                     base64: p.base64,
                     mimeType: p.mimeType,
@@ -1259,24 +1259,20 @@ export const WhatsAppInboxTab: React.FC = () => {
                         </div>
                     )}
 
-                    <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-gray-600 dark:text-gray-300">
-                            {pendingPosters.length >= 2 && mediaSendMode === 'CAROUSEL'
-                                ? 'Carousel Intro Message'
-                                : 'Message / Caption (optional)'}
-                        </label>
-                        <Input
-                            value={mediaIntroText}
-                            onChange={(e) => setMediaIntroText(e.target.value)}
-                            placeholder={
-                                pendingPosters.length >= 2 && mediaSendMode === 'CAROUSEL'
-                                    ? 'New Arrivals at *Zain Gents Palace*! Swipe left to browse 👇'
-                                    : 'Write a caption for the poster(s)...'
-                            }
-                            className="h-9 text-xs"
-                            disabled={sendingMedia}
-                        />
-                    </div>
+                    {pendingPosters.length >= 2 && mediaSendMode === 'CAROUSEL' && (
+                        <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-gray-600 dark:text-gray-300">
+                                Carousel Intro Message
+                            </label>
+                            <Input
+                                value={mediaIntroText}
+                                onChange={(e) => setMediaIntroText(e.target.value)}
+                                placeholder="New Arrivals at *Zain Gents Palace*! Swipe left to browse 👇"
+                                className="h-9 text-xs"
+                                disabled={sendingMedia}
+                            />
+                        </div>
+                    )}
 
                     <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                         {pendingPosters.map((poster, idx) => (
