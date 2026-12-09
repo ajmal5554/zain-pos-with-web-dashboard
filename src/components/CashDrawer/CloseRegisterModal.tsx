@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { formatIndianInput, parseIndianNumber } from '../../lib/format';
 import { createPortal } from 'react-dom';
 import {
     X, Lock, TrendingUp, TrendingDown, Minus, Plus,
@@ -64,7 +65,7 @@ export const CloseRegisterModal: React.FC<CloseRegisterModalProps> = ({ onClose,
     };
 
     const handleClose = async () => {
-        const actual = parseFloat(actualCash);
+        const actual = parseIndianNumber(actualCash);
         if (isNaN(actual) || actual < 0) {
             setError('Please enter the actual cash counted');
             inputRef.current?.focus();
@@ -89,7 +90,7 @@ export const CloseRegisterModal: React.FC<CloseRegisterModalProps> = ({ onClose,
     };
 
     // Derived values
-    const actual = parseFloat(actualCash);
+    const actual = parseIndianNumber(actualCash);
     const hasActual = !isNaN(actual) && actualCash !== '';
     const expected = summary?.expectedCashInDrawer ?? 0;
     const difference = hasActual ? actual - expected : null;
@@ -227,11 +228,10 @@ export const CloseRegisterModal: React.FC<CloseRegisterModalProps> = ({ onClose,
                                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-medium">₹</span>
                                     <input
                                         ref={inputRef}
-                                        type="number"
-                                        min="0"
-                                        step="0.01"
+                                        type="text"
+                                        inputMode="decimal"
                                         value={actualCash}
-                                        onChange={(e) => setActualCash(e.target.value)}
+                                        onChange={(e) => setActualCash(formatIndianInput(e.target.value))}
                                         className="input pl-8 text-xl font-bold"
                                         placeholder="0.00"
                                     />

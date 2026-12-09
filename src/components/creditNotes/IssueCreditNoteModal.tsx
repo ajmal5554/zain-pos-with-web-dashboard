@@ -3,7 +3,7 @@ import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { showToast } from '../ui/Toast';
 import { printService } from '../../services/print.service';
-import { formatIndianCurrency } from '../../lib/format';
+import { formatIndianCurrency, formatIndianInput, parseIndianNumber } from '../../lib/format';
 import { messagingService } from '../../services/messaging.service';
 import { db } from '../../lib/db';
 import {
@@ -304,7 +304,7 @@ export const IssueCreditNoteModal: React.FC<IssueCreditNoteModalProps> = ({
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        const numAmount = parseFloat(amount);
+        const numAmount = parseIndianNumber(amount);
         if (isNaN(numAmount) || numAmount <= 0) {
             showToast('Enter a valid credit amount greater than 0', 'warning');
             return;
@@ -418,13 +418,12 @@ export const IssueCreditNoteModal: React.FC<IssueCreditNoteModalProps> = ({
                         <div className="relative">
                             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-bold">₹</span>
                             <input
-                                type="number"
-                                step="any"
-                                min="0.01"
+                                type="text"
+                                inputMode="decimal"
                                 required
                                 autoFocus
                                 value={amount}
-                                onChange={(e) => setAmount(e.target.value)}
+                                onChange={(e) => setAmount(formatIndianInput(e.target.value))}
                                 placeholder="e.g. 600"
                                 className="w-full pl-8 pr-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 font-bold text-lg focus:ring-2 focus:ring-primary-500 focus:outline-none"
                             />

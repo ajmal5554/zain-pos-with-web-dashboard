@@ -2468,6 +2468,17 @@ ipcMain.handle('sales:checkout', async (_event, saleData) => {
     if (result?.success && result?.data) {
         cloudSync.queueSale(result.data).catch(err => console.error('Queue Error:', err));
         debouncedCustomerSync();
+
+        const hasCashPayment =
+            String(saleData?.paymentMethod || '').toUpperCase() === 'CASH' ||
+            (Array.isArray(saleData?.payments) &&
+                saleData.payments.some((p: any) => String(p.paymentMode || '').toUpperCase() === 'CASH' && Number(p.amount || 0) > 0));
+        if (hasCashPayment) {
+            const reopened = await reopenTodayClosedRegisterIfNeeded().catch(() => false);
+            if (reopened) {
+                (result as any).registerAutoReopened = true;
+            }
+        }
     }
     return result;
 });
@@ -3726,6 +3737,14 @@ createSecureIpcHandler(
                     }).then((origSale: any) => {
                         if (origSale) cloudSync.queueSale(origSale).catch(() => {});
                     }).catch(() => {});
+                }
+            }
+            const hasCashExchange = Array.isArray(exchangeData?.exchangePayments) &&
+                exchangeData.exchangePayments.some((p: any) => String(p.paymentMode || '').toUpperCase() === 'CASH' && Number(p.amount || 0) > 0);
+            if (hasCashExchange) {
+                const reopened = await reopenTodayClosedRegisterIfNeeded().catch(() => false);
+                if (reopened) {
+                    (result as any).registerAutoReopened = true;
                 }
             }
         }
@@ -6347,6 +6366,30 @@ ipcMain.handle('register:close', async (_event, { actualCashCounted, notes, regi
         }
     });
 });
+
+async function reopenTodayClosedRegisterIfNeeded(): Promise<boolean> {
+    return withRegisterLock(async () => {
+        const todayStr = getLocalDateString();
+        const openReg: any[] = await prisma.$queryRawUnsafe(
+            `SELECT id FROM "CashRegister" WHERE status = 'OPEN' ORDER BY openedAt DESC LIMIT 1`
+        );
+        if (openReg.length > 0) return false;
+
+        const closed: any[] = await prisma.$queryRawUnsafe(
+            `SELECT id FROM "CashRegister" WHERE date = ? AND status = 'CLOSED' ORDER BY closedAt DESC LIMIT 1`,
+            todayStr
+        );
+        if (closed.length === 0) return false;
+
+        await prisma.$executeRawUnsafe(
+            `UPDATE "CashRegister"
+             SET status = 'OPEN', "closedAt" = NULL, "closingActual" = NULL, "closingExpected" = NULL, "difference" = NULL
+             WHERE id = ?`,
+            closed[0].id
+        );
+        return true;
+    });
+}
 
 // register:reopen
 // Reopens today's closed register (for last-minute customers)

@@ -16,6 +16,7 @@ import { useAuthStore } from '../store/authStore';
 import { Modal } from '../components/ui/Modal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { showToast } from '../components/ui/Toast';
+import { formatIndianInput, parseIndianNumber } from '../lib/format';
 
 // Inline SVGs for self-contained visual excellence
 const IconReceipt = ({ className = 'w-5 h-5' }: { className?: string }) => (
@@ -119,7 +120,7 @@ export const Expenses: React.FC = () => {
     );
     const [amountText, setAmountText] = useState<string>(
         initial.current?.kind === 'CREATE' && initial.current.input.amount > 0
-            ? String(initial.current.input.amount)
+            ? formatIndianInput(String(initial.current.input.amount))
             : ''
     );
     const [addOpen, setAddOpen] = useState(initial.current?.kind === 'CREATE');
@@ -714,17 +715,14 @@ export const Expenses: React.FC = () => {
                                 Amount (₹)
                                 <input
                                     className="input mt-1 text-sm font-normal"
-                                    type="number"
-                                    min="0.01"
-                                    step="0.01"
+                                    type="text"
+                                    inputMode="decimal"
                                     placeholder="0.00"
                                     value={amountText}
-                                    onWheel={(e) => e.currentTarget.blur()}
                                     onChange={(e) => {
-                                        const val = e.target.value;
-                                        setAmountText(val);
-                                        const parsed = parseFloat(val);
-                                        change({ amount: Number.isFinite(parsed) ? parsed : 0 });
+                                        const formatted = formatIndianInput(e.target.value);
+                                        setAmountText(formatted);
+                                        change({ amount: parseIndianNumber(formatted) });
                                     }}
                                 />
                             </label>

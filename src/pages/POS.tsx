@@ -1540,6 +1540,9 @@ export const POS: React.FC = () => {
             const result = await window.electronAPI.sales.checkout(checkoutData);
 
             if (result.success) {
+                if ((result as any).registerAutoReopened) {
+                    showToast('Late cash sale recorded — Cash Drawer reopened for re-reconciliation.', 'warning');
+                }
                 const sale = result.data;
                 const netPreviouslyPaid = roundCurrency((sale.paidAmount || 0) - (sale.changeAmount || 0));
                 setBillNo(sale.billNo); // Sync with server-assigned bill number

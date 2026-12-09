@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { formatIndianInput, parseIndianNumber } from '../../lib/format';
 import { createPortal } from 'react-dom';
 import { X, Minus, DollarSign, Loader2 } from 'lucide-react';
 import type { TxCategory } from '../../types/cashRegister';
@@ -23,7 +24,7 @@ export const CashOutModal: React.FC<CashOutModalProps> = ({ onClose, onSuccess }
 
     const handleSubmit = async (e?: React.FormEvent) => {
         e?.preventDefault();
-        const amt = parseFloat(amount);
+        const amt = parseIndianNumber(amount);
         if (isNaN(amt) || amt <= 0) {
             setError('Please enter a valid amount');
             return;
@@ -102,11 +103,10 @@ export const CashOutModal: React.FC<CashOutModalProps> = ({ onClose, onSuccess }
                             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 dark:text-gray-400 font-medium">₹</span>
                             <input
                                 ref={amountRef}
-                                type="number"
-                                min="0.01"
-                                step="0.01"
+                                type="text"
+                                inputMode="decimal"
                                 value={amount}
-                                onChange={(e) => setAmount(e.target.value)}
+                                onChange={(e) => setAmount(formatIndianInput(e.target.value))}
                                 className="input pl-8 text-lg font-semibold"
                                 placeholder="0.00"
                             />

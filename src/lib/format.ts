@@ -34,6 +34,42 @@ export function formatIndianCurrency(amount: number): string {
     return isNegative ? `-${result}` : result;
 }
 
+/**
+ * Formats a user-typed numeric string with Indian-standard commas (1,00,000.50)
+ * while preserving trailing decimals during typing.
+ */
+export function formatIndianInput(raw: string, allowDecimal = true): string {
+    const cleaned = String(raw || '').replace(/[^\d.]/g, '');
+    if (!cleaned) return '';
+
+    const dotIdx = cleaned.indexOf('.');
+    let intPart = dotIdx === -1 ? cleaned : cleaned.slice(0, dotIdx);
+    const decPart = dotIdx === -1 || !allowDecimal
+        ? null
+        : cleaned.slice(dotIdx + 1).replace(/\./g, '').slice(0, 2);
+
+    if (intPart === '' && decPart !== null) {
+        intPart = '0';
+    } else if (intPart.length > 1) {
+        intPart = intPart.replace(/^0+/, '') || '0';
+    }
+
+    let formattedInt = intPart;
+    if (intPart.length > 3) {
+        const last3 = intPart.slice(-3);
+        const rest = intPart.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',');
+        formattedInt = `${rest},${last3}`;
+    }
+
+    return decPart !== null ? `${formattedInt}.${decPart}` : formattedInt;
+}
+
+export function parseIndianNumber(raw: string | number): number {
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+    const n = parseFloat(String(raw || '').replace(/,/g, ''));
+    return Number.isFinite(n) ? n : 0;
+}
+
 // Calculate percentage change with contextual messaging for better UX
 export function calculatePercentageChange(current: number, previous: number): {
     percentage: number;
