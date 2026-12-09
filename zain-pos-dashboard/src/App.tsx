@@ -21,6 +21,7 @@ import PermissionsPage from './pages/Permissions';
 import SettingsPage from './pages/Settings';
 import SocialAutoPostPage from './pages/SocialAutoPost';
 import WhatsAppInboxPage from './pages/WhatsAppInbox';
+import BroadcastLogsPage from './pages/BroadcastLogs';
 import NotificationsPage from './pages/Notifications';
 import './index.css';
 
@@ -153,6 +154,16 @@ function AppRoutes() {
           <PrivateRoute routePath="/whatsapp-inbox">
             <DashboardLayout>
               <WhatsAppInboxPage />
+            </DashboardLayout>
+          </PrivateRoute>
+        }
+      />
+      <Route
+        path="/broadcast-logs"
+        element={
+          <PrivateRoute routePath="/broadcast-logs">
+            <DashboardLayout>
+              <BroadcastLogsPage />
             </DashboardLayout>
           </PrivateRoute>
         }

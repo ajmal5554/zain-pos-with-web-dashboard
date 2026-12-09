@@ -399,6 +399,29 @@ model WhatsAppDispatchStatus {
   @@map("whatsapp_dispatch_statuses")
 }
 
+model WhatsAppMessageLog {
+  id             String   @id
+  saleId         String?  @map("sale_id")
+  billNo         String?  @map("bill_no")
+  customerName   String?  @map("customer_name")
+  customerPhone  String   @map("customer_phone")
+  channel        String   @default("WHATSAPP")
+  provider       String   @default("WhatsApp Cloud API")
+  status         String   @default("SENT")
+  fallback       Boolean  @default(false)
+  fallbackReason String?  @map("fallback_reason")
+  messageText    String   @map("message_text")
+  error          String?
+  waMessageId    String?  @map("wa_message_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  syncedAt       DateTime @updatedAt @map("synced_at")
+
+  @@index([customerPhone])
+  @@index([createdAt])
+  @@index([waMessageId])
+  @@map("whatsapp_message_logs")
+}
+
 model SocialQueueItem {
   id              String               @id @default(uuid())
   category        String

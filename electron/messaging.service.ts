@@ -543,6 +543,7 @@ export async function logMessage(db: any, entry: {
     if (!db) return;
     const id = crypto.randomUUID ? crypto.randomUUID() : ('msg-' + Date.now() + '-' + Math.random().toString(36).slice(2));
     const createdAt = new Date().toISOString();
+    let inserted = false;
     try {
         await db.$executeRawUnsafe(
             `INSERT INTO MessageLog (id, saleId, billNo, customerName, customerPhone, channel, provider, status, fallback, fallbackReason, messageText, error, createdAt, waMessageId)
@@ -562,6 +563,7 @@ export async function logMessage(db: any, entry: {
             createdAt,
             entry.waMessageId || null
         );
+        inserted = true;
     } catch (err: any) {
         if (String(err?.message || '').includes('waMessageId')) {
             try {
@@ -582,13 +584,36 @@ export async function logMessage(db: any, entry: {
                     entry.error || null,
                     createdAt
                 );
-                return;
+                inserted = true;
             } catch (fallbackInsertErr) {
                 console.warn('Failed to insert into MessageLog:', fallbackInsertErr);
                 return;
             }
+        } else {
+            console.warn('Failed to insert into MessageLog:', err);
+            return;
         }
-        console.warn('Failed to insert into MessageLog:', err);
+    }
+
+    if (inserted) {
+        void pushMessageLogsToCloud(db, [
+            {
+                id,
+                saleId: entry.saleId || null,
+                billNo: entry.billNo ? String(entry.billNo) : null,
+                customerName: entry.customerName || null,
+                customerPhone: entry.customerPhone,
+                channel: entry.channel,
+                provider: entry.provider,
+                status: entry.status,
+                fallback: entry.fallback,
+                fallbackReason: entry.fallbackReason || null,
+                messageText: entry.messageText,
+                error: entry.error || null,
+                waMessageId: entry.waMessageId || null,
+                createdAt,
+            },
+        ]);
     }
 }
 
@@ -1336,6 +1361,67 @@ async function getCloudApiConnection(db: any): Promise<{ apiUrl: string; syncSec
 }
 
 /**
+ * Guard POS message-log uploads in unpackaged dev so dev test logs never mix with live Shop data on Render.
+ */
+function isMessagingPosLogUploadBlocked(apiUrl: string): boolean {
+    if (process.env.ZAIN_POS_DEMO_MODE === '1') return true;
+    const clean = String(apiUrl || '').trim().toLowerCase();
+    if (!clean || clean.startsWith('http://localhost') || clean.startsWith('http://127.0.0.1')) {
+        return false;
+    }
+    if (process.env.ZAIN_POS_ALLOW_DEV_SYNC === '1') return false;
+    try {
+        const electronApp = require('electron')?.app;
+        if (electronApp && !electronApp.isPackaged) return true;
+    } catch {
+        // Pure Node test runner or CLI context
+    }
+    return process.env.NODE_ENV === 'development';
+}
+
+/**
+ * Push local SQLite MessageLog entries to Cloud Postgres so GST bill & SMS fallback logs
+ * are visible alongside Meta webhook statuses in the Web Dashboard.
+ */
+async function pushMessageLogsToCloud(
+    db: any,
+    logs: Array<{
+        id: string;
+        saleId?: string | null;
+        billNo?: string | null;
+        customerName?: string | null;
+        customerPhone: string;
+        channel: string;
+        provider: string;
+        status: string;
+        fallback: boolean;
+        fallbackReason?: string | null;
+        messageText: string;
+        error?: string | null;
+        waMessageId?: string | null;
+        createdAt: string;
+    }>
+): Promise<void> {
+    if (!logs.length) return;
+    try {
+        const { apiUrl, syncSecret } = await getCloudApiConnection(db);
+        if (!apiUrl || !syncSecret) return;
+        if (isMessagingPosLogUploadBlocked(apiUrl)) return;
+
+        await axios.post(
+            `${apiUrl}/api/whatsapp/message-logs/sync`,
+            { logs },
+            {
+                headers: { 'x-sync-secret': syncSecret },
+                timeout: 5000,
+            }
+        );
+    } catch {
+        // Non-fatal: SQLite log remains intact locally for future sync
+    }
+}
+
+/**
  * Register outbound Meta wamid dispatches on the Cloud webhook server so asynchronous
  * delivery & failure webhook statuses can be tracked in Broadcast History & Logs.
  */
@@ -1363,7 +1449,7 @@ async function registerCloudDispatches(
 
 /**
  * Pull Meta webhook delivery statuses (SENT / DELIVERED / READ / FAILED + error details)
- * from the Cloud API server and update matching local MessageLog entries.
+ * from the Cloud API server, update matching local MessageLog entries, and backfill recent logs.
  */
 export async function syncCloudDeliveryStatuses(db: any): Promise<{ updated: number; failedCount: number; latestErrors: string[] }> {
     const empty = { updated: 0, failedCount: 0, latestErrors: [] };
@@ -1383,68 +1469,74 @@ export async function syncCloudDeliveryStatuses(db: any): Promise<{ updated: num
     }
 
     const waIds = (trackedRows || []).map((r) => String(r.waMessageId || '').trim()).filter(Boolean);
-    if (waIds.length === 0) return empty;
+    let updated = 0;
+    let failedCount = 0;
+    const latestErrors: string[] = [];
 
     try {
         const { apiUrl, syncSecret } = await getCloudApiConnection(db);
         if (!apiUrl || !syncSecret) return empty;
 
-        const res = await axios.post(
-            `${apiUrl}/api/whatsapp/dispatches/statuses`,
-            { waMessageIds: waIds, limit: 200 },
-            {
-                headers: { 'x-sync-secret': syncSecret },
-                timeout: 6000,
-            }
-        );
+        if (waIds.length > 0) {
+            const res = await axios.post(
+                `${apiUrl}/api/whatsapp/dispatches/statuses`,
+                { waMessageIds: waIds, limit: 200 },
+                {
+                    headers: { 'x-sync-secret': syncSecret },
+                    timeout: 6000,
+                }
+            );
 
-        const cloudStatuses: any[] = Array.isArray(res.data?.data) ? res.data.data : [];
-        const statusByWaId = new Map<string, any>();
-        for (const row of cloudStatuses) {
-            if (row?.waMessageId) statusByWaId.set(String(row.waMessageId), row);
-        }
-
-        let updated = 0;
-        let failedCount = 0;
-        const latestErrors: string[] = [];
-
-        for (const localRow of trackedRows) {
-            const remote = statusByWaId.get(String(localRow.waMessageId));
-            if (!remote) continue;
-
-            const remoteStatus = String(remote.status || '').toUpperCase();
-            if (!['SENT', 'DELIVERED', 'READ', 'FAILED'].includes(remoteStatus)) continue;
-
-            const remoteErr =
-                remoteStatus === 'FAILED'
-                    ? `${remote.errorCode ? `(#${remote.errorCode}) ` : ''}${remote.errorDetails || remote.errorTitle || 'Meta blocked or failed WhatsApp delivery.'}`
-                    : null;
-
-            const shouldUpdate =
-                remoteStatus !== localRow.status ||
-                (remoteErr && remoteErr !== localRow.error);
-
-            if (shouldUpdate) {
-                await db.$executeRawUnsafe(
-                    `UPDATE MessageLog SET status = ?, error = ? WHERE id = ?`,
-                    remoteStatus,
-                    remoteErr,
-                    localRow.id
-                );
-                updated += 1;
+            const cloudStatuses: any[] = Array.isArray(res.data?.data) ? res.data.data : [];
+            const statusByWaId = new Map<string, any>();
+            for (const row of cloudStatuses) {
+                if (row?.waMessageId) statusByWaId.set(String(row.waMessageId), row);
             }
 
-            if (remoteStatus === 'FAILED' && remoteErr) {
-                failedCount += 1;
-                if (!latestErrors.includes(remoteErr)) {
-                    latestErrors.push(remoteErr);
+            for (const localRow of trackedRows) {
+                const remote = statusByWaId.get(String(localRow.waMessageId));
+                if (!remote) continue;
+
+                const remoteStatus = String(remote.status || '').toUpperCase();
+                if (!['SENT', 'DELIVERED', 'READ', 'FAILED'].includes(remoteStatus)) continue;
+
+                const remoteErr =
+                    remoteStatus === 'FAILED'
+                        ? `${remote.errorCode ? `(#${remote.errorCode}) ` : ''}${remote.errorDetails || remote.errorTitle || 'Meta blocked or failed WhatsApp delivery.'}`
+                        : null;
+
+                const shouldUpdate =
+                    remoteStatus !== localRow.status ||
+                    (remoteErr && remoteErr !== localRow.error);
+
+                if (shouldUpdate) {
+                    await db.$executeRawUnsafe(
+                        `UPDATE MessageLog SET status = ?, error = ? WHERE id = ?`,
+                        remoteStatus,
+                        remoteErr,
+                        localRow.id
+                    );
+                    updated += 1;
+                }
+
+                if (remoteStatus === 'FAILED' && remoteErr) {
+                    failedCount += 1;
+                    if (!latestErrors.includes(remoteErr)) {
+                        latestErrors.push(remoteErr);
+                    }
                 }
             }
         }
 
+        // Backfill recent POS MessageLog entries (including SMS fallback, wa.me direct, invoice dispatches)
+        const recentLogs = await getMessageLogs(db, { limit: 100 });
+        if (recentLogs.length > 0) {
+            await pushMessageLogsToCloud(db, recentLogs);
+        }
+
         return { updated, failedCount, latestErrors };
     } catch {
-        return empty;
+        return { updated, failedCount, latestErrors };
     }
 }
 

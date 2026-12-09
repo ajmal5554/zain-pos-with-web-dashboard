@@ -246,6 +246,9 @@ async function processWebhookPayload(payload: any): Promise<void> {
                         waMessageId: st.id,
                         customerPhone: recipientPhone,
                         status: mappedStatus,
+                        errorCode: clearError ? null : firstErr?.errorCode ?? null,
+                        errorTitle: clearError ? null : firstErr?.errorTitle ?? null,
+                        errorDetails: clearError ? null : firstErr?.errorDetails ?? null,
                     });
                 } catch {
                     // Socket server might not have connected clients
@@ -727,6 +730,17 @@ router.post('/reply', requireInboxAuth, async (req, res) => {
             data: { read: true },
         });
 
+        try {
+            const io = getIO();
+            io.to(`shop_${getShopId()}`).emit('whatsapp:status', {
+                waMessageId: saved.waMessageId,
+                customerPhone: normalizedPhone,
+                status: 'SENT',
+            });
+        } catch {
+            // Ignore socket errors
+        }
+
         res.json({ success: true, data: saved });
     } catch (err: any) {
         res.status(500).json({ success: false, error: err.message });
@@ -789,14 +803,301 @@ router.post('/dispatches/statuses', requireInboxAuth, async (req, res) => {
     }
 });
 
+router.post('/message-logs/sync', requireInboxAuth, async (req, res) => {
+    try {
+        const rawLogs = Array.isArray(req.body?.logs) ? req.body.logs : [];
+        if (rawLogs.length === 0) {
+            return res.json({ success: true, synced: 0 });
+        }
+
+        let synced = 0;
+        for (const item of rawLogs.slice(0, 300)) {
+            const id = String(item?.id || '').trim();
+            const customerPhone = normalizeWaPhone(String(item?.customerPhone || ''));
+            if (!id || !customerPhone) continue;
+
+            const waMessageId = item?.waMessageId ? String(item.waMessageId).trim() : null;
+            const createdAt = item?.createdAt ? new Date(item.createdAt) : new Date();
+            const validCreatedAt = Number.isNaN(createdAt.getTime()) ? new Date() : createdAt;
+
+            await prisma.whatsAppMessageLog.upsert({
+                where: { id },
+                create: {
+                    id,
+                    saleId: item?.saleId ? String(item.saleId) : null,
+                    billNo: item?.billNo ? String(item.billNo) : null,
+                    customerName: item?.customerName ? String(item.customerName) : null,
+                    customerPhone,
+                    channel: String(item?.channel || 'WHATSAPP').toUpperCase(),
+                    provider: String(item?.provider || 'WhatsApp Cloud API'),
+                    status: String(item?.status || 'SENT').toUpperCase(),
+                    fallback: Boolean(item?.fallback),
+                    fallbackReason: item?.fallbackReason ? String(item.fallbackReason) : null,
+                    messageText: String(item?.messageText || ''),
+                    error: item?.error ? String(item.error) : null,
+                    waMessageId,
+                    createdAt: validCreatedAt,
+                },
+                update: {
+                    status: String(item?.status || 'SENT').toUpperCase(),
+                    error: item?.error ? String(item.error) : null,
+                    waMessageId,
+                    ...(item?.customerName ? { customerName: String(item.customerName) } : {}),
+                },
+            });
+            synced += 1;
+        }
+
+        if (synced > 0) {
+            try {
+                const io = getIO();
+                io.to(`shop_${getShopId()}`).emit('whatsapp:log_sync', { synced });
+            } catch {
+                // Socket optional
+            }
+        }
+
+        res.json({ success: true, synced });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
 router.get('/dispatches', requireInboxAuth, async (req, res) => {
     try {
-        const limit = Math.min(Math.max(Number(req.query?.limit) || 50, 1), 200);
-        const rows = await prisma.whatsAppDispatchStatus.findMany({
-            orderBy: { updatedAt: 'desc' },
-            take: limit,
+        const limit = Math.min(Math.max(Number(req.query?.limit) || 120, 1), 300);
+        const statusFilter = String(req.query?.status || 'ALL').trim().toUpperCase();
+        const searchQuery = String(req.query?.q || '').trim().toLowerCase();
+
+        const phoneKey = (raw: string | null | undefined): string => {
+            const digits = String(raw || '').replace(/\D/g, '');
+            return digits.length >= 10 ? digits.slice(-10) : digits;
+        };
+
+        const [dispatchRows, logRows, outboundMessages, waContacts, posCustomers] = await Promise.all([
+            prisma.whatsAppDispatchStatus.findMany({
+                orderBy: { updatedAt: 'desc' },
+                take: 300,
+            }),
+            prisma.whatsAppMessageLog
+                .findMany({
+                    orderBy: { createdAt: 'desc' },
+                    take: 250,
+                })
+                .catch(() => [] as any[]),
+            prisma.whatsAppMessage.findMany({
+                where: { direction: 'OUTBOUND' },
+                orderBy: { createdAt: 'desc' },
+                take: 150,
+                select: {
+                    id: true,
+                    waMessageId: true,
+                    customerPhone: true,
+                    customerName: true,
+                    type: true,
+                    body: true,
+                    isAutoReply: true,
+                    status: true,
+                    error: true,
+                    createdAt: true,
+                },
+            }),
+            prisma.whatsAppContact.findMany({
+                select: { phone: true, name: true },
+            }),
+            prisma.customer.findMany({
+                select: { phone: true, name: true },
+                take: 2000,
+            }),
+        ]);
+
+        const nameByPhoneKey = new Map<string, string>();
+        for (const c of posCustomers) {
+            const k = phoneKey(c.phone);
+            if (k && c.name && !nameByPhoneKey.has(k)) {
+                nameByPhoneKey.set(k, c.name);
+            }
+        }
+        for (const c of waContacts) {
+            const k = phoneKey(c.phone);
+            if (k && c.name) {
+                nameByPhoneKey.set(k, c.name);
+            }
+        }
+
+        const logByWaId = new Map<string, any>();
+        for (const l of logRows) {
+            if (l.waMessageId) {
+                logByWaId.set(String(l.waMessageId), l);
+            }
+        }
+
+        const msgByWaId = new Map<string, any>();
+        for (const m of outboundMessages) {
+            if (m.waMessageId) {
+                msgByWaId.set(String(m.waMessageId), m);
+            }
+        }
+
+        const unifiedMap = new Map<string, any>();
+
+        // 1. Live Meta webhook & registered Cloud dispatches (canonical status source)
+        for (const d of dispatchRows) {
+            const matchedLog = logByWaId.get(d.waMessageId);
+            const matchedMsg = msgByWaId.get(d.waMessageId);
+            const resolvedName =
+                matchedLog?.customerName ||
+                matchedMsg?.customerName ||
+                nameByPhoneKey.get(phoneKey(d.recipientPhone)) ||
+                null;
+
+            const hint = d.errorCode ? META_STATUS_ERROR_HINTS[d.errorCode] : undefined;
+            const errParts = [
+                d.errorCode ? `#${d.errorCode}` : '',
+                d.errorTitle || '',
+                d.errorDetails || hint || matchedLog?.error || '',
+            ].filter(Boolean);
+            const errorSummary = errParts.length > 0 ? Array.from(new Set(errParts)).join(' — ') : null;
+
+            unifiedMap.set(`wamid:${d.waMessageId}`, {
+                id: `dispatch:${d.waMessageId}`,
+                waMessageId: d.waMessageId,
+                source: matchedLog ? 'POS_AND_CLOUD' : 'CLOUD_WEBHOOK',
+                recipientPhone: d.recipientPhone,
+                customerName: resolvedName,
+                campaignName: d.campaignName || (matchedLog?.billNo ? `Invoice #${matchedLog.billNo}` : null),
+                templateName: d.templateName || null,
+                billNo: matchedLog?.billNo || null,
+                saleId: matchedLog?.saleId || null,
+                channel: matchedLog?.channel || 'WHATSAPP',
+                provider: matchedLog?.provider || 'WhatsApp Cloud API',
+                status: String(d.status || 'ACCEPTED').toUpperCase(),
+                fallback: Boolean(matchedLog?.fallback),
+                fallbackReason: matchedLog?.fallbackReason || null,
+                messageText:
+                    matchedLog?.messageText ||
+                    matchedMsg?.body ||
+                    (d.campaignName
+                        ? `[Campaign: ${d.campaignName}]${d.templateName ? ` Template: ${d.templateName}` : ''}`
+                        : d.templateName
+                          ? `Template: ${d.templateName}`
+                          : 'Meta WhatsApp template / message'),
+                errorCode: d.errorCode,
+                errorTitle: d.errorTitle,
+                errorDetails: d.errorDetails || hint || null,
+                errorSummary,
+                createdAt: (matchedLog?.createdAt || d.createdAt).toISOString(),
+                updatedAt: d.updatedAt.toISOString(),
+            });
+        }
+
+        // 2. Synced Desktop POS MessageLogs not yet mapped by wamid (e.g. inline failures, SMS fallbacks, wa.me links)
+        for (const l of logRows) {
+            if (l.waMessageId && unifiedMap.has(`wamid:${l.waMessageId}`)) continue;
+            const resolvedName = l.customerName || nameByPhoneKey.get(phoneKey(l.customerPhone)) || null;
+            unifiedMap.set(`log:${l.id}`, {
+                id: l.id,
+                waMessageId: l.waMessageId || null,
+                source: 'POS_SYNC',
+                recipientPhone: l.customerPhone,
+                customerName: resolvedName,
+                campaignName: l.billNo ? `Invoice #${l.billNo}` : null,
+                templateName: null,
+                billNo: l.billNo || null,
+                saleId: l.saleId || null,
+                channel: l.channel || 'WHATSAPP',
+                provider: l.provider || 'WhatsApp Cloud API',
+                status: String(l.status || 'SENT').toUpperCase(),
+                fallback: Boolean(l.fallback),
+                fallbackReason: l.fallbackReason || null,
+                messageText: l.messageText || '',
+                errorCode: null,
+                errorTitle: null,
+                errorDetails: null,
+                errorSummary: l.error || null,
+                createdAt: l.createdAt.toISOString(),
+                updatedAt: l.syncedAt.toISOString(),
+            });
+        }
+
+        // 3. Cloud Outbound Replies / Auto-Replies not in WhatsAppDispatchStatus
+        for (const m of outboundMessages) {
+            if (m.waMessageId && unifiedMap.has(`wamid:${m.waMessageId}`)) continue;
+            const resolvedName = m.customerName || nameByPhoneKey.get(phoneKey(m.customerPhone)) || null;
+            unifiedMap.set(`msg:${m.id}`, {
+                id: `msg:${m.id}`,
+                waMessageId: m.waMessageId || null,
+                source: m.isAutoReply ? 'CLOUD_AUTO_REPLY' : 'CLOUD_REPLY',
+                recipientPhone: m.customerPhone,
+                customerName: resolvedName,
+                campaignName: m.isAutoReply ? 'Auto-Reply' : 'Inbox Reply',
+                templateName: null,
+                billNo: null,
+                saleId: null,
+                channel: 'WHATSAPP',
+                provider: m.isAutoReply ? 'Cloud Webhook Auto-Reply' : 'Web Inbox Reply',
+                status: String(m.status || 'SENT').toUpperCase(),
+                fallback: false,
+                fallbackReason: null,
+                messageText: m.body || '',
+                errorCode: null,
+                errorTitle: null,
+                errorDetails: null,
+                errorSummary: m.error || null,
+                createdAt: m.createdAt.toISOString(),
+                updatedAt: m.createdAt.toISOString(),
+            });
+        }
+
+        const allRows = Array.from(unifiedMap.values()).sort(
+            (a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime()
+        );
+
+        const summary = {
+            total: allRows.length,
+            accepted: allRows.filter((r) => r.status === 'ACCEPTED').length,
+            sent: allRows.filter((r) => r.status === 'SENT').length,
+            delivered: allRows.filter((r) => r.status === 'DELIVERED').length,
+            read: allRows.filter((r) => r.status === 'READ').length,
+            failed: allRows.filter((r) => r.status === 'FAILED').length,
+            smsFallback: allRows.filter((r) => Boolean(r.fallback) || r.channel === 'SMS').length,
+            syncedPosLogs: logRows.length,
+        };
+
+        const filtered = allRows.filter((r) => {
+            if (statusFilter === 'FALLBACK') {
+                if (!r.fallback && r.channel !== 'SMS') return false;
+            } else if (statusFilter !== 'ALL' && statusFilter !== '') {
+                if (r.status !== statusFilter) return false;
+            }
+
+            if (searchQuery) {
+                const haystack = [
+                    r.customerName,
+                    r.recipientPhone,
+                    r.campaignName,
+                    r.templateName,
+                    r.billNo,
+                    r.provider,
+                    r.channel,
+                    r.messageText,
+                    r.errorSummary,
+                    r.errorCode ? String(r.errorCode) : '',
+                ]
+                    .filter(Boolean)
+                    .join(' ')
+                    .toLowerCase();
+                if (!haystack.includes(searchQuery)) return false;
+            }
+
+            return true;
         });
-        res.json({ success: true, data: rows });
+
+        res.json({
+            success: true,
+            data: filtered.slice(0, limit),
+            summary,
+        });
     } catch (err: any) {
         res.status(500).json({ success: false, error: err.message });
     }

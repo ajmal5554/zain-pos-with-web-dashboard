@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
     ArrowLeft,
@@ -11,6 +11,7 @@ import {
     Download,
     ExternalLink,
     FileText,
+    History,
     Image as ImageIcon,
     MessageCircle,
     Phone,
@@ -369,6 +370,14 @@ export default function WhatsAppInboxPage() {
                             </span>
                         )}
                     </div>
+
+                    <Link
+                        to="/broadcast-logs"
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-50"
+                    >
+                        <History className="h-3.5 w-3.5 text-slate-600" />
+                        <span>Broadcast Logs</span>
+                    </Link>
 
                     <Button
                         type="button"
