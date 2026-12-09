@@ -81,6 +81,8 @@ import {
     getCloudConversations,
     getCloudConversationMessages,
     sendCloudInboxReply,
+    sendCloudInboxMediaReply,
+    sendCloudInboxAudioReply,
     markCloudConversationRead,
     syncCloudDeliveryStatuses,
     socialCloudRequest,
@@ -7482,6 +7484,51 @@ createSecureIpcHandler(
     async (_event, args: { phone: string; text: string }) => {
         try {
             const res = await sendCloudInboxReply(prisma, args.phone, args.text);
+            return { success: res.success, data: res.message, error: res.error };
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'messaging:sendInboxMediaReply',
+    PermissionMiddleware.authenticated,
+    async (
+        _event,
+        args: {
+            phone: string;
+            mode?: 'IMAGES' | 'CAROUSEL';
+            caption?: string;
+            images: Array<{ base64: string; mimeType?: string; filename?: string; caption?: string }>;
+        }
+    ) => {
+        try {
+            const res = await sendCloudInboxMediaReply(prisma, args);
+            return { success: res.success, data: res.messages, error: res.error };
+        } catch (error: any) {
+            return { success: false, error: error.message };
+        }
+    },
+    { trustedSession: true }
+);
+
+createSecureIpcHandler(
+    'messaging:sendInboxAudioReply',
+    PermissionMiddleware.authenticated,
+    async (
+        _event,
+        args: {
+            phone: string;
+            base64: string;
+            mimeType?: string;
+            filename?: string;
+            durationSeconds?: number;
+        }
+    ) => {
+        try {
+            const res = await sendCloudInboxAudioReply(prisma, args);
             return { success: res.success, data: res.message, error: res.error };
         } catch (error: any) {
             return { success: false, error: error.message };

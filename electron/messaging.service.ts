@@ -1891,6 +1891,100 @@ export async function sendCloudInboxReply(
 }
 
 /**
+ * Send 1-10 images or an interactive swipeable carousel inside the 24-hour customer service window via Cloud Inbox
+ */
+export async function sendCloudInboxMediaReply(
+    db: any,
+    payload: {
+        phone: string;
+        mode?: 'IMAGES' | 'CAROUSEL';
+        caption?: string;
+        images: Array<{ base64: string; mimeType?: string; filename?: string; caption?: string }>;
+    }
+): Promise<{ success: boolean; messages?: WhatsAppInboxMessage[]; error?: string }> {
+    const { apiUrl, syncSecret } = await getCloudApiConnection(db);
+    if (!apiUrl || !syncSecret) {
+        return { success: false, error: 'Cloud API URL not configured.' };
+    }
+
+    try {
+        const target = normalizeWaThreadPhone(payload.phone);
+        const res = await axios.post(
+            `${apiUrl}/api/whatsapp/reply-media`,
+            {
+                phone: target,
+                mode: payload.mode || 'IMAGES',
+                caption: payload.caption,
+                images: payload.images,
+            },
+            {
+                headers: { 'x-sync-secret': syncSecret },
+                timeout: 120000,
+            }
+        );
+
+        return {
+            success: Boolean(res.data?.success),
+            messages: Array.isArray(res.data?.data) ? res.data.data : [],
+            error: res.data?.error,
+        };
+    } catch (err: any) {
+        return {
+            success: false,
+            error: err.response?.data?.error || err.message || 'Failed to send image reply.',
+        };
+    }
+}
+
+/**
+ * Send a recorded voice note inside the 24-hour customer service window via Cloud Inbox
+ */
+export async function sendCloudInboxAudioReply(
+    db: any,
+    payload: {
+        phone: string;
+        base64: string;
+        mimeType?: string;
+        filename?: string;
+        durationSeconds?: number;
+    }
+): Promise<{ success: boolean; message?: WhatsAppInboxMessage; error?: string }> {
+    const { apiUrl, syncSecret } = await getCloudApiConnection(db);
+    if (!apiUrl || !syncSecret) {
+        return { success: false, error: 'Cloud API URL not configured.' };
+    }
+
+    try {
+        const target = normalizeWaThreadPhone(payload.phone);
+        const res = await axios.post(
+            `${apiUrl}/api/whatsapp/reply-audio`,
+            {
+                phone: target,
+                base64: payload.base64,
+                mimeType: payload.mimeType,
+                filename: payload.filename,
+                durationSeconds: payload.durationSeconds,
+            },
+            {
+                headers: { 'x-sync-secret': syncSecret },
+                timeout: 120000,
+            }
+        );
+
+        return {
+            success: Boolean(res.data?.success),
+            message: res.data?.data,
+            error: res.data?.error,
+        };
+    } catch (err: any) {
+        return {
+            success: false,
+            error: err.response?.data?.error || err.message || 'Failed to send voice reply.',
+        };
+    }
+}
+
+/**
  * Mark unread messages in a thread as read
  */
 export async function markCloudConversationRead(db: any, phone: string): Promise<boolean> {

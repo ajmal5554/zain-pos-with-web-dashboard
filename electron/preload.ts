@@ -274,6 +274,19 @@ const api = {
             ipcRenderer.invoke('messaging:getConversationMessages', { phone }),
         sendInboxReply: (phone: string, text: string) =>
             ipcRenderer.invoke('messaging:sendInboxReply', { phone, text }),
+        sendInboxMediaReply: (args: {
+            phone: string;
+            mode?: 'IMAGES' | 'CAROUSEL';
+            caption?: string;
+            images: Array<{ base64: string; mimeType?: string; filename?: string; caption?: string }>;
+        }) => ipcRenderer.invoke('messaging:sendInboxMediaReply', args),
+        sendInboxAudioReply: (args: {
+            phone: string;
+            base64: string;
+            mimeType?: string;
+            filename?: string;
+            durationSeconds?: number;
+        }) => ipcRenderer.invoke('messaging:sendInboxAudioReply', args),
         markConversationRead: (phone: string) =>
             ipcRenderer.invoke('messaging:markConversationRead', { phone }),
         showDesktopNotification: (args: { title: string; body: string; phone?: string }) =>

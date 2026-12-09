@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
     MessageSquare,
     Send,
@@ -19,6 +19,11 @@ import {
     Download,
     FileText,
     Image as ImageIcon,
+    ImagePlus,
+    LayoutGrid,
+    Mic,
+    Square,
+    Trash2,
     ZoomIn,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
@@ -27,11 +32,75 @@ import { Modal } from '../ui/Modal';
 import { showToast } from '../ui/Toast';
 import { messagingService } from '../../services/messaging.service';
 import { useWhatsAppInboxStore } from '../../store/whatsappInboxStore';
+import { pickSupportedRecorderMime, prepareVoiceBlobForWhatsApp, type EncodedVoicePayload } from '../../lib/audioEncoder';
 import type {
     WhatsAppInboxMessage,
     WhatsAppWebhookConfig,
 } from '../../types/messaging';
 import { DEFAULT_MESSAGING_CONFIG } from '../../types/messaging';
+
+interface PendingDesktopPoster {
+    id: string;
+    filename: string;
+    mimeType: string;
+    base64: string;
+    previewUrl: string;
+    caption: string;
+}
+
+async function compressPosterForWhatsApp(file: File): Promise<Omit<PendingDesktopPoster, 'id' | 'caption'>> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Could not read image file.'));
+        reader.onload = () => {
+            const rawDataUrl = String(reader.result || '');
+            const img = new Image();
+            img.onerror = () => {
+                const idx = rawDataUrl.indexOf(',');
+                resolve({
+                    base64: idx >= 0 ? rawDataUrl.slice(idx + 1) : rawDataUrl,
+                    mimeType: file.type || 'image/jpeg',
+                    previewUrl: rawDataUrl,
+                    filename: file.name || 'poster.jpg',
+                });
+            };
+            img.onload = () => {
+                const maxEdge = 1600;
+                const scale = Math.min(1, maxEdge / Math.max(img.width || 1, img.height || 1));
+                const targetW = Math.max(1, Math.round(img.width * scale));
+                const targetH = Math.max(1, Math.round(img.height * scale));
+                const canvas = document.createElement('canvas');
+                canvas.width = targetW;
+                canvas.height = targetH;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    const idx = rawDataUrl.indexOf(',');
+                    resolve({
+                        base64: idx >= 0 ? rawDataUrl.slice(idx + 1) : rawDataUrl,
+                        mimeType: file.type || 'image/jpeg',
+                        previewUrl: rawDataUrl,
+                        filename: file.name || 'poster.jpg',
+                    });
+                    return;
+                }
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, targetW, targetH);
+                ctx.drawImage(img, 0, 0, targetW, targetH);
+                const compressedUrl = canvas.toDataURL('image/jpeg', 0.86);
+                const base64 = compressedUrl.split(',')[1] || '';
+                const cleanName = (file.name || 'poster').replace(/\.[^.]+$/, '') + '.jpg';
+                resolve({
+                    base64,
+                    mimeType: 'image/jpeg',
+                    previewUrl: compressedUrl,
+                    filename: cleanName,
+                });
+            };
+            img.src = rawDataUrl;
+        };
+        reader.readAsDataURL(file);
+    });
+}
 
 export const WhatsAppInboxTab: React.FC = () => {
     const {
@@ -55,6 +124,16 @@ export const WhatsAppInboxTab: React.FC = () => {
     // Reply box
     const [replyText, setReplyText] = useState('');
     const [sendingReply, setSendingReply] = useState(false);
+    const [mediaModalOpen, setMediaModalOpen] = useState(false);
+    const [pendingPosters, setPendingPosters] = useState<PendingDesktopPoster[]>([]);
+    const [mediaSendMode, setMediaSendMode] = useState<'CAROUSEL' | 'IMAGES'>('CAROUSEL');
+    const [mediaIntroText, setMediaIntroText] = useState('');
+    const [sendingMedia, setSendingMedia] = useState(false);
+    const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+    const [recordingSeconds, setRecordingSeconds] = useState(0);
+    const [encodingVoice, setEncodingVoice] = useState(false);
+    const [sendingVoice, setSendingVoice] = useState(false);
+    const [recordedVoice, setRecordedVoice] = useState<(EncodedVoicePayload & { durationSeconds: number }) | null>(null);
     const [previewMedia, setPreviewMedia] = useState<{
         url: string;
         caption: string;
@@ -73,6 +152,13 @@ export const WhatsAppInboxTab: React.FC = () => {
     const [copiedField, setCopiedField] = useState<string | null>(null);
 
     const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+    const posterFileInputRef = useRef<HTMLInputElement | null>(null);
+    const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+    const mediaStreamRef = useRef<MediaStream | null>(null);
+    const audioChunksRef = useRef<Blob[]>([]);
+    const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const recordDiscardRef = useRef(false);
+    const recordingStartRef = useRef(0);
 
     const cloudReachable = Boolean(webhookConfig?.cloudReachable || storeCloudReachable);
 
@@ -188,6 +274,224 @@ export const WhatsAppInboxTab: React.FC = () => {
             }
         } finally {
             setSendingReply(false);
+        }
+    };
+
+    const handleSelectPosterFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const files = Array.from(e.target.files || []);
+        e.target.value = '';
+        if (files.length === 0) return;
+
+        const remainingSlots = Math.max(0, 10 - pendingPosters.length);
+        if (remainingSlots === 0) {
+            showToast('Maximum 10 photos can be attached at once.', 'error');
+            return;
+        }
+
+        const slice = files.slice(0, remainingSlots);
+        try {
+            const processed = await Promise.all(
+                slice.map(async (f, idx) => {
+                    const c = await compressPosterForWhatsApp(f);
+                    return {
+                        id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+                        ...c,
+                        caption: '',
+                    };
+                })
+            );
+            setPendingPosters((prev) => {
+                const next = [...prev, ...processed];
+                if (next.length >= 2 && prev.length === 0) {
+                    setMediaSendMode('CAROUSEL');
+                }
+                return next;
+            });
+            setMediaModalOpen(true);
+        } catch {
+            showToast('Could not read one or more selected images.', 'error');
+        }
+    };
+
+    const handleSendMediaReply = async () => {
+        if (!selectedPhone || pendingPosters.length === 0 || sendingMedia) return;
+        setSendingMedia(true);
+        try {
+            const effectiveMode = pendingPosters.length >= 2 ? mediaSendMode : 'IMAGES';
+            const res = await messagingService.sendInboxMediaReply({
+                phone: selectedPhone,
+                mode: effectiveMode,
+                caption: mediaIntroText.trim() || undefined,
+                images: pendingPosters.map((p) => ({
+                    base64: p.base64,
+                    mimeType: p.mimeType,
+                    filename: p.filename,
+                    caption: p.caption.trim() || undefined,
+                })),
+            });
+
+            if (res.success && Array.isArray(res.messages) && res.messages.length > 0) {
+                setMessages((prev) => [...prev, ...res.messages!]);
+                setPendingPosters([]);
+                setMediaIntroText('');
+                setMediaModalOpen(false);
+                void refreshInbox(true);
+                showToast(
+                    effectiveMode === 'CAROUSEL'
+                        ? `Sent ${pendingPosters.length}-card carousel!`
+                        : `Sent ${res.messages.length} photo${res.messages.length === 1 ? '' : 's'}!`,
+                    'success'
+                );
+            } else {
+                showToast(res.error || 'Failed to send photos', 'error');
+            }
+        } finally {
+            setSendingMedia(false);
+        }
+    };
+
+    const cleanupVoiceRecorder = useCallback((discardPreview = false) => {
+        if (recordTimerRef.current) {
+            clearInterval(recordTimerRef.current);
+            recordTimerRef.current = null;
+        }
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+            try {
+                mediaRecorderRef.current.stop();
+            } catch {
+                // Ignore stop errors
+            }
+        }
+        mediaRecorderRef.current = null;
+        if (mediaStreamRef.current) {
+            mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+            mediaStreamRef.current = null;
+        }
+        setIsRecordingVoice(false);
+        setRecordingSeconds(0);
+        if (discardPreview) {
+            setRecordedVoice((prev) => {
+                if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+                return null;
+            });
+        }
+    }, []);
+
+    useEffect(() => {
+        return () => {
+            recordDiscardRef.current = true;
+            cleanupVoiceRecorder(true);
+        };
+    }, [cleanupVoiceRecorder]);
+
+    const handleStartRecording = async () => {
+        if (isRecordingVoice || encodingVoice || sendingVoice) return;
+        if (!navigator.mediaDevices?.getUserMedia) {
+            showToast('Microphone recording is not supported here.', 'error');
+            return;
+        }
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            const mime = pickSupportedRecorderMime();
+            const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+
+            recordDiscardRef.current = false;
+            audioChunksRef.current = [];
+            mediaStreamRef.current = stream;
+            mediaRecorderRef.current = recorder;
+            recordingStartRef.current = Date.now();
+            setRecordedVoice((prev) => {
+                if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+                return null;
+            });
+
+            recorder.ondataavailable = (ev) => {
+                if (ev.data && ev.data.size > 0) {
+                    audioChunksRef.current.push(ev.data);
+                }
+            };
+
+            recorder.onstop = async () => {
+                if (recordTimerRef.current) {
+                    clearInterval(recordTimerRef.current);
+                    recordTimerRef.current = null;
+                }
+                if (mediaStreamRef.current) {
+                    mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+                    mediaStreamRef.current = null;
+                }
+                setIsRecordingVoice(false);
+
+                const elapsed = Math.max(1, Math.round((Date.now() - recordingStartRef.current) / 1000));
+                if (recordDiscardRef.current || audioChunksRef.current.length === 0) {
+                    return;
+                }
+
+                const rawBlob = new Blob(audioChunksRef.current, {
+                    type: recorder.mimeType || mime || 'audio/webm',
+                });
+                setEncodingVoice(true);
+                try {
+                    const prepared = await prepareVoiceBlobForWhatsApp(rawBlob);
+                    setRecordedVoice({ ...prepared, durationSeconds: elapsed });
+                } catch (err: any) {
+                    showToast(err?.message || 'Could not process voice recording.', 'error');
+                } finally {
+                    setEncodingVoice(false);
+                }
+            };
+
+            recorder.start(250);
+            setIsRecordingVoice(true);
+            setRecordingSeconds(0);
+            recordTimerRef.current = setInterval(() => {
+                setRecordingSeconds(Math.round((Date.now() - recordingStartRef.current) / 1000));
+            }, 500);
+        } catch (err: any) {
+            cleanupVoiceRecorder(false);
+            showToast(
+                err?.name === 'NotAllowedError'
+                    ? 'Microphone permission denied.'
+                    : 'Could not start microphone recording.',
+                'error'
+            );
+        }
+    };
+
+    const handleCancelRecording = () => {
+        recordDiscardRef.current = true;
+        cleanupVoiceRecorder(true);
+    };
+
+    const handleStopRecording = () => {
+        recordDiscardRef.current = false;
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+            mediaRecorderRef.current.stop();
+        }
+    };
+
+    const handleSendVoiceReply = async () => {
+        if (!selectedPhone || !recordedVoice || sendingVoice) return;
+        setSendingVoice(true);
+        try {
+            const res = await messagingService.sendInboxAudioReply({
+                phone: selectedPhone,
+                base64: recordedVoice.base64,
+                mimeType: recordedVoice.mimeType,
+                filename: recordedVoice.filename,
+                durationSeconds: recordedVoice.durationSeconds,
+            });
+            if (res.success && res.message) {
+                setMessages((prev) => [...prev, res.message!]);
+                if (recordedVoice.previewUrl) URL.revokeObjectURL(recordedVoice.previewUrl);
+                setRecordedVoice(null);
+                void refreshInbox(true);
+                showToast('Voice message sent!', 'success');
+            } else {
+                showToast(res.error || 'Failed to send voice message', 'error');
+            }
+        } finally {
+            setSendingVoice(false);
         }
     };
 
@@ -646,6 +950,12 @@ export const WhatsAppInboxTab: React.FC = () => {
                                                             <span>Automated Reply (₹0)</span>
                                                         </div>
                                                     )}
+                                                    {m.type === 'carousel' && (
+                                                        <div className="flex items-center gap-1 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                                                            <LayoutGrid className="w-3 h-3" />
+                                                            <span>Interactive Carousel (₹0)</span>
+                                                        </div>
+                                                    )}
                                                     {m.mediaDataUrl && (m.mediaMimeType?.startsWith('image/') || m.type === 'image' || m.type === 'carousel' || m.type === 'sticker') && (
                                                         <button
                                                             type="button"
@@ -731,23 +1041,124 @@ export const WhatsAppInboxTab: React.FC = () => {
                             {/* Bottom Reply Composer */}
                             <div className="bg-white dark:bg-gray-900 p-3 border-t border-gray-100 dark:border-gray-800 flex-shrink-0">
                                 {windowOpen ? (
-                                    <form onSubmit={handleSendReply} className="flex items-center gap-2">
-                                        <Input
-                                            value={replyText}
-                                            onChange={(e) => setReplyText(e.target.value)}
-                                            placeholder="Type a free reply to customer (₹0 within 24h)..."
-                                            className="flex-1 h-10 text-xs"
-                                            disabled={sendingReply}
-                                        />
-                                        <Button
-                                            type="submit"
-                                            disabled={!replyText.trim() || sendingReply}
-                                            className="h-10 px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
-                                        >
-                                            <Send className="w-3.5 h-3.5" />
-                                            <span>{sendingReply ? 'Sending...' : 'Send Free Reply'}</span>
-                                        </Button>
-                                    </form>
+                                    isRecordingVoice ? (
+                                        <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-950/40 dark:border-rose-800 px-3 py-2">
+                                            <div className="flex items-center gap-2 text-xs font-bold text-rose-700 dark:text-rose-300">
+                                                <span className="h-2.5 w-2.5 rounded-full bg-rose-600 animate-pulse" />
+                                                <span>
+                                                    Recording {Math.floor(recordingSeconds / 60)}:
+                                                    {String(recordingSeconds % 60).padStart(2, '0')}
+                                                </span>
+                                            </div>
+                                            <div className="flex items-center gap-1.5">
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={handleCancelRecording}
+                                                    className="h-8 gap-1 px-2.5 text-xs text-rose-700"
+                                                >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                    <span>Cancel</span>
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    onClick={handleStopRecording}
+                                                    className="h-8 gap-1 bg-rose-600 hover:bg-rose-700 text-white px-3 text-xs font-bold"
+                                                >
+                                                    <Square className="w-3 h-3 fill-current" />
+                                                    <span>Stop</span>
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    ) : encodingVoice ? (
+                                        <div className="flex items-center justify-center gap-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-3 py-2.5 text-xs text-gray-600 dark:text-gray-300">
+                                            <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+                                            <span>Preparing voice note for WhatsApp...</span>
+                                        </div>
+                                    ) : recordedVoice ? (
+                                        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 p-2">
+                                            <audio controls src={recordedVoice.previewUrl} className="h-9 min-w-[200px] flex-1" />
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={handleCancelRecording}
+                                                    disabled={sendingVoice}
+                                                    className="h-9 gap-1 px-2.5 text-xs"
+                                                >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                    <span>Discard</span>
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    onClick={handleSendVoiceReply}
+                                                    disabled={sendingVoice}
+                                                    className="h-9 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 text-xs font-bold"
+                                                >
+                                                    <Send className="w-3.5 h-3.5" />
+                                                    <span>{sendingVoice ? 'Sending...' : 'Send Voice (₹0)'}</span>
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <form onSubmit={handleSendReply} className="flex items-center gap-2">
+                                            <input
+                                                ref={posterFileInputRef}
+                                                type="file"
+                                                accept="image/*"
+                                                multiple
+                                                onChange={handleSelectPosterFiles}
+                                                className="hidden"
+                                            />
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => {
+                                                    if (pendingPosters.length > 0) {
+                                                        setMediaModalOpen(true);
+                                                    } else {
+                                                        posterFileInputRef.current?.click();
+                                                    }
+                                                }}
+                                                disabled={sendingReply || sendingMedia}
+                                                title="Attach photos / posters or send carousel (₹0 within 24h)"
+                                                className="h-10 w-10 p-0 shrink-0 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
+                                            >
+                                                <ImagePlus className="w-4 h-4" />
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={handleStartRecording}
+                                                disabled={sendingReply || sendingMedia}
+                                                title="Record voice message (₹0 within 24h)"
+                                                className="h-10 w-10 p-0 shrink-0 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
+                                            >
+                                                <Mic className="w-4 h-4" />
+                                            </Button>
+                                            <Input
+                                                value={replyText}
+                                                onChange={(e) => setReplyText(e.target.value)}
+                                                placeholder="Type a free reply to customer (₹0 within 24h)..."
+                                                className="flex-1 h-10 text-xs"
+                                                disabled={sendingReply}
+                                            />
+                                            <Button
+                                                type="submit"
+                                                disabled={!replyText.trim() || sendingReply}
+                                                className="h-10 px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
+                                            >
+                                                <Send className="w-3.5 h-3.5" />
+                                                <span>{sendingReply ? 'Sending...' : 'Send Free Reply'}</span>
+                                            </Button>
+                                        </form>
+                                    )
                                 ) : (
                                     <div className="flex items-center justify-between gap-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-xl px-3.5 py-2.5 text-xs">
                                         <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300">
@@ -809,6 +1220,144 @@ export const WhatsAppInboxTab: React.FC = () => {
                         )}
                     </div>
                 )}
+            </Modal>
+
+            {/* Send Posters / Multi-Image Carousel Modal */}
+            <Modal
+                isOpen={mediaModalOpen}
+                onClose={() => !sendingMedia && setMediaModalOpen(false)}
+                title="Send Posters / Photos (₹0 Free 24h)"
+                size="lg"
+            >
+                <div className="space-y-3 text-xs">
+                    {pendingPosters.length >= 2 && (
+                        <div className="grid grid-cols-2 gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setMediaSendMode('CAROUSEL')}
+                                className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 font-semibold transition ${
+                                    mediaSendMode === 'CAROUSEL'
+                                        ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+                                        : 'border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300'
+                                }`}
+                            >
+                                <LayoutGrid className="w-3.5 h-3.5" />
+                                <span>Swipeable Carousel</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setMediaSendMode('IMAGES')}
+                                className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 font-semibold transition ${
+                                    mediaSendMode === 'IMAGES'
+                                        ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+                                        : 'border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300'
+                                }`}
+                            >
+                                <ImageIcon className="w-3.5 h-3.5" />
+                                <span>Separate Images</span>
+                            </button>
+                        </div>
+                    )}
+
+                    <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-gray-600 dark:text-gray-300">
+                            {pendingPosters.length >= 2 && mediaSendMode === 'CAROUSEL'
+                                ? 'Carousel Intro Message'
+                                : 'Message / Caption (optional)'}
+                        </label>
+                        <Input
+                            value={mediaIntroText}
+                            onChange={(e) => setMediaIntroText(e.target.value)}
+                            placeholder={
+                                pendingPosters.length >= 2 && mediaSendMode === 'CAROUSEL'
+                                    ? 'New Arrivals at *Zain Gents Palace*! Swipe left to browse 👇'
+                                    : 'Write a caption for the poster(s)...'
+                            }
+                            className="h-9 text-xs"
+                            disabled={sendingMedia}
+                        />
+                    </div>
+
+                    <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                        {pendingPosters.map((poster, idx) => (
+                            <div
+                                key={poster.id}
+                                className="flex items-center gap-2.5 rounded-xl border border-gray-200 dark:border-gray-700 p-2"
+                            >
+                                <img
+                                    src={poster.previewUrl}
+                                    alt={poster.filename}
+                                    className="h-14 w-14 shrink-0 rounded-lg object-cover border border-gray-100 dark:border-gray-800"
+                                />
+                                <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="truncate text-[11px] font-semibold text-gray-700 dark:text-gray-200">
+                                            #{idx + 1} • {poster.filename}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setPendingPosters((prev) => prev.filter((p) => p.id !== poster.id))
+                                            }
+                                            disabled={sendingMedia}
+                                            className="text-gray-400 hover:text-rose-600"
+                                            title="Remove photo"
+                                        >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                    </div>
+                                    <Input
+                                        value={poster.caption}
+                                        onChange={(e) =>
+                                            setPendingPosters((prev) =>
+                                                prev.map((p) =>
+                                                    p.id === poster.id ? { ...p, caption: e.target.value } : p
+                                                )
+                                            )
+                                        }
+                                        placeholder={
+                                            pendingPosters.length >= 2 && mediaSendMode === 'CAROUSEL'
+                                                ? `Card ${idx + 1} label (e.g. Deep Teal Shirt)`
+                                                : 'Optional photo caption...'
+                                        }
+                                        className="h-8 text-xs"
+                                        disabled={sendingMedia}
+                                    />
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => posterFileInputRef.current?.click()}
+                            disabled={sendingMedia || pendingPosters.length >= 10}
+                            className="h-9 gap-1.5 text-xs"
+                        >
+                            <ImagePlus className="w-3.5 h-3.5" />
+                            <span>Add Photos ({pendingPosters.length}/10)</span>
+                        </Button>
+
+                        <Button
+                            type="button"
+                            onClick={handleSendMediaReply}
+                            disabled={sendingMedia || pendingPosters.length === 0}
+                            className="h-9 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-4 text-xs font-bold"
+                        >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>
+                                {sendingMedia
+                                    ? 'Sending...'
+                                    : pendingPosters.length >= 2 && mediaSendMode === 'CAROUSEL'
+                                      ? `Send ${pendingPosters.length}-Card Carousel`
+                                      : `Send ${pendingPosters.length} Photo${pendingPosters.length === 1 ? '' : 's'}`}
+                            </span>
+                        </Button>
+                    </div>
+                </div>
             </Modal>
         </div>
     );

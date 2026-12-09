@@ -374,6 +374,45 @@ class MessagingFrontendService {
         }
     }
 
+    async sendInboxMediaReply(payload: {
+        phone: string;
+        mode?: 'IMAGES' | 'CAROUSEL';
+        caption?: string;
+        images: Array<{ base64: string; mimeType?: string; filename?: string; caption?: string }>;
+    }): Promise<{ success: boolean; messages?: WhatsAppInboxMessage[]; error?: string }> {
+        try {
+            if (window.electronAPI?.messaging?.sendInboxMediaReply) {
+                const res = await window.electronAPI.messaging.sendInboxMediaReply(payload);
+                return {
+                    success: Boolean(res?.success),
+                    messages: Array.isArray(res?.data) ? res.data : [],
+                    error: res?.error,
+                };
+            }
+            return { success: false, error: 'Electron messaging API not available.' };
+        } catch (err: any) {
+            return { success: false, error: err.message };
+        }
+    }
+
+    async sendInboxAudioReply(payload: {
+        phone: string;
+        base64: string;
+        mimeType?: string;
+        filename?: string;
+        durationSeconds?: number;
+    }): Promise<{ success: boolean; message?: WhatsAppInboxMessage; error?: string }> {
+        try {
+            if (window.electronAPI?.messaging?.sendInboxAudioReply) {
+                const res = await window.electronAPI.messaging.sendInboxAudioReply(payload);
+                return { success: Boolean(res?.success), message: res?.data, error: res?.error };
+            }
+            return { success: false, error: 'Electron messaging API not available.' };
+        } catch (err: any) {
+            return { success: false, error: err.message };
+        }
+    }
+
     async markConversationRead(phone: string): Promise<boolean> {
         try {
             if (window.electronAPI?.messaging?.markConversationRead) {
