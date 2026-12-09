@@ -673,17 +673,23 @@ class CloudSyncService {
         });
         if (customers.length === 0) return 0;
 
-        await axios.post(`${this.apiUrl}/api/sync/customers`, { customers }, {
+        const res = await axios.post(`${this.apiUrl}/api/sync/customers`, { customers }, {
             headers: this.getSyncHeaders(),
             timeout: 15000
         });
 
-        await prisma.customer.updateMany({
-            where: { id: { in: customers.map((c: any) => c.id) } },
-            data: { isSynced: true, lastSyncedAt: new Date() }
-        });
+        const acknowledgedIds: string[] = Array.isArray(res.data?.syncedIds)
+            ? res.data.syncedIds
+            : customers.map((c: any) => c.id);
 
-        return customers.length;
+        if (acknowledgedIds.length > 0) {
+            await prisma.customer.updateMany({
+                where: { id: { in: acknowledgedIds } },
+                data: { isSynced: true, lastSyncedAt: new Date() }
+            });
+        }
+
+        return acknowledgedIds.length;
     }
 
     // Legacy/Manual Sync methods
@@ -1342,16 +1348,22 @@ class CloudSyncService {
 
                 // Send all customers (usually not too many)
                 if (customers.length > 0) {
-                    await axios.post(`${this.apiUrl}/api/sync/customers`, { customers }, {
+                    const res = await axios.post(`${this.apiUrl}/api/sync/customers`, { customers }, {
                         headers: this.getSyncHeaders()
                     });
 
-                    await prisma.customer.updateMany({
-                        where: { id: { in: customers.map((c: any) => c.id) } },
-                        data: { isSynced: true, lastSyncedAt: new Date() }
-                    });
+                    const acknowledgedIds: string[] = Array.isArray(res.data?.syncedIds)
+                        ? res.data.syncedIds
+                        : customers.map((c: any) => c.id);
 
-                    syncedRecords += customers.length;
+                    if (acknowledgedIds.length > 0) {
+                        await prisma.customer.updateMany({
+                            where: { id: { in: acknowledgedIds } },
+                            data: { isSynced: true, lastSyncedAt: new Date() }
+                        });
+                    }
+
+                    syncedRecords += acknowledgedIds.length;
                     updateProgress(`Syncing customers... ${syncedRecords}/${totalRecords}`);
                 }
             }

@@ -874,7 +874,7 @@ router.get('/dispatches', requireInboxAuth, async (req, res) => {
             return digits.length >= 10 ? digits.slice(-10) : digits;
         };
 
-        const [dispatchRows, logRows, outboundMessages, waContacts, posCustomers] = await Promise.all([
+        const [dispatchRows, logRows, outboundMessages, waContacts, posCustomers, recentSales] = await Promise.all([
             prisma.whatsAppDispatchStatus.findMany({
                 orderBy: { updatedAt: 'desc' },
                 take: 300,
@@ -907,20 +907,37 @@ router.get('/dispatches', requireInboxAuth, async (req, res) => {
             }),
             prisma.customer.findMany({
                 select: { phone: true, name: true },
+                take: 5000,
+            }),
+            prisma.sale.findMany({
+                where: { customerPhone: { not: null } },
+                orderBy: { createdAt: 'desc' },
                 take: 2000,
+                select: { customerPhone: true, customerName: true },
             }),
         ]);
 
+        const isPlaceholderName = (raw: string | null | undefined): boolean => {
+            const v = String(raw || '').trim().toLowerCase();
+            return !v || v === 'walk-in' || v === 'walk-in customer' || v.startsWith('customer ');
+        };
+
         const nameByPhoneKey = new Map<string, string>();
+        for (const s of recentSales) {
+            const k = phoneKey(s.customerPhone);
+            if (k && !isPlaceholderName(s.customerName) && !nameByPhoneKey.has(k)) {
+                nameByPhoneKey.set(k, String(s.customerName).trim());
+            }
+        }
         for (const c of posCustomers) {
             const k = phoneKey(c.phone);
-            if (k && c.name && !nameByPhoneKey.has(k)) {
+            if (k && c.name && (!isPlaceholderName(c.name) || !nameByPhoneKey.has(k))) {
                 nameByPhoneKey.set(k, c.name);
             }
         }
         for (const c of waContacts) {
             const k = phoneKey(c.phone);
-            if (k && c.name) {
+            if (k && c.name && !isPlaceholderName(c.name)) {
                 nameByPhoneKey.set(k, c.name);
             }
         }

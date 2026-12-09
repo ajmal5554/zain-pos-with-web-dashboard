@@ -486,6 +486,45 @@ router.post('/sales', async (req, res) => {
 
                 syncedSales.push(sale);
                 syncedIds.push(sale.id);
+
+                // Best-effort sync of Customer profile from POS sale so Web Dashboard Customers & Broadcast Logs stay populated
+                const saleCustPhone = typeof sale.customerPhone === 'string' ? sale.customerPhone.trim() : '';
+                const saleCustDigits = saleCustPhone.replace(/\D/g, '');
+                const saleCustName = typeof sale.customerName === 'string' ? sale.customerName.trim() : '';
+                const isGenericSaleName =
+                    !saleCustName ||
+                    saleCustName.toLowerCase() === 'walk-in' ||
+                    saleCustName.toLowerCase() === 'walk-in customer' ||
+                    saleCustName.toLowerCase().startsWith('customer ');
+
+                if (saleCustDigits.length >= 10 && !isGenericSaleName && sale.status !== 'REPLACED') {
+                    try {
+                        const tenDigit = saleCustDigits.slice(-10);
+                        const variants = Array.from(new Set([saleCustPhone, tenDigit, `91${tenDigit}`, `+91${tenDigit}`]));
+                        const existingCust = await prisma.customer.findFirst({
+                            where: { phone: { in: variants } },
+                            select: { id: true, name: true },
+                        });
+                        if (!existingCust) {
+                            await prisma.customer.create({
+                                data: {
+                                    name: saleCustName,
+                                    phone: saleCustPhone,
+                                },
+                            });
+                        } else {
+                            const prevLower = existingCust.name.trim().toLowerCase();
+                            if (prevLower === 'walk-in customer' || prevLower === 'walk-in' || prevLower.startsWith('customer ')) {
+                                await prisma.customer.update({
+                                    where: { id: existingCust.id },
+                                    data: { name: saleCustName },
+                                });
+                            }
+                        }
+                    } catch {
+                        // Non-fatal: dedicated /api/sync/customers handles full profile sync
+                    }
+                }
             } catch (saleErr: any) {
                 console.error(`Failed syncing individual sale ${sale?.billNo || sale?.id}:`, saleErr?.message || saleErr);
                 failedSales.push({
@@ -740,33 +779,93 @@ router.post('/customers', async (req, res) => {
         if (!Array.isArray(customers)) return res.status(400).json({ error: 'Invalid data' });
 
         let synced = 0;
-        for (const customer of customers) {
-            const data = {
-                name: customer.name || 'Walk-in Customer',
-                phone: customer.phone || null,
-                email: customer.email || null,
-                address: customer.address || null,
-                gstin: customer.gstin || null,
-                createdAt: asDate(customer.createdAt) ?? new Date(),
-                updatedAt: asDate(customer.updatedAt) ?? new Date()
-            };
+        const syncedIds: string[] = [];
+        const failedCustomers: Array<{ id?: string; phone?: string; error: string }> = [];
 
-            if (customer.id) {
-                await prisma.customer.upsert({
-                    where: { id: customer.id },
-                    update: data,
-                    create: { id: customer.id, ...data }
+        for (const customer of customers) {
+            try {
+                const rawPhone = typeof customer.phone === 'string' ? customer.phone.trim() : '';
+                const cleanPhone = rawPhone || null;
+                const phoneDigits = rawPhone.replace(/\D/g, '');
+                const tenDigit = phoneDigits.length >= 10 ? phoneDigits.slice(-10) : '';
+                const phoneVariants = tenDigit
+                    ? Array.from(new Set([rawPhone, tenDigit, `91${tenDigit}`, `+91${tenDigit}`]))
+                    : cleanPhone
+                      ? [cleanPhone]
+                      : [];
+
+                const data = {
+                    name: customer.name || 'Walk-in Customer',
+                    phone: cleanPhone,
+                    email: customer.email || null,
+                    address: customer.address || null,
+                    gstin: customer.gstin || null,
+                    createdAt: asDate(customer.createdAt) ?? new Date(),
+                    updatedAt: asDate(customer.updatedAt) ?? new Date()
+                };
+
+                const existingById = customer.id
+                    ? await prisma.customer.findUnique({ where: { id: customer.id } })
+                    : null;
+
+                if (existingById) {
+                    const phoneConflict =
+                        phoneVariants.length > 0
+                            ? await prisma.customer.findFirst({
+                                  where: {
+                                      phone: { in: phoneVariants },
+                                      id: { not: existingById.id },
+                                  },
+                                  select: { id: true },
+                              })
+                            : null;
+
+                    await prisma.customer.update({
+                        where: { id: existingById.id },
+                        data: phoneConflict ? { ...data, phone: existingById.phone } : data,
+                    });
+                } else {
+                    const existingByPhone =
+                        phoneVariants.length > 0
+                            ? await prisma.customer.findFirst({
+                                  where: { phone: { in: phoneVariants } },
+                              })
+                            : null;
+
+                    if (existingByPhone) {
+                        await prisma.customer.update({
+                            where: { id: existingByPhone.id },
+                            data: {
+                                ...data,
+                                phone: existingByPhone.phone || cleanPhone,
+                            },
+                        });
+                    } else {
+                        await prisma.customer.create({
+                            data: customer.id ? { id: customer.id, ...data } : data,
+                        });
+                    }
+                }
+
+                synced++;
+                if (customer.id) syncedIds.push(customer.id);
+            } catch (custErr: any) {
+                console.warn(`Customer sync row failed (${customer?.id || customer?.phone || 'unknown'}):`, custErr?.message || custErr);
+                failedCustomers.push({
+                    id: customer?.id,
+                    phone: customer?.phone,
+                    error: custErr?.message || 'Upsert failed',
                 });
-            } else if (customer.phone) {
-                await prisma.customer.upsert({
-                    where: { phone: customer.phone },
-                    update: data,
-                    create: data
-                });
-            } else {
-                await prisma.customer.create({ data });
             }
-            synced++;
+        }
+
+        if (customers.length > 0 && synced === 0) {
+            return res.status(500).json({
+                success: false,
+                error: failedCustomers[0]?.error || 'All customers failed to sync',
+                syncedIds: [],
+                failed: failedCustomers,
+            });
         }
 
         await prisma.auditLog.create({
@@ -784,7 +883,7 @@ router.post('/customers', async (req, res) => {
             io.to(`shop_${shopId}`).emit('customer:synced', { count: synced, timestamp: new Date() });
         } catch { /* socket optional */ }
 
-        res.json({ success: true, synced, total: customers.length });
+        res.json({ success: true, synced, syncedIds, failed: failedCustomers, total: customers.length });
     } catch (error: any) {
         console.error('Customer sync error:', error);
         res.status(500).json({ error: error?.message || 'Customer sync failed' });
