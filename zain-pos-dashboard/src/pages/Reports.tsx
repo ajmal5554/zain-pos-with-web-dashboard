@@ -956,16 +956,16 @@ export default function Reports() {
                                                 </div>
                                             </div>
                                             <div className="text-right shrink-0">
-                                                <div className="text-sm font-bold text-slate-900">{formatCurrency(sale.grandTotal ?? 0)}</div>
+                                                <div className="text-sm font-bold text-slate-900">{formatCurrencyExact(sale.grandTotal ?? 0)}</div>
                                                 <div className="text-[11px] text-muted-foreground">
-                                                    Tax {formatCurrency(sale.totalTax)}
+                                                    Tax {formatCurrencyExact(sale.totalTax)}
                                                 </div>
                                             </div>
                                         </div>
                                         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
-                                            <span>Taxable: {formatCurrency(sale.taxableValue)}</span>
-                                            <span>CGST: {formatCurrency(sale.cgst)}</span>
-                                            <span>SGST: {formatCurrency(sale.sgst)}</span>
+                                            <span>Taxable: {formatCurrencyExact(sale.taxableValue)}</span>
+                                            <span>CGST: {formatCurrencyExact(sale.cgst)}</span>
+                                            <span>SGST: {formatCurrencyExact(sale.sgst)}</span>
                                         </div>
                                     </div>
                                 ))
@@ -1007,11 +1007,11 @@ export default function Reports() {
                                                         {sale.paymentMethod}
                                                     </Badge>
                                                 </TableCell>
-                                                <TableCell className="text-right text-sm">{formatCurrency(sale.taxableValue)}</TableCell>
-                                                <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(sale.cgst)}</TableCell>
-                                                <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(sale.sgst)}</TableCell>
-                                                <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(sale.totalTax)}</TableCell>
-                                                <TableCell className="pr-6 text-right font-semibold text-sm">{formatCurrency(sale.grandTotal ?? 0)}</TableCell>
+                                                <TableCell className="text-right text-sm">{formatCurrencyExact(sale.taxableValue)}</TableCell>
+                                                <TableCell className="text-right text-xs text-muted-foreground">{formatCurrencyExact(sale.cgst)}</TableCell>
+                                                <TableCell className="text-right text-xs text-muted-foreground">{formatCurrencyExact(sale.sgst)}</TableCell>
+                                                <TableCell className="text-right text-xs text-muted-foreground">{formatCurrencyExact(sale.totalTax)}</TableCell>
+                                                <TableCell className="pr-6 text-right font-semibold text-sm">{formatCurrencyExact(sale.grandTotal ?? 0)}</TableCell>
                                             </TableRow>
                                         ))
                                     )}
