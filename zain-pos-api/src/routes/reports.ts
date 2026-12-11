@@ -2,7 +2,13 @@ import { Router } from 'express';
 import { prisma } from '../lib/prisma';
 import { authMiddleware, type AuthRequest } from '../middleware/auth';
 import { requireAnyPermission } from '../lib/rbac';
-import { computeSaleExchangeCredit, computeSaleNetRevenue, isReplacementSale } from '../lib/cashDrawerMath';
+import {
+    SHOP_TZ_OFFSET_MINUTES,
+    computeSaleExchangeCredit,
+    computeSaleNetRevenue,
+    getLocalDateStr,
+    isReplacementSale,
+} from '../lib/cashDrawerMath';
 
 const router = Router();
 
@@ -333,7 +339,7 @@ router.get('/gst', async (req, res) => {
             const sgst = round2(totalTax - cgst);
 
             const effectiveDate = sale.actualSaleDate ?? sale.createdAt;
-            const dateKey = effectiveDate.toISOString().split('T')[0];
+            const dateKey = getLocalDateStr(effectiveDate, SHOP_TZ_OFFSET_MINUTES);
 
             summary.count += 1;
             summary.subtotal = round2(summary.subtotal + subtotal);
@@ -466,7 +472,7 @@ router.get('/gst', async (req, res) => {
             summary.sgst = round2(summary.sgst - (taxReversed - halfReversed));
             summary.taxableValue = round2(summary.taxableValue - taxableReversed);
 
-            const dateKey = refund.refundDate.toISOString().split('T')[0];
+            const dateKey = getLocalDateStr(refund.refundDate, SHOP_TZ_OFFSET_MINUTES);
             const daily = ensureDaily(dateKey);
             daily.netAmount = round2(daily.netAmount - amt);
             daily.grandTotal = round2(daily.grandTotal - amt);

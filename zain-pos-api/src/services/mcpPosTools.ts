@@ -1,5 +1,6 @@
 import { PrismaClient, User } from '@prisma/client';
 import { getShopId } from '../lib/runtime';
+import { computeSaleExchangeCredit, round2 } from '../lib/cashDrawerMath';
 import { getCloudManagerOverview } from './managerCloud';
 import {
     buildEffectiveSaleDateWhere,
@@ -153,19 +154,25 @@ async function aggregateSalesPeriod(
 
         if (!billMatchedCategory) continue;
 
-        const billTotal = options.categoryFilter ? billCatRev : Number(s.grandTotal || 0);
-        const billDiscount = Number(s.discount || 0);
-        totalRevenue += billTotal;
+        const rawBillTotal = Number(s.grandTotal || 0);
+        const exchangeCredit = options.categoryFilter ? 0 : computeSaleExchangeCredit(s);
+        const netFreshTotal = exchangeCredit > 0 ? Math.max(0, round2(rawBillTotal - exchangeCredit)) : rawBillTotal;
+        const effectiveRatio = rawBillTotal > 0 ? netFreshTotal / rawBillTotal : 1;
+
+        const billTotal = options.categoryFilter ? billCatRev : netFreshTotal;
+        const billDiscount = round2(Number(s.discount || 0) * effectiveRatio);
+        totalRevenue = round2(totalRevenue + billTotal);
         if (!options.categoryFilter) {
-            totalDiscount += billDiscount;
-            totalTax += Number(s.taxAmount || 0);
+            totalDiscount = round2(totalDiscount + billDiscount);
+            totalTax = round2(totalTax + Number(s.taxAmount || 0) * effectiveRatio);
 
             const payments = Array.isArray(s.payments) && s.payments.length > 0
                 ? s.payments
-                : [{ paymentMode: s.paymentMethod || 'CASH', amount: s.grandTotal || 0 }];
+                : [{ paymentMode: s.paymentMethod || 'CASH', amount: netFreshTotal }];
             for (const p of payments) {
                 const mode = String(p.paymentMode || 'CASH').toUpperCase();
-                payMap.set(mode, (payMap.get(mode) || 0) + Number(p.amount || 0));
+                if (mode === 'EXCHANGE_CREDIT') continue;
+                payMap.set(mode, round2((payMap.get(mode) || 0) + Number(p.amount || 0)));
             }
         }
 
@@ -191,10 +198,10 @@ async function aggregateSalesPeriod(
     return {
         bills: [...staffMap.values()].reduce((s, st) => s + st.bills, 0),
         totalUnits,
-        totalRevenue,
-        netAfterRefundsAndExchanges: totalRevenue - totalRefundAmount + totalExchangeDiff,
-        totalDiscount,
-        totalTax,
+        totalRevenue: round2(totalRevenue),
+        netAfterRefundsAndExchanges: round2(totalRevenue - totalRefundAmount),
+        totalDiscount: round2(totalDiscount),
+        totalTax: round2(totalTax),
         refundCount: cleanRefunds.length,
         totalRefundAmount,
         exchangeCount: cleanExchanges.length,

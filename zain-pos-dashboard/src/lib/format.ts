@@ -6,6 +6,15 @@ export function formatCurrency(value: number) {
     }).format(value);
 }
 
+export function formatCurrencyExact(value: number) {
+    return new Intl.NumberFormat('en-IN', {
+        style: 'currency',
+        currency: 'INR',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    }).format(value);
+}
+
 /**
  * Formats percentage change for display
  * @param value - The percentage value (positive or negative)

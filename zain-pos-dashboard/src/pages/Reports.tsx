@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { FileSpreadsheet, FileText, Calendar, Layers, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
-import { formatCurrency } from '@/lib/format';
+import { formatCurrency, formatCurrencyExact } from '@/lib/format';
 import {
   Table,
   TableBody,
@@ -772,7 +772,7 @@ export default function Reports() {
                 <Card className="shadow-sm overflow-hidden w-full max-w-full">
                     <CardHeader className="p-3.5 sm:p-5 pb-2">
                         <CardDescription className="text-xs font-medium text-muted-foreground">Taxable Value</CardDescription>
-                        <CardTitle className="text-lg sm:text-2xl font-bold truncate">{formatCurrency(report.summary.taxableValue)}</CardTitle>
+                        <CardTitle className="text-lg sm:text-2xl font-bold truncate">{formatCurrencyExact(report.summary.taxableValue)}</CardTitle>
                     </CardHeader>
                 </Card>
 
@@ -780,7 +780,7 @@ export default function Reports() {
                 <Card className="shadow-sm overflow-hidden w-full max-w-full">
                     <CardHeader className="p-3.5 sm:p-5 pb-2">
                         <CardDescription className="text-xs font-medium text-muted-foreground">Total GST</CardDescription>
-                        <CardTitle className="text-lg sm:text-2xl font-bold truncate">{formatCurrency(report.summary.totalTax)}</CardTitle>
+                        <CardTitle className="text-lg sm:text-2xl font-bold truncate">{formatCurrencyExact(report.summary.totalTax)}</CardTitle>
                     </CardHeader>
                 </Card>
 
@@ -788,7 +788,7 @@ export default function Reports() {
                 <Card className="shadow-sm overflow-hidden w-full max-w-full">
                     <CardHeader className="p-3.5 sm:p-5 pb-2">
                         <CardDescription className="text-xs font-medium text-muted-foreground">Grand Total</CardDescription>
-                        <CardTitle className="text-lg sm:text-2xl font-bold truncate">{formatCurrency(report.summary.grandTotal)}</CardTitle>
+                        <CardTitle className="text-lg sm:text-2xl font-bold truncate">{formatCurrencyExact(report.summary.grandTotal)}</CardTitle>
                     </CardHeader>
                 </Card>
             </div>
@@ -896,10 +896,10 @@ export default function Reports() {
                                                 <TableCell className="text-center text-xs text-muted-foreground">#{day.billFrom || '—'}</TableCell>
                                                 <TableCell className="text-center text-xs text-muted-foreground">#{day.billTo || '—'}</TableCell>
                                                 <TableCell className="text-center font-semibold text-sm">{day.bills}</TableCell>
-                                                <TableCell className="text-right text-sm">{formatCurrency(day.taxableValue)}</TableCell>
-                                                <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(day.cgst)}</TableCell>
-                                                <TableCell className="text-right text-xs text-muted-foreground">{formatCurrency(day.sgst)}</TableCell>
-                                                <TableCell className="text-right font-semibold text-sm">{formatCurrency(day.grandTotal)}</TableCell>
+                                                <TableCell className="text-right text-sm">{formatCurrencyExact(day.taxableValue)}</TableCell>
+                                                <TableCell className="text-right text-xs text-muted-foreground">{formatCurrencyExact(day.cgst)}</TableCell>
+                                                <TableCell className="text-right text-xs text-muted-foreground">{formatCurrencyExact(day.sgst)}</TableCell>
+                                                <TableCell className="text-right font-semibold text-sm">{formatCurrencyExact(day.grandTotal)}</TableCell>
                                                 <TableCell className="text-right text-xs text-emerald-600">{formatCurrency(day.cash ?? 0)}</TableCell>
                                                 <TableCell className="text-right text-xs text-violet-600">{formatCurrency(day.upi ?? 0)}</TableCell>
                                                 <TableCell className="pr-6 text-right text-xs text-blue-600">{formatCurrency(day.card ?? 0)}</TableCell>

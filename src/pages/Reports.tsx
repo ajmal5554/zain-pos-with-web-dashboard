@@ -1746,7 +1746,10 @@ export const Reports: React.FC = () => {
                                         acc.subtotal += s.subtotal;
                                         acc.exchangeCredit += (s.exchangeCredit || 0);
                                         acc.discount += s.discount;
-                                        acc.taxableValue += (s.taxableValue !== undefined ? s.taxableValue : (s.subtotal - s.discount));
+                                        acc.taxableValue += Math.max(
+                                            0,
+                                            (s.taxableValue !== undefined ? s.taxableValue : (s.subtotal - s.discount)) - (s.taxAmount || 0)
+                                        );
                                         acc.cgst += (s.cgst || 0);
                                         acc.sgst += (s.sgst || 0);
                                         acc.grandTotal += s.grandTotal;
@@ -1825,7 +1828,7 @@ export const Reports: React.FC = () => {
                                                                         {(sale.exchangeCredit || 0) > 0 ? `-${formatIndianCurrency(sale.exchangeCredit || 0)}` : '-'}
                                                                     </td>
                                                                     <td className="py-2 px-3 text-right text-red-500">{sale.discount > 0 ? `-${formatIndianCurrency(sale.discount)}` : '-'}</td>
-                                                                    <td className="py-2 px-3 text-right">{formatIndianCurrency(sale.taxableValue !== undefined ? sale.taxableValue : (sale.subtotal - sale.discount))}</td>
+                                                                    <td className="py-2 px-3 text-right">{formatIndianCurrency(Math.max(0, (sale.taxableValue !== undefined ? sale.taxableValue : (sale.subtotal - sale.discount)) - (sale.taxAmount || 0)))}</td>
                                                                     <td className="py-2 px-3 text-right text-gray-500">{formatIndianCurrency(sale.cgst || 0)}</td>
                                                                     <td className="py-2 px-3 text-right text-gray-500">{formatIndianCurrency(sale.sgst || 0)}</td>
                                                                     <td className="py-2 px-3 text-right font-semibold">{formatIndianCurrency(sale.grandTotal)}</td>
