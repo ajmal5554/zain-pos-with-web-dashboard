@@ -325,4 +325,107 @@ router.put('/settings/:key', async (req: AuthRequest, res) => {
     res.json(setting);
 });
 
+router.post('/sales/restore-replaced', async (req: AuthRequest, res) => {
+    const actor = await getActor(req);
+    if (!actor) {
+        return res.status(401).json({ error: 'Unauthorized' });
+    }
+    if (actor.role !== 'ADMIN') {
+        return res.status(403).json({ error: 'Only an Administrator can restore replaced invoices' });
+    }
+
+    const rawBillNos: unknown[] = Array.isArray(req.body?.billNos) ? req.body.billNos : [];
+    const billNos: string[] = Array.from(
+        new Set(rawBillNos.map((b) => String(b ?? '').trim()).filter(Boolean))
+    );
+    const dryRun = Boolean(req.body?.dryRun);
+
+    if (billNos.length === 0 || billNos.length > 50) {
+        return res.status(400).json({ error: 'Provide between 1 and 50 billNos' });
+    }
+
+    const results: Array<{
+        billNo: string;
+        action: 'RESTORED' | 'PREVIEW' | 'SKIPPED';
+        reason?: string;
+        previousActive?: { id: string; grandTotal: number; status: string };
+        restoredRecord?: { id: string; grandTotal: number; status: string };
+    }> = [];
+
+    for (const billNo of billNos) {
+        const currentActive = await prisma.sale.findUnique({
+            where: { billNo },
+            select: { id: true, billNo: true, grandTotal: true, status: true },
+        });
+
+        const replacedCandidates = await prisma.sale.findMany({
+            where: {
+                billNo: { startsWith: `${billNo}__replaced_` },
+                status: 'REPLACED',
+            },
+            orderBy: { updatedAt: 'desc' },
+            select: { id: true, billNo: true, grandTotal: true, status: true },
+        });
+
+        if (replacedCandidates.length === 0) {
+            results.push({
+                billNo,
+                action: 'SKIPPED',
+                reason: 'No REPLACED backup version found for this billNo',
+                ...(currentActive ? { previousActive: { id: currentActive.id, grandTotal: currentActive.grandTotal, status: currentActive.status } } : {}),
+            });
+            continue;
+        }
+
+        const targetToRestore = replacedCandidates[0];
+
+        if (dryRun) {
+            results.push({
+                billNo,
+                action: 'PREVIEW',
+                ...(currentActive ? { previousActive: { id: currentActive.id, grandTotal: currentActive.grandTotal, status: currentActive.status } } : {}),
+                restoredRecord: { id: targetToRestore.id, grandTotal: targetToRestore.grandTotal, status: 'COMPLETED' },
+            });
+            continue;
+        }
+
+        await prisma.$transaction(async (tx) => {
+            if (currentActive && currentActive.id !== targetToRestore.id) {
+                await tx.sale.update({
+                    where: { id: currentActive.id },
+                    data: {
+                        billNo: `${billNo}__superseded_${currentActive.id.slice(0, 8)}`,
+                        status: 'REPLACED',
+                    },
+                });
+            }
+
+            await tx.sale.update({
+                where: { id: targetToRestore.id },
+                data: {
+                    billNo,
+                    status: 'COMPLETED',
+                },
+            });
+
+            await tx.auditLog.create({
+                data: {
+                    action: 'REMOTE_SALE_RESTORED',
+                    details: `Restored bill #${billNo} (id=${targetToRestore.id}, total=${targetToRestore.grandTotal}) over ${currentActive ? `id=${currentActive.id}, total=${currentActive.grandTotal}` : 'none'} by ${actor.username}`,
+                    userId: actor.id,
+                },
+            });
+        });
+
+        results.push({
+            billNo,
+            action: 'RESTORED',
+            ...(currentActive ? { previousActive: { id: currentActive.id, grandTotal: currentActive.grandTotal, status: currentActive.status } } : {}),
+            restoredRecord: { id: targetToRestore.id, grandTotal: targetToRestore.grandTotal, status: 'COMPLETED' },
+        });
+    }
+
+    res.json({ dryRun, results });
+});
+
 export default router;
