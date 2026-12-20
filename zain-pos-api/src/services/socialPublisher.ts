@@ -511,9 +511,24 @@ export async function publishSocialQueueItem(prisma: PrismaClient, postId: strin
 }
 
 let schedulerRunning = false;
+let nextDueChecked = false;
+let nextDuePostMs: number | null = null;
+const SCHEDULER_ERROR_BACKOFF_MS = 15 * 60_000;
+
+export function invalidateSocialScheduleCache(): void {
+    nextDueChecked = false;
+    nextDuePostMs = null;
+}
 
 export async function processDueSocialPosts(prisma: PrismaClient): Promise<{ processed: number }> {
     if (schedulerRunning) return { processed: 0 };
+
+    const nowMs = Date.now();
+    // Skip querying Postgres when we already know no post is due yet (lets serverless Postgres auto-suspend).
+    if (nextDueChecked && (nextDuePostMs === null || nowMs < nextDuePostMs)) {
+        return { processed: 0 };
+    }
+
     schedulerRunning = true;
     let processed = 0;
 
@@ -556,6 +571,19 @@ export async function processDueSocialPosts(prisma: PrismaClient): Promise<{ pro
                 console.error('Failed publishing due social post:', due.id, err);
             }
         }
+
+        const nextQueued = await prisma.socialQueueItem.findFirst({
+            where: { status: 'QUEUED' },
+            orderBy: { scheduledFor: 'asc' },
+            select: { scheduledFor: true },
+        });
+        nextDuePostMs = nextQueued?.scheduledFor ? new Date(nextQueued.scheduledFor).getTime() : null;
+        nextDueChecked = true;
+    } catch (err) {
+        // Back off for 15 min on DB errors (e.g. paused/unreachable DB) instead of hammering every minute
+        nextDuePostMs = Date.now() + SCHEDULER_ERROR_BACKOFF_MS;
+        nextDueChecked = true;
+        throw err;
     } finally {
         schedulerRunning = false;
     }

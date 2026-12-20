@@ -92,13 +92,14 @@ app.use('/oauth', oauthRouter);
 app.use('/mcp', mcpRoutes);
 
 const socialSchedulerPrisma = prisma;
-let lastInsightsSyncMs = 0;
+const INSIGHTS_SYNC_INTERVAL_MS = 6 * 60 * 60_000; // Every 6 hours so serverless Postgres can auto-suspend between runs
+let lastInsightsSyncMs = Date.now();
 setInterval(() => {
     processDueSocialPosts(socialSchedulerPrisma).catch((err) =>
         console.warn('Social scheduler tick error:', err?.message || err)
     );
     const now = Date.now();
-    if (now - lastInsightsSyncMs >= 30 * 60_000) {
+    if (now - lastInsightsSyncMs >= INSIGHTS_SYNC_INTERVAL_MS) {
         lastInsightsSyncMs = now;
         syncAllPostInsights(socialSchedulerPrisma).catch((err) =>
             console.warn('Social insights sync error:', err?.message || err)

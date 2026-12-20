@@ -6,6 +6,7 @@ import {
     SOCIAL_CONFIG_KEY,
     computeNextSocialSlot,
     ensureReelAssetForPost,
+    invalidateSocialScheduleCache,
     loadSocialConfig,
     maskSocialConfig,
     processDueSocialPosts,
@@ -305,9 +306,11 @@ router.post('/queue', requireSyncOrJwtAuth, async (req, res) => {
 
         if (publishImmediately) {
             const published = await publishSocialQueueItem(prisma, created.id);
+            invalidateSocialScheduleCache();
             return res.json({ success: true, data: published });
         }
 
+        invalidateSocialScheduleCache();
         res.json({ success: true, data: created });
     } catch (err: any) {
         res.status(500).json({ success: false, error: err.message });
@@ -317,6 +320,7 @@ router.post('/queue', requireSyncOrJwtAuth, async (req, res) => {
 router.post('/publish-now/:id', requireSyncOrJwtAuth, async (req, res) => {
     try {
         const updated = await publishSocialQueueItem(prisma, String(req.params.id));
+        invalidateSocialScheduleCache();
         res.json({ success: true, data: updated });
     } catch (err: any) {
         res.status(500).json({ success: false, error: err.message });
@@ -390,6 +394,7 @@ router.post('/queue-batch', requireSyncOrJwtAuth, async (req, res) => {
             createdItems.push(created);
         }
 
+        invalidateSocialScheduleCache();
         res.json({ success: true, count: createdItems.length, data: createdItems });
     } catch (err: any) {
         res.status(500).json({ success: false, error: err.message });
@@ -415,6 +420,7 @@ router.patch('/queue/:id', requireSyncOrJwtAuth, async (req, res) => {
             data,
             include: { media: { orderBy: { sortOrder: 'asc' }, select: { id: true, sortOrder: true, mimeType: true } } },
         });
+        invalidateSocialScheduleCache();
         res.json({ success: true, data: updated });
     } catch (err: any) {
         res.status(500).json({ success: false, error: err.message });
@@ -424,6 +430,7 @@ router.patch('/queue/:id', requireSyncOrJwtAuth, async (req, res) => {
 router.delete('/queue/:id', requireSyncOrJwtAuth, async (req, res) => {
     try {
         await prisma.socialQueueItem.delete({ where: { id: String(req.params.id) } });
+        invalidateSocialScheduleCache();
         res.json({ success: true });
     } catch (err: any) {
         res.status(500).json({ success: false, error: err.message });
