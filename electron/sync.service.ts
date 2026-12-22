@@ -1294,6 +1294,50 @@ class CloudSyncService {
         console.log('🚀 Starting initial bulk sync...');
 
         try {
+            // 0. If the Cloud DB is missing historical records compared to local SQLite (e.g. after switching databases),
+            // reset isSynced flags on those tables so the bulk sync actually re-uploads all missing history.
+            const cloudStatus = await this.getCloudStatus().catch(() => null);
+            if (cloudStatus) {
+                const [localSales, localProducts, localExchanges, localRefunds, localInventory] = await Promise.all([
+                    prisma.sale.count(),
+                    prisma.product.count(),
+                    prisma.exchange.count(),
+                    prisma.refund.count(),
+                    prisma.inventoryMovement.count(),
+                ]);
+
+                const resetTasks: Promise<any>[] = [];
+                const cloudSalesCount = Number(cloudStatus.sales?.count ?? 0);
+                const cloudProductsCount = Number(cloudStatus.products?.count ?? 0);
+                const cloudExchangesCount = Number(cloudStatus.exchanges?.count ?? 0);
+                const cloudRefundsCount = Number(cloudStatus.refunds?.count ?? 0);
+                const cloudInventoryCount = Number(cloudStatus.inventoryMovements?.count ?? 0);
+
+                if (cloudSalesCount < localSales) {
+                    console.log(`🔄 Cloud sales (${cloudSalesCount}) < local (${localSales}); resetting sale & customer sync flags.`);
+                    resetTasks.push(prisma.sale.updateMany({ data: { isSynced: false } }));
+                    resetTasks.push(prisma.customer.updateMany({ data: { isSynced: false } }));
+                }
+                if (cloudProductsCount < localProducts) {
+                    console.log(`🔄 Cloud products (${cloudProductsCount}) < local (${localProducts}); resetting product & variant sync flags.`);
+                    resetTasks.push(prisma.product.updateMany({ data: { isSynced: false } }));
+                    resetTasks.push(prisma.productVariant.updateMany({ data: { isSynced: false } }));
+                }
+                if (cloudExchangesCount < localExchanges) {
+                    resetTasks.push(prisma.exchange.updateMany({ data: { isSynced: false } }));
+                }
+                if (cloudRefundsCount < localRefunds) {
+                    resetTasks.push(prisma.refund.updateMany({ data: { isSynced: false } }));
+                }
+                if (cloudInventoryCount < localInventory) {
+                    resetTasks.push(prisma.inventoryMovement.updateMany({ data: { isSynced: false } }));
+                }
+
+                if (resetTasks.length > 0) {
+                    await Promise.all(resetTasks);
+                }
+            }
+
             // 1. Count unsynced records
             const [unsyncedSales, unsyncedProducts, unsyncedVariants, unsyncedCustomers, unsyncedInventory, unsyncedExchanges, unsyncedRefunds] = await Promise.all([
                 prisma.sale.count({ where: { isSynced: false } }),
