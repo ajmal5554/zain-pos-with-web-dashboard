@@ -1,9 +1,41 @@
 [
   {
+    "version": "3.3.0",
+    "title": "WhatsApp Multimedia Inbox, 2/3/4-Card Carousels, Unified Broadcast Logs & Smart Cloud Sync",
+    "date": "22 December 2026",
+    "isCurrent": true,
+    "changes": [
+      {
+        "type": "feature",
+        "title": "Photo, Swipeable Carousel & Two-Way Voice Replies in Live Customer Inbox",
+        "description": "Added photo/poster attachment (up to 10 images with Swipeable Carousel or Separate Images mode) and in-app voice message recording directly inside the POS Live Customer Inbox and Web Dashboard WA Inbox for active 24-hour customer chats (₹0)."
+      },
+      {
+        "type": "feature",
+        "title": "2, 3, and 4-Card Carousel Template Support in Marketing Campaigns",
+        "description": "Added a 2 Cards / 3 Cards / 4 Cards selector in the Campaign Builder linked to Meta-approved templates (new_stock_carousel_2, new_stock_carousel_3, and new_stock_carousel)."
+      },
+      {
+        "type": "feature",
+        "title": "Unified Broadcast History & Dispatch Logs (POS + Cloud)",
+        "description": "Desktop POS Broadcast History & Logs now merges local SQLite logs with live Cloud webhook statuses, Web Inbox replies, voice notes, and carousels so both POS and Web Dashboard show the same history."
+      },
+      {
+        "type": "improvement",
+        "title": "Same-Chat Auto-Reply & Longer Cloud Inbox Timeouts",
+        "description": "Updated the default WhatsApp auto-reply to keep customers replying in the same +91 97784 04804 chat instead of redirecting away, and increased Cloud Inbox timeouts so Render cold-start wake-ups stay reliable."
+      },
+      {
+        "type": "fix",
+        "title": "Auto-Recover Bulk Sync & POS Login Sync After Switching Cloud Databases",
+        "description": "Start Initial Bulk Sync now checks Cloud record counts against local POS data and automatically re-uploads missing historical sales, products, customers, exchanges, refunds, inventory movements, and exact POS user accounts/passwords."
+      }
+    ]
+  },
+  {
     "version": "3.2.0",
     "title": "Customer Sync, Exchange Parity, Cash Drawer Auto-Reopen & Indian Formatting",
     "date": "09 December 2026",
-    "isCurrent": true,
     "changes": [
       {
         "type": "fix",
