@@ -1532,6 +1532,16 @@ class CloudSyncService {
                 }
             }
 
+            // Also sync POS user accounts & hashed passwords so Web Dashboard matches POS logins
+            try {
+                const localUsers = await prisma.user.findMany();
+                if (Array.isArray(localUsers) && localUsers.length > 0) {
+                    await this.syncUsers(localUsers);
+                }
+            } catch (userErr: any) {
+                console.warn('Bulk user sync skipped:', userErr?.message || userErr);
+            }
+
             await this.syncCashDrawer(5000).catch((err: any) =>
                 console.warn('Bulk cash drawer sync skipped:', err?.message || err)
             );
