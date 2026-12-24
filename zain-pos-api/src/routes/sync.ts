@@ -61,6 +61,7 @@ const handleSyncStatus = async (_req: express.Request, res: express.Response) =>
             capabilities: {
                 catalogueMetadataVersion: 1,
                 operationsSyncVersion: 1,
+                missingIdsCheck: true,
             },
             sales: {
                 count: salesCount,
@@ -88,6 +89,43 @@ const handleSyncStatus = async (_req: express.Request, res: express.Response) =>
 
 router.get('/status', handleSyncStatus);
 router.post('/status', handleSyncStatus);
+
+// Fast batch existence check for smart bulk-sync resume (returns only IDs missing in Cloud)
+router.post('/missing-ids', async (req, res) => {
+    try {
+        const model = String(req.body?.model || '');
+        const rawIds: any[] = Array.isArray(req.body?.ids) ? req.body.ids : [];
+        const cleanIds = Array.from(new Set(rawIds.map((id) => String(id || '').trim()).filter(Boolean))).slice(0, 5000);
+
+        if (cleanIds.length === 0) {
+            return res.json({ success: true, missingIds: [] });
+        }
+
+        let existingRows: Array<{ id: string }> = [];
+        if (model === 'sales') {
+            existingRows = await prisma.sale.findMany({ where: { id: { in: cleanIds } }, select: { id: true } });
+        } else if (model === 'products') {
+            existingRows = await prisma.product.findMany({ where: { id: { in: cleanIds } }, select: { id: true } });
+        } else if (model === 'customers') {
+            existingRows = await prisma.customer.findMany({ where: { id: { in: cleanIds } }, select: { id: true } });
+        } else if (model === 'exchanges') {
+            existingRows = await prisma.exchange.findMany({ where: { id: { in: cleanIds } }, select: { id: true } });
+        } else if (model === 'refunds') {
+            existingRows = await prisma.refund.findMany({ where: { id: { in: cleanIds } }, select: { id: true } });
+        } else if (model === 'inventoryMovements') {
+            existingRows = await prisma.inventoryMovement.findMany({ where: { id: { in: cleanIds } }, select: { id: true } });
+        } else {
+            return res.status(400).json({ success: false, error: 'Unsupported model for missing-ids check' });
+        }
+
+        const existingSet = new Set(existingRows.map((r) => r.id));
+        const missingIds = cleanIds.filter((id) => !existingSet.has(id));
+        return res.json({ success: true, missingIds });
+    } catch (error: any) {
+        console.error('Error in /missing-ids:', error);
+        return res.status(500).json({ success: false, error: error?.message || 'Failed to check missing IDs' });
+    }
+});
 
 // Fast batch verification: POS sends candidate list of { id, billNo, status, updatedAt, grandTotal?, paymentMethod?, cashPaid? }
 // Cloud checks which are missing or have status / total / payment mismatches (e.g., voided or edited offline)
@@ -302,6 +340,124 @@ router.post('/sales', async (req, res) => {
         });
         const existingSalesMap = new Map(existingSales.map(s => [s.id, s]));
 
+        // Hoist user resolution, billNo conflict lookup, and customer phone lookup once per batch (eliminates N+1 queries)
+        const resolvedUserIdByUsername = new Map<string, string>();
+        const uniqueUsersByUsername = new Map<string, any>();
+        for (const sale of sales) {
+            if (sale?.user?.username && !uniqueUsersByUsername.has(sale.user.username)) {
+                uniqueUsersByUsername.set(sale.user.username, sale.user);
+            }
+        }
+        if (uniqueUsersByUsername.size > 0) {
+            const existingBatchUsers = await prisma.user.findMany({
+                where: { username: { in: Array.from(uniqueUsersByUsername.keys()) } },
+                select: { id: true, username: true, name: true, role: true, isActive: true }
+            });
+            const existingByUsername = new Map(existingBatchUsers.map(u => [u.username, u]));
+            for (const [username, u] of uniqueUsersByUsername.entries()) {
+                try {
+                    const existingU = existingByUsername.get(username);
+                    if (existingU) {
+                        const changed =
+                            existingU.name !== u.name ||
+                            existingU.role !== u.role ||
+                            existingU.isActive !== u.isActive;
+                        if (changed) {
+                            await prisma.user.update({
+                                where: { id: existingU.id },
+                                data: { name: u.name, role: u.role, isActive: u.isActive }
+                            });
+                        }
+                        resolvedUserIdByUsername.set(username, existingU.id);
+                    } else {
+                        const createdU = await prisma.user.create({
+                            data: {
+                                id: u.id,
+                                username: u.username,
+                                password: u.password || '$2a$10$syncplaceholderhash000000000000000000000000000',
+                                name: u.name,
+                                role: u.role,
+                                isActive: u.isActive
+                            }
+                        });
+                        resolvedUserIdByUsername.set(username, createdU.id);
+                    }
+                } catch {
+                    // Fallback handled per-sale if needed
+                }
+            }
+        }
+
+        const candidateUserIds = Array.from(
+            new Set(
+                sales
+                    .map((s: any) => (s?.user?.username ? resolvedUserIdByUsername.get(s.user.username) : null) || s?.userId)
+                    .filter(Boolean)
+            )
+        );
+        const existingUserIds = new Set(
+            (candidateUserIds.length > 0
+                ? await prisma.user.findMany({ where: { id: { in: candidateUserIds } }, select: { id: true } })
+                : []
+            ).map(u => u.id)
+        );
+        let fallbackAdminId: string | null = null;
+        const getFallbackAdminId = async () => {
+            if (fallbackAdminId) return fallbackAdminId;
+            let admin = await prisma.user.findFirst({ where: { role: 'ADMIN' }, select: { id: true } });
+            if (!admin) {
+                const fallbackHash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10);
+                admin = await prisma.user.create({
+                    data: {
+                        username: 'admin',
+                        password: fallbackHash,
+                        name: 'System Admin',
+                        role: 'ADMIN',
+                        isActive: true
+                    },
+                    select: { id: true }
+                });
+            }
+            fallbackAdminId = admin.id;
+            return fallbackAdminId;
+        };
+
+        const batchBillNos = Array.from(
+            new Set(sales.map((s: any) => (s?.billNo !== undefined && s?.billNo !== null ? String(s.billNo) : '')).filter(Boolean))
+        );
+        const billNoOwnerMap = new Map<string, string>(
+            (batchBillNos.length > 0
+                ? await prisma.sale.findMany({ where: { billNo: { in: batchBillNos } }, select: { id: true, billNo: true } })
+                : []
+            ).map(s => [s.billNo, s.id])
+        );
+
+        const batchPhoneVariants = new Set<string>();
+        for (const s of sales) {
+            const p = typeof s?.customerPhone === 'string' ? s.customerPhone.trim() : '';
+            const digits = p.replace(/\D/g, '');
+            if (digits.length >= 10) {
+                const ten = digits.slice(-10);
+                batchPhoneVariants.add(p);
+                batchPhoneVariants.add(ten);
+                batchPhoneVariants.add(`91${ten}`);
+                batchPhoneVariants.add(`+91${ten}`);
+            }
+        }
+        const existingCustomerByPhone = new Map<string, { id: string; name: string }>();
+        if (batchPhoneVariants.size > 0) {
+            const existingCustomers = await prisma.customer.findMany({
+                where: { phone: { in: Array.from(batchPhoneVariants) } },
+                select: { id: true, name: true, phone: true }
+            });
+            for (const c of existingCustomers) {
+                if (!c.phone) continue;
+                existingCustomerByPhone.set(c.phone, { id: c.id, name: c.name });
+                const d = c.phone.replace(/\D/g, '');
+                if (d.length >= 10) existingCustomerByPhone.set(d.slice(-10), { id: c.id, name: c.name });
+            }
+        }
+
         const syncedSales: any[] = [];
         const syncedIds: string[] = [];
         const failedSales: Array<{ id: string; billNo?: string; error: string }> = [];
@@ -312,85 +468,34 @@ router.post('/sales', async (req, res) => {
                     throw new Error('Sale missing id');
                 }
 
-                // 1. Sync User first (to satisfy FK)
-                let finalUserId = sale.userId;
-
-                if (sale.user) {
-                    try {
-                        const existingSyncedUser = await prisma.user.findUnique({
-                            where: { username: sale.user.username }
-                        });
-                        let syncedUser;
-                        if (existingSyncedUser) {
-                            syncedUser = await prisma.user.update({
-                                where: { username: sale.user.username },
-                                data: {
-                                    name: sale.user.name,
-                                    role: sale.user.role,
-                                    isActive: sale.user.isActive
-                                }
-                            });
-                        } else {
-                            syncedUser = await prisma.user.create({
-                                data: {
-                                    id: sale.user.id,
-                                    username: sale.user.username,
-                                    password: sale.user.password || '$2a$10$syncplaceholderhash000000000000000000000000000',
-                                    name: sale.user.name,
-                                    role: sale.user.role,
-                                    isActive: sale.user.isActive
-                                }
-                            });
-                        }
-                        finalUserId = syncedUser.id;
-                    } catch (e) {
-                        console.warn(`Failed to sync user ${sale.user.username} for sale ${sale.billNo}, trying fallback...`);
-                    }
-                } else {
-                    console.warn(`Warning: Sale ${sale.billNo} has no user data attached.`);
-                }
-
-                // Verify if finalUserId exists, if not, fallback to any Admin
-                const userExists = finalUserId ? await prisma.user.findUnique({ where: { id: finalUserId } }) : null;
-                if (!userExists) {
-                    console.warn(`User ID ${finalUserId} not found for sale ${sale.billNo}. Assigning to fallback Admin.`);
-                    let admin = await prisma.user.findFirst({ where: { role: 'ADMIN' } });
-                    if (!admin) {
-                        const fallbackHash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10);
-                        admin = await prisma.user.create({
-                            data: {
-                                username: 'admin',
-                                password: fallbackHash,
-                                name: 'System Admin',
-                                role: 'ADMIN',
-                                isActive: true
-                            }
-                        });
-                    }
-                    finalUserId = admin.id;
+                // 1. Resolve pre-synced user
+                let finalUserId = (sale.user?.username ? resolvedUserIdByUsername.get(sale.user.username) : undefined) || sale.userId;
+                if (!finalUserId || !existingUserIds.has(finalUserId)) {
+                    finalUserId = await getFallbackAdminId();
+                    existingUserIds.add(finalUserId);
                 }
 
                 // Free unique billNo if an earlier orphan/replaced record holds the same billNo under a different id
                 if (sale.billNo !== undefined && sale.billNo !== null) {
-                    const conflictByBillNo = await prisma.sale.findUnique({
-                        where: { billNo: String(sale.billNo) },
-                        select: { id: true }
-                    });
-                    if (conflictByBillNo && conflictByBillNo.id !== sale.id) {
+                    const billKey = String(sale.billNo);
+                    const ownerId = billNoOwnerMap.get(billKey);
+                    if (ownerId && ownerId !== sale.id) {
                         await prisma.sale.update({
-                            where: { id: conflictByBillNo.id },
+                            where: { id: ownerId },
                             data: {
-                                billNo: `${String(sale.billNo)}__replaced_${conflictByBillNo.id.slice(0, 8)}`,
+                                billNo: `${billKey}__replaced_${ownerId.slice(0, 8)}`,
                                 status: 'REPLACED'
                             }
                         });
                     }
+                    billNoOwnerMap.set(billKey, sale.id);
                 }
 
+                const prevSaleRecord = existingSalesMap.get(sale.id);
                 const hasItems = Array.isArray(sale.items);
                 const hasPayments = Array.isArray(sale.payments);
 
-                // 2. Sync Sale (preserve existing items/payments if payload omitted them)
+                // 2. Sync Sale (skip deleteMany on brand-new sales)
                 await prisma.sale.upsert({
                     where: { id: sale.id },
                     update: {
@@ -415,8 +520,8 @@ router.post('/sales', async (req, res) => {
                         actualSaleDate: asDate(sale.actualSaleDate) ?? null,
                         createdAt: asDate(sale.createdAt) ?? new Date(),
                         updatedAt: asDate(sale.updatedAt) ?? new Date(),
-                        ...(hasItems ? { items: { deleteMany: {} } } : {}),
-                        ...(hasPayments ? { payments: { deleteMany: {} } } : {})
+                        ...(hasItems && prevSaleRecord ? { items: { deleteMany: {} } } : {}),
+                        ...(hasPayments && prevSaleRecord ? { payments: { deleteMany: {} } } : {})
                     },
                     create: {
                         id: sale.id,
@@ -440,54 +545,56 @@ router.post('/sales', async (req, res) => {
                         importedFrom: sale.importedFrom ?? null,
                         actualSaleDate: asDate(sale.actualSaleDate) ?? null,
                         createdAt: asDate(sale.createdAt) ?? new Date(),
-                        updatedAt: asDate(sale.updatedAt) ?? new Date(),
-                        items: {
-                            create: []
-                        },
-                        payments: {
-                            create: []
-                        }
+                        updatedAt: asDate(sale.updatedAt) ?? new Date()
                     }
                 });
 
+                const childInserts: Promise<any>[] = [];
                 if (hasItems && sale.items.length > 0) {
-                    await prisma.saleItem.createMany({
-                        data: sale.items.map((item: any) => ({
-                            id: item.id,
-                            saleId: sale.id,
-                            variantId: item.variantId,
-                            productName: item.productName,
-                            variantInfo: item.variantInfo ?? null,
-                            quantity: item.quantity ?? 0,
-                            mrp: item.mrp ?? 0,
-                            sellingPrice: item.sellingPrice ?? 0,
-                            discount: item.discount ?? 0,
-                            taxRate: item.taxRate ?? 0,
-                            taxAmount: item.taxAmount ?? 0,
-                            total: item.total ?? 0,
-                            createdAt: asDate(item.createdAt) ?? asDate(sale.createdAt) ?? new Date()
-                        })),
-                        skipDuplicates: true
-                    });
+                    childInserts.push(
+                        prisma.saleItem.createMany({
+                            data: sale.items.map((item: any) => ({
+                                id: item.id,
+                                saleId: sale.id,
+                                variantId: item.variantId,
+                                productName: item.productName,
+                                variantInfo: item.variantInfo ?? null,
+                                quantity: item.quantity ?? 0,
+                                mrp: item.mrp ?? 0,
+                                sellingPrice: item.sellingPrice ?? 0,
+                                discount: item.discount ?? 0,
+                                taxRate: item.taxRate ?? 0,
+                                taxAmount: item.taxAmount ?? 0,
+                                total: item.total ?? 0,
+                                createdAt: asDate(item.createdAt) ?? asDate(sale.createdAt) ?? new Date()
+                            })),
+                            skipDuplicates: true
+                        })
+                    );
                 }
 
                 if (hasPayments && sale.payments.length > 0) {
-                    await prisma.invoicePayment.createMany({
-                        data: sale.payments.map((payment: any) => ({
-                            id: payment.id,
-                            saleId: sale.id,
-                            paymentMode: payment.paymentMode,
-                            amount: payment.amount ?? 0,
-                            createdAt: asDate(payment.createdAt) ?? asDate(sale.createdAt) ?? new Date()
-                        })),
-                        skipDuplicates: true
-                    });
+                    childInserts.push(
+                        prisma.invoicePayment.createMany({
+                            data: sale.payments.map((payment: any) => ({
+                                id: payment.id,
+                                saleId: sale.id,
+                                paymentMode: payment.paymentMode,
+                                amount: payment.amount ?? 0,
+                                createdAt: asDate(payment.createdAt) ?? asDate(sale.createdAt) ?? new Date()
+                            })),
+                            skipDuplicates: true
+                        })
+                    );
+                }
+                if (childInserts.length > 0) {
+                    await Promise.all(childInserts);
                 }
 
                 syncedSales.push(sale);
                 syncedIds.push(sale.id);
 
-                // Best-effort sync of Customer profile from POS sale so Web Dashboard Customers & Broadcast Logs stay populated
+                // Best-effort sync of Customer profile from POS sale using preloaded phone map
                 const saleCustPhone = typeof sale.customerPhone === 'string' ? sale.customerPhone.trim() : '';
                 const saleCustDigits = saleCustPhone.replace(/\D/g, '');
                 const saleCustName = typeof sale.customerName === 'string' ? sale.customerName.trim() : '';
@@ -500,25 +607,22 @@ router.post('/sales', async (req, res) => {
                 if (saleCustDigits.length >= 10 && !isGenericSaleName && sale.status !== 'REPLACED') {
                     try {
                         const tenDigit = saleCustDigits.slice(-10);
-                        const variants = Array.from(new Set([saleCustPhone, tenDigit, `91${tenDigit}`, `+91${tenDigit}`]));
-                        const existingCust = await prisma.customer.findFirst({
-                            where: { phone: { in: variants } },
-                            select: { id: true, name: true },
-                        });
+                        const existingCust = existingCustomerByPhone.get(saleCustPhone) || existingCustomerByPhone.get(tenDigit);
                         if (!existingCust) {
-                            await prisma.customer.create({
-                                data: {
-                                    name: saleCustName,
-                                    phone: saleCustPhone,
-                                },
+                            const createdCust = await prisma.customer.create({
+                                data: { name: saleCustName, phone: saleCustPhone },
+                                select: { id: true, name: true }
                             });
+                            existingCustomerByPhone.set(saleCustPhone, createdCust);
+                            existingCustomerByPhone.set(tenDigit, createdCust);
                         } else {
                             const prevLower = existingCust.name.trim().toLowerCase();
                             if (prevLower === 'walk-in customer' || prevLower === 'walk-in' || prevLower.startsWith('customer ')) {
                                 await prisma.customer.update({
                                     where: { id: existingCust.id },
-                                    data: { name: saleCustName },
+                                    data: { name: saleCustName }
                                 });
+                                existingCust.name = saleCustName;
                             }
                         }
                     } catch {
@@ -966,23 +1070,53 @@ router.post('/inventory', async (req, res) => {
             : [];
         const prevVariantMap = new Map(existingVariants.map(v => [v.id, v]));
 
+        // Hoist category and product existence lookups once per batch
+        const uniqueCategoryNames = Array.from(new Set(products.map((p: any) => p?.category?.name).filter(Boolean)));
+        const existingCategories = uniqueCategoryNames.length > 0
+            ? await prisma.category.findMany({ where: { name: { in: uniqueCategoryNames } } })
+            : [];
+        const categoryMap = new Map(existingCategories.map(c => [c.name, c]));
+        for (const catName of uniqueCategoryNames) {
+            if (!categoryMap.has(catName)) {
+                const createdCat = await prisma.category.upsert({
+                    where: { name: catName },
+                    update: {},
+                    create: { name: catName }
+                });
+                categoryMap.set(catName, createdCat);
+            }
+        }
+
+        const incomingProductIds = products.map((p: any) => (typeof p.id === 'string' && p.id.trim() ? p.id : null)).filter(Boolean);
+        const existingProductIds = new Set(
+            (incomingProductIds.length > 0
+                ? await prisma.product.findMany({ where: { id: { in: incomingProductIds } }, select: { id: true } })
+                : []
+            ).map(p => p.id)
+        );
+
         for (const p of products) {
-            // 1. Sync Category
-            const category = await prisma.category.upsert({
-                where: { name: p.category.name },
-                update: {},
-                create: { name: p.category.name }
-            });
+            // 1. Resolve pre-synced Category
+            const catName = p?.category?.name || 'General';
+            let category = categoryMap.get(catName);
+            if (!category) {
+                category = await prisma.category.upsert({
+                    where: { name: catName },
+                    update: {},
+                    create: { name: catName }
+                });
+                categoryMap.set(catName, category);
+            }
 
             // 2. Sync Product by stable desktop ID when available.
             const productId = typeof p.id === 'string' && p.id.trim() ? p.id : undefined;
-            let existingProduct = null;
+            const existsById = Boolean(productId && existingProductIds.has(productId));
+            let existingProduct = existsById ? { id: productId! } : null;
 
-            if (productId) {
-                existingProduct = await prisma.product.findUnique({ where: { id: productId } });
-            } else {
+            if (!productId) {
                 existingProduct = await prisma.product.findFirst({
-                    where: { name: p.name, categoryId: category.id }
+                    where: { name: p.name, categoryId: category.id },
+                    select: { id: true }
                 });
             }
 
@@ -1264,53 +1398,104 @@ router.post('/inventory', async (req, res) => {
     }
 });
 
-// Sync Inventory Movements from Desktop
+// Sync Inventory Movements from Desktop (batched pre-fetch + createMany to eliminate N+1 bottlenecks)
 router.post('/inventory-movements', async (req, res) => {
     try {
-        const { movements } = req.body;
+        const { movements, isBulkSync } = req.body;
         if (!Array.isArray(movements)) return res.status(400).json({ error: 'Invalid data' });
 
-        let synced = 0;
         const skipped: string[] = [];
-        for (const movement of movements) {
-            if (!movement.id || !movement.variantId) {
-                skipped.push(movement.id || 'missing_variant');
-                continue;
+        const validMovements: any[] = [];
+        for (const m of movements) {
+            if (!m?.id || !m?.variantId) {
+                skipped.push(m?.id || 'missing_variant');
+            } else {
+                validMovements.push(m);
             }
-
-            await ensureVariantExists(movement.variantId, movement);
-            await prisma.inventoryMovement.upsert({
-                where: { id: movement.id },
-                update: {
-                    variantId: movement.variantId,
-                    type: movement.type || 'ADJUSTMENT',
-                    quantity: movement.quantity ?? 0,
-                    reason: movement.reason ?? null,
-                    reference: movement.reference ?? null,
-                    createdBy: movement.createdBy || 'sync',
-                    createdAt: asDate(movement.createdAt) ?? new Date()
-                },
-                create: {
-                    id: movement.id,
-                    variantId: movement.variantId,
-                    type: movement.type || 'ADJUSTMENT',
-                    quantity: movement.quantity ?? 0,
-                    reason: movement.reason ?? null,
-                    reference: movement.reference ?? null,
-                    createdBy: movement.createdBy || 'sync',
-                    createdAt: asDate(movement.createdAt) ?? new Date()
-                }
-            });
-            synced++;
         }
 
-        await prisma.auditLog.create({
-            data: {
-                action: 'SYNC_INVENTORY_MOVEMENTS',
-                details: `Synced ${synced}/${movements.length} inventory movements from desktop${skipped.length ? `, skipped: ${skipped.join(', ')}` : ''}`,
-                userId: null
-            }
+        if (validMovements.length === 0) {
+            return res.json({ success: true, synced: 0, total: movements.length, skipped });
+        }
+
+        // 1. Ensure all referenced variants exist in 1 batch lookup instead of N queries
+        const uniqueVariantIds = Array.from(new Set(validMovements.map((m) => String(m.variantId))));
+        const existingVariants = await prisma.productVariant.findMany({
+            where: { id: { in: uniqueVariantIds } },
+            select: { id: true }
         });
+        const existingVariantSet = new Set(existingVariants.map((v) => v.id));
+        for (const vid of uniqueVariantIds) {
+            if (!existingVariantSet.has(vid)) {
+                const sample = validMovements.find((m) => String(m.variantId) === vid) || {};
+                await ensureVariantExists(vid, sample);
+                existingVariantSet.add(vid);
+            }
+        }
+
+        // 2. Separate brand-new movements (single createMany) from existing ones (update)
+        const movementIds = validMovements.map((m) => String(m.id));
+        const existingMovements = await prisma.inventoryMovement.findMany({
+            where: { id: { in: movementIds } },
+            select: { id: true }
+        });
+        const existingIdSet = new Set(existingMovements.map((m) => m.id));
+
+        const toCreate = [];
+        const toUpdate = [];
+        for (const m of validMovements) {
+            const payload = {
+                variantId: m.variantId,
+                type: m.type || 'ADJUSTMENT',
+                quantity: m.quantity ?? 0,
+                reason: m.reason ?? null,
+                reference: m.reference ?? null,
+                createdBy: m.createdBy || 'sync',
+                createdAt: asDate(m.createdAt) ?? new Date()
+            };
+            if (existingIdSet.has(m.id)) {
+                toUpdate.push({ id: m.id, ...payload });
+            } else {
+                toCreate.push({ id: m.id, ...payload });
+            }
+        }
+
+        if (toCreate.length > 0) {
+            await prisma.inventoryMovement.createMany({
+                data: toCreate,
+                skipDuplicates: true
+            });
+        }
+
+        for (let i = 0; i < toUpdate.length; i += 20) {
+            await Promise.all(
+                toUpdate.slice(i, i + 20).map((m) =>
+                    prisma.inventoryMovement.update({
+                        where: { id: m.id },
+                        data: {
+                            variantId: m.variantId,
+                            type: m.type,
+                            quantity: m.quantity,
+                            reason: m.reason,
+                            reference: m.reference,
+                            createdBy: m.createdBy,
+                            createdAt: m.createdAt
+                        }
+                    })
+                )
+            );
+        }
+
+        const synced = validMovements.length;
+        if (!isBulkSync) {
+            await prisma.auditLog.create({
+                data: {
+                    action: 'SYNC_INVENTORY_MOVEMENTS',
+                    details: `Synced ${synced}/${movements.length} inventory movements from desktop${skipped.length ? `, skipped: ${skipped.join(', ')}` : ''}`,
+                    userId: null
+                }
+            });
+        }
 
         res.json({ success: true, synced, total: movements.length, skipped });
     } catch (error: any) {

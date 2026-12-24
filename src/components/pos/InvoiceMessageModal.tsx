@@ -37,6 +37,7 @@ interface InvoiceMessageModalProps {
         phone?: string;
         gstin?: string;
         reviewUrl?: string;
+        website?: string;
     };
     appliedCredits?: Array<{ code: string; amount: number }>;
     activeStoreCreditBalance?: number;
@@ -44,6 +45,8 @@ interface InvoiceMessageModalProps {
     customerHasWhatsApp?: boolean;
     onStatusChange?: (result: MessageResult) => void;
     onCustomerUpdated?: (updatedSale: any) => void;
+    draftCustomerName?: string;
+    draftCustomerPhone?: string;
 }
 
 export const InvoiceMessageModal: React.FC<InvoiceMessageModalProps> = ({
@@ -57,6 +60,8 @@ export const InvoiceMessageModal: React.FC<InvoiceMessageModalProps> = ({
     customerHasWhatsApp: initialHasWhatsApp = true,
     onStatusChange,
     onCustomerUpdated,
+    draftCustomerName,
+    draftCustomerPhone,
 }) => {
     const { user } = useAuthStore();
     const [selectedTab, setSelectedTab] = useState<'whatsapp' | 'sms'>('whatsapp');
@@ -86,8 +91,8 @@ export const InvoiceMessageModal: React.FC<InvoiceMessageModalProps> = ({
     // Sync initial state when modal opens
     useEffect(() => {
         if (isOpen && sale) {
-            const initialPhone = (sale.customerPhone || '').trim();
-            const initialName = (sale.customerName || '').trim();
+            const initialPhone = (draftCustomerPhone || sale.customerPhone || '').trim();
+            const initialName = (draftCustomerName || sale.customerName || '').trim();
             setCustomerPhone(initialPhone);
             setCustomerName(initialName);
             // If sale has no phone, open in editing mode immediately so cashier can enter it
@@ -126,7 +131,7 @@ export const InvoiceMessageModal: React.FC<InvoiceMessageModalProps> = ({
                 });
             }
         }
-    }, [isOpen, sale, initialHasWhatsApp, shopSettings?.reviewUrl]);
+    }, [isOpen, sale, initialHasWhatsApp, shopSettings?.reviewUrl, draftCustomerName, draftCustomerPhone]);
 
     // Query active store credits dynamically whenever a valid 10-digit phone is present
     useEffect(() => {
@@ -231,6 +236,7 @@ export const InvoiceMessageModal: React.FC<InvoiceMessageModalProps> = ({
             shopAddress: shopSettings?.address,
             shopPhone: shopSettings?.phone,
             gstin: shopSettings?.gstin,
+            website: shopSettings?.website,
             reviewUrl: messagingConfig?.includeReviewLink !== false
                 ? ((shopSettings?.reviewUrl || fallbackReviewUrl || '').trim() || undefined)
                 : undefined,

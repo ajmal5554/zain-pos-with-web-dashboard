@@ -143,7 +143,7 @@ test('WhatsApp invoice message formatting includes items, payment, and active st
     assert.match(text, /TAX INVOICE #1042/);
     assert.match(text, /Rahul Kumar/);
     assert.match(text, /Formal Linen Shirt/);
-    assert.match(text, /GRAND TOTAL: ₹2598\.00/);
+    assert.match(text, /GRAND TOTAL: ₹2,598\.00/);
     assert.match(text, /Store Credit Redeemed: ₹500\.00/);
     assert.match(text, /STORE CREDIT BALANCE: ₹350\.00/);
     assert.match(text, /CN-1002/);
@@ -548,6 +548,7 @@ test('buildInvoicePdfHtml renders itemized A4 invoice with QR code and escapes H
         activeStoreCreditBalance: 300,
         activeStoreCreditCodes: ['CN-101'],
         reviewUrl: 'https://g.page/r/CesLwGKNl9K4EBI/review',
+        website: 'https://zaingents.com',
     });
 
     assert.ok(html.includes('TAX INVOICE'));
@@ -556,7 +557,9 @@ test('buildInvoicePdfHtml renders itemized A4 invoice with QR code and escapes H
     assert.ok(!html.includes('Rahul <VIP>'));
     assert.ok(html.includes('Formal Shirt'));
     assert.ok(html.includes('Chino Trouser'));
-    assert.ok(html.includes('₹2598.00'));
+    assert.ok(html.includes('₹2,598.00'));
+    assert.ok(html.includes('href="https://g.page/r/CesLwGKNl9K4EBI/review"'));
+    assert.ok(html.includes('href="https://zaingents.com"'));
     assert.ok(html.includes('GSTIN: 32PVGPS0686J1ZV'));
     assert.ok(html.includes('Kerala (Code: 32)'));
     assert.ok(html.includes('GST Tax Breakdown'));

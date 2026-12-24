@@ -268,6 +268,15 @@ async function dispatchWebPush(
     return result;
 }
 
+const recentNotificationKeys = new Map<string, number>();
+
+function cleanupRecentNotificationKeys(now: number) {
+    if (recentNotificationKeys.size < 200) return;
+    for (const [key, expiresAt] of recentNotificationKeys.entries()) {
+        if (expiresAt <= now) recentNotificationKeys.delete(key);
+    }
+}
+
 export const notificationService = {
     async send(payload: NotificationPayload) {
         try {
@@ -277,6 +286,44 @@ export const notificationService = {
             const message = maskPhonesInText(payload.message);
             const referenceId = payload.referenceId;
             const metadata = payload.metadata;
+
+            // Deduplicate identical notifications (e.g. concurrent sync batches voiding/syncing same invoice)
+            if (referenceId) {
+                const isOncePerEntityType = type === 'invoice_deleted' || type === 'sale';
+                const dedupeKey = isOncePerEntityType
+                    ? `${shopId}:${type}:${referenceId}`
+                    : `${shopId}:${type}:${referenceId}:${message}`;
+                const now = Date.now();
+                cleanupRecentNotificationKeys(now);
+
+                const inFlightUntil = recentNotificationKeys.get(dedupeKey) || 0;
+                if (inFlightUntil > now) {
+                    const existingRecent = await prisma.notification
+                        .findFirst({
+                            where: { shopId, type, referenceId },
+                            orderBy: { createdAt: 'desc' }
+                        })
+                        .catch(() => null);
+                    if (existingRecent) return existingRecent;
+                    return null;
+                }
+                recentNotificationKeys.set(dedupeKey, now + 120_000);
+
+                try {
+                    const windowStart = new Date(now - 24 * 60 * 60 * 1000);
+                    const existingDb = await prisma.notification.findFirst({
+                        where: isOncePerEntityType
+                            ? { shopId, type, referenceId }
+                            : { shopId, type, referenceId, message, createdAt: { gte: windowStart } },
+                        orderBy: { createdAt: 'desc' }
+                    });
+                    if (existingDb) {
+                        return existingDb;
+                    }
+                } catch {
+                    // Non-fatal: continue sending if dedupe check query fails
+                }
+            }
 
             // 1. Save to Database
             const notification = await prisma.notification.create({

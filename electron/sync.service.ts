@@ -26,11 +26,21 @@ class CloudSyncService {
     private uploadBlocked: boolean = false;
     private uploadBlockReason: string = '';
     private isSyncing: boolean = false;
+    private isBulkSyncing: boolean = false;
+    private bulkSyncCancelled: boolean = false;
     private realtimeLock: Promise<void> = Promise.resolve();
     private activeCashDrawerSync: Promise<any> | null = null;
     private pendingCashDrawerSync: number = 0;
     private syncSecret: string = process.env.CLOUD_SYNC_SECRET || '';
     private bulkSyncProgress: { total: number; synced: number; percentage: number } | null = null;
+    private bulkSyncStatus: {
+        running: boolean;
+        total: number;
+        synced: number;
+        percentage: number;
+        message: string;
+        error?: string;
+    } = { running: false, total: 0, synced: 0, percentage: 0, message: '' };
 
     private withRealtimeLock<T>(fn: () => Promise<T>): Promise<T> {
         const next = this.realtimeLock.then(fn, fn);
@@ -80,6 +90,53 @@ class CloudSyncService {
 
     getBulkSyncProgress() {
         return this.bulkSyncProgress;
+    }
+
+    getBulkSyncStatus() {
+        return { ...this.bulkSyncStatus };
+    }
+
+    cancelBulkSync() {
+        if (!this.isBulkSyncing) {
+            return { success: false, message: 'No bulk sync is currently running.' };
+        }
+        this.bulkSyncCancelled = true;
+        this.bulkSyncStatus = {
+            ...this.bulkSyncStatus,
+            message: 'Cancelling bulk sync after current batch...'
+        };
+        return { success: true };
+    }
+
+    private async postWithRetry(
+        url: string,
+        data: any,
+        config: { headers: any; timeout?: number },
+        maxRetries = 2
+    ): Promise<any> {
+        const sleep = (ms: number) =>
+            typeof setTimeout === 'function' ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+        let lastError: any;
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+            if (this.bulkSyncCancelled) {
+                throw new Error('Bulk sync cancelled by user.');
+            }
+            try {
+                return await axios.post(url, data, {
+                    ...config,
+                    timeout: config.timeout ?? 30000
+                });
+            } catch (err: any) {
+                lastError = err;
+                const status = Number(err?.response?.status || 0);
+                const permanent = status >= 400 && status < 500 && status !== 429;
+                if (permanent || this.bulkSyncCancelled || attempt >= maxRetries) {
+                    throw err;
+                }
+                await sleep(1000 * (attempt + 1));
+            }
+        }
+        throw lastError;
     }
 
     // Queue a sale for sync (with instant real-time sync)
@@ -390,7 +447,7 @@ class CloudSyncService {
 
     // Process the Sync Queue (background interval worker)
     async processQueue() {
-        if (this.isSyncing || !this.apiUrl || !prisma) return;
+        if (this.isSyncing || this.isBulkSyncing || !this.apiUrl || !prisma) return;
         this.isSyncing = true;
         try {
             await this.drainQueueInternal();
@@ -408,6 +465,9 @@ class CloudSyncService {
     async verifyAndSync() {
         if (!this.apiUrl || !prisma) {
             return { success: false, error: 'Cloud API URL is not configured in Settings.' };
+        }
+        if (this.isBulkSyncing) {
+            return { success: false, error: 'Initial bulk sync is currently in progress.' };
         }
         if (this.isSyncing) {
             return { success: false, error: 'Sync already in progress.' };
@@ -820,10 +880,10 @@ class CloudSyncService {
             const enrichedInput = await this.enrichVariantsForCloud(products);
             const batch = await prepareCatalogueSync(prisma, enrichedInput, cloudStatus);
             if (batch.ready.length > 0) {
-                const response = await axios.post(`${this.apiUrl}/api/sync/inventory`, {
+                const response = await this.postWithRetry(`${this.apiUrl}/api/sync/inventory`, {
                     products: batch.ready,
                     ...(batch.supportsMetadata ? { catalogueMetadataVersion: CATALOGUE_METADATA_VERSION } : {}),
-                }, { headers: this.getSyncHeaders() });
+                }, { headers: this.getSyncHeaders(), timeout: 30000 });
                 if (response.data?.success === false) throw new Error(response.data.error || 'Cloud rejected inventory sync.');
                 if (batch.supportsMetadata && Number(response.data?.catalogueMetadataVersion || 0) < CATALOGUE_METADATA_VERSION) {
                     throw new Error('Cloud did not acknowledge catalogue metadata; records remain pending.');
@@ -1285,18 +1345,103 @@ class CloudSyncService {
         }
     }
 
-    // Initial Bulk Sync - Upload all historical unsynced data
+    // Initial Bulk Sync - Upload all historical unsynced data safely with resume, timeouts & cursor paging
     async bulkSyncAll(onProgress?: (progress: { total: number; synced: number; percentage: number; message: string }) => void) {
         if (!this.apiUrl || !prisma) {
             throw new Error('Sync not configured');
         }
+        if (this.uploadBlocked) {
+            return { success: false, error: this.uploadBlockReason || 'Cloud uploads disabled in dev/demo mode.' };
+        }
+        if (this.isBulkSyncing) {
+            return { success: false, alreadyRunning: true, error: 'Bulk sync is already running in the background.' };
+        }
+        if (this.isSyncing) {
+            const sleep = (ms: number) =>
+                typeof setTimeout === 'function' ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+            for (let w = 0; w < 20 && this.isSyncing; w++) {
+                await sleep(250);
+            }
+            if (this.isSyncing) {
+                return { success: false, error: 'A background sync cycle is still finishing. Please try again in a few seconds.' };
+            }
+        }
 
+        this.isBulkSyncing = true;
+        this.bulkSyncCancelled = false;
+        this.bulkSyncStatus = { running: true, total: 0, synced: 0, percentage: 0, message: 'Checking cloud sync status...' };
         console.log('🚀 Starting initial bulk sync...');
 
+        const emitState = (total: number, synced: number, message: string, percentageOverride?: number) => {
+            const percentage =
+                percentageOverride !== undefined
+                    ? percentageOverride
+                    : (total > 0 ? Math.min(100, Math.round((synced / total) * 100)) : 0);
+            this.bulkSyncProgress = { total, synced, percentage };
+            this.bulkSyncStatus = { running: true, total, synced, percentage, message };
+            if (onProgress) {
+                onProgress({ ...this.bulkSyncProgress, message });
+            }
+        };
+
         try {
-            // 0. If the Cloud DB is missing historical records compared to local SQLite (e.g. after switching databases),
-            // reset isSynced flags on those tables so the bulk sync actually re-uploads all missing history.
+            emitState(0, 0, 'Checking cloud sync status...', 0);
+
+            // 0. Smart verification against Cloud without wiping already-uploaded partial progress
             const cloudStatus = await this.getCloudStatus().catch(() => null);
+            const reconcileMissing = async (
+                modelKey: 'sales' | 'products' | 'exchanges' | 'refunds' | 'inventoryMovements',
+                prismaModel: any,
+                cloudCount: number,
+                localCount: number,
+                resetPaired?: () => Promise<any>
+            ) => {
+                if (cloudCount >= localCount) return;
+
+                const localSyncedCount = await prismaModel.count({ where: { isSynced: true } });
+                if (localSyncedCount === 0) return;
+
+                if (cloudCount === 0) {
+                    await prismaModel.updateMany({ where: { isSynced: true }, data: { isSynced: false } });
+                    if (resetPaired) await resetPaired();
+                    return;
+                }
+
+                // Prefer querying Cloud for exact missing IDs so partial sync progress is never erased
+                if (cloudStatus?.capabilities?.missingIdsCheck) {
+                    const syncedRows = await prismaModel.findMany({ where: { isSynced: true } });
+                    const syncedIds = syncedRows.map((r: any) => r.id).filter(Boolean);
+                    const missingIds: string[] = [];
+                    for (let i = 0; i < syncedIds.length; i += 1000) {
+                        const chunk = syncedIds.slice(i, i + 1000);
+                        const checkRes = await this.postWithRetry(
+                            `${this.apiUrl}/api/sync/missing-ids`,
+                            { model: modelKey, ids: chunk },
+                            { headers: this.getSyncHeaders(), timeout: 15000 },
+                            1
+                        );
+                        if (Array.isArray(checkRes?.data?.missingIds)) {
+                            missingIds.push(...checkRes.data.missingIds);
+                        }
+                    }
+                    if (missingIds.length > 0) {
+                        await prismaModel.updateMany({
+                            where: { id: { in: missingIds } },
+                            data: { isSynced: false }
+                        });
+                        if (resetPaired) await resetPaired();
+                    }
+                    return;
+                }
+
+                // Older Cloud API fallback: only reset when local thinks everything is synced (0 unsynced), never mid-resume
+                const localUnsynced = await prismaModel.count({ where: { isSynced: false } });
+                if (localUnsynced === 0) {
+                    await prismaModel.updateMany({ where: { isSynced: true }, data: { isSynced: false } });
+                    if (resetPaired) await resetPaired();
+                }
+            };
+
             if (cloudStatus) {
                 const [localSales, localProducts, localExchanges, localRefunds, localInventory] = await Promise.all([
                     prisma.sale.count(),
@@ -1306,36 +1451,21 @@ class CloudSyncService {
                     prisma.inventoryMovement.count(),
                 ]);
 
-                const resetTasks: Promise<any>[] = [];
                 const cloudSalesCount = Number(cloudStatus.sales?.count ?? 0);
                 const cloudProductsCount = Number(cloudStatus.products?.count ?? 0);
                 const cloudExchangesCount = Number(cloudStatus.exchanges?.count ?? 0);
                 const cloudRefundsCount = Number(cloudStatus.refunds?.count ?? 0);
                 const cloudInventoryCount = Number(cloudStatus.inventoryMovements?.count ?? 0);
 
-                if (cloudSalesCount < localSales) {
-                    console.log(`🔄 Cloud sales (${cloudSalesCount}) < local (${localSales}); resetting sale & customer sync flags.`);
-                    resetTasks.push(prisma.sale.updateMany({ data: { isSynced: false } }));
-                    resetTasks.push(prisma.customer.updateMany({ data: { isSynced: false } }));
-                }
-                if (cloudProductsCount < localProducts) {
-                    console.log(`🔄 Cloud products (${cloudProductsCount}) < local (${localProducts}); resetting product & variant sync flags.`);
-                    resetTasks.push(prisma.product.updateMany({ data: { isSynced: false } }));
-                    resetTasks.push(prisma.productVariant.updateMany({ data: { isSynced: false } }));
-                }
-                if (cloudExchangesCount < localExchanges) {
-                    resetTasks.push(prisma.exchange.updateMany({ data: { isSynced: false } }));
-                }
-                if (cloudRefundsCount < localRefunds) {
-                    resetTasks.push(prisma.refund.updateMany({ data: { isSynced: false } }));
-                }
-                if (cloudInventoryCount < localInventory) {
-                    resetTasks.push(prisma.inventoryMovement.updateMany({ data: { isSynced: false } }));
-                }
-
-                if (resetTasks.length > 0) {
-                    await Promise.all(resetTasks);
-                }
+                await reconcileMissing('sales', prisma.sale, cloudSalesCount, localSales, () =>
+                    prisma.customer.updateMany({ where: { isSynced: true }, data: { isSynced: false } })
+                );
+                await reconcileMissing('products', prisma.product, cloudProductsCount, localProducts, () =>
+                    prisma.productVariant.updateMany({ where: { isSynced: true }, data: { isSynced: false } })
+                );
+                await reconcileMissing('exchanges', prisma.exchange, cloudExchangesCount, localExchanges);
+                await reconcileMissing('refunds', prisma.refund, cloudRefundsCount, localRefunds);
+                await reconcileMissing('inventoryMovements', prisma.inventoryMovement, cloudInventoryCount, localInventory);
             }
 
             // 1. Count unsynced records
@@ -1352,6 +1482,7 @@ class CloudSyncService {
             const totalRecords = unsyncedSales + unsyncedProducts + unsyncedVariants + unsyncedCustomers + unsyncedInventory + unsyncedExchanges + unsyncedRefunds;
             let syncedRecords = 0;
             let cataloguePending = 0;
+            let failedSalesCount = 0;
 
             console.log(`📊 Found ${totalRecords} unsynced records:`, {
                 sales: unsyncedSales,
@@ -1364,34 +1495,39 @@ class CloudSyncService {
             });
 
             if (totalRecords === 0) {
+                this.bulkSyncStatus = { running: false, total: 0, synced: 0, percentage: 100, message: 'All data already synced' };
                 return { success: true, message: 'All data already synced' };
             }
 
             const updateProgress = (message: string) => {
-                const percentage = totalRecords > 0 ? Math.round((syncedRecords / totalRecords) * 100) : 0;
-                this.bulkSyncProgress = { total: totalRecords, synced: syncedRecords, percentage };
-                if (onProgress) {
-                    onProgress({ ...this.bulkSyncProgress, message });
-                }
+                emitState(totalRecords, syncedRecords, message);
             };
 
-            // 2. Sync Products and Variants first (dependencies)
+            // 2. Sync Products and Variants first (cursor-paginated, reuses cloudStatus)
             if (unsyncedProducts > 0 || unsyncedVariants > 0) {
                 updateProgress('Syncing products...');
-                const products = await prisma.product.findMany({
-                    where: { OR: [{ isSynced: false }, { variants: { some: { isSynced: false } } }] },
-                    include: { variants: true, category: true }
-                });
+                let productCursor: string | undefined;
+                const batchSize = 50;
 
-                const batchSize = 100;
-                for (let i = 0; i < products.length; i += batchSize) {
-                    const batch = products.slice(i, i + batchSize);
-                    const inventoryResult = await this.syncInventory(batch);
+                while (!this.bulkSyncCancelled) {
+                    const batch = await prisma.product.findMany({
+                        where: {
+                            OR: [{ isSynced: false }, { variants: { some: { isSynced: false } } }],
+                            ...(productCursor ? { id: { gt: productCursor } } : {})
+                        },
+                        include: { variants: true, category: true },
+                        orderBy: { id: 'asc' },
+                        take: batchSize
+                    });
+                    if (batch.length === 0) break;
+                    productCursor = batch[batch.length - 1].id;
+
+                    const inventoryResult = await this.syncInventory(batch, cloudStatus);
                     if (!inventoryResult.success) throw new Error(inventoryResult.error);
                     await acknowledgeCatalogueSync(prisma, inventoryResult.syncedProducts);
                     cataloguePending += inventoryResult.pendingProducts.length;
                     const productIds = inventoryResult.syncedProducts.map((p: any) => p.id);
-                    const variantIds = inventoryResult.syncedProducts.flatMap((p: any) => p.variants.map((v: any) => v.id));
+                    const variantIds = inventoryResult.syncedProducts.flatMap((p: any) => (p.variants || []).map((v: any) => v.id));
 
                     syncedRecords += productIds.length + variantIds.length;
                     updateProgress(`Syncing products... ${syncedRecords}/${totalRecords}`);
@@ -1399,16 +1535,26 @@ class CloudSyncService {
             }
 
             // 3. Sync Customers
-            if (unsyncedCustomers > 0) {
+            if (unsyncedCustomers > 0 && !this.bulkSyncCancelled) {
                 updateProgress('Syncing customers...');
-                const customers = await prisma.customer.findMany({
-                    where: { isSynced: false }
-                });
+                let customerCursor: string | undefined;
+                const batchSize = 200;
 
-                // Send all customers (usually not too many)
-                if (customers.length > 0) {
-                    const res = await axios.post(`${this.apiUrl}/api/sync/customers`, { customers }, {
-                        headers: this.getSyncHeaders()
+                while (!this.bulkSyncCancelled) {
+                    const customers = await prisma.customer.findMany({
+                        where: {
+                            isSynced: false,
+                            ...(customerCursor ? { id: { gt: customerCursor } } : {})
+                        },
+                        orderBy: { id: 'asc' },
+                        take: batchSize
+                    });
+                    if (customers.length === 0) break;
+                    customerCursor = customers[customers.length - 1].id;
+
+                    const res = await this.postWithRetry(`${this.apiUrl}/api/sync/customers`, { customers, isBulkSync: true }, {
+                        headers: this.getSyncHeaders(),
+                        timeout: 30000
                     });
 
                     const acknowledgedIds: string[] = Array.isArray(res.data?.syncedIds)
@@ -1427,51 +1573,72 @@ class CloudSyncService {
                 }
             }
 
-            // 4. Sync Sales (with items)
-            if (unsyncedSales > 0) {
+            // 4. Sync Sales (cursor-paginated so partial/rejected sales never infinite-loop)
+            if (unsyncedSales > 0 && !this.bulkSyncCancelled) {
                 updateProgress('Syncing sales...');
-                const batchSize = 100;
-                let skip = 0;
+                const batchSize = 50;
+                let saleCursor: string | undefined;
 
-                while (skip < unsyncedSales) {
+                while (!this.bulkSyncCancelled) {
                     const sales = await prisma.sale.findMany({
-                        where: { isSynced: false },
+                        where: {
+                            isSynced: false,
+                            ...(saleCursor ? { id: { gt: saleCursor } } : {})
+                        },
                         include: {
                             items: true,
                             payments: true,
                             user: { select: { username: true, name: true } }
                         },
-                        take: batchSize,
+                        orderBy: { id: 'asc' },
+                        take: batchSize
                     });
-
                     if (sales.length === 0) break;
+                    saleCursor = sales[sales.length - 1].id;
 
-                    await axios.post(`${this.apiUrl}/api/sync/sales`, { sales }, {
-                        headers: this.getSyncHeaders()
+                    const saleRes = await this.postWithRetry(`${this.apiUrl}/api/sync/sales`, { sales, isBulkSync: true }, {
+                        headers: this.getSyncHeaders(),
+                        timeout: 30000
                     });
 
-                    const saleIds = sales.map((s: any) => s.id);
-                    await prisma.sale.updateMany({
-                        where: { id: { in: saleIds } },
-                        data: { isSynced: true, lastSyncedAt: new Date() }
-                    });
+                    const confirmedIds: string[] = Array.isArray(saleRes.data?.syncedIds)
+                        ? saleRes.data.syncedIds
+                        : sales.map((s: any) => s.id);
 
-                    syncedRecords += sales.length;
+                    if (confirmedIds.length > 0) {
+                        await prisma.sale.updateMany({
+                            where: { id: { in: confirmedIds } },
+                            data: { isSynced: true, lastSyncedAt: new Date() }
+                        });
+                    }
+                    failedSalesCount += Math.max(0, sales.length - confirmedIds.length);
+                    syncedRecords += confirmedIds.length;
                     updateProgress(`Syncing sales... ${syncedRecords}/${totalRecords}`);
                 }
             }
 
-            // 5. Sync Exchanges
-            if (unsyncedExchanges > 0) {
+            // 5. Sync Exchanges (cursor-paginated)
+            if (unsyncedExchanges > 0 && !this.bulkSyncCancelled) {
                 updateProgress('Syncing exchanges...');
-                const exchanges = await prisma.exchange.findMany({
-                    where: { isSynced: false },
-                    include: { items: true, payments: true }
-                });
+                let exCursor: string | undefined;
+                const batchSize = 50;
 
-                if (exchanges.length > 0) {
-                    await axios.post(`${this.apiUrl}/api/sync/exchanges`, { exchanges }, {
-                        headers: this.getSyncHeaders()
+                while (!this.bulkSyncCancelled) {
+                    const exchanges = await prisma.exchange.findMany({
+                        where: {
+                            isSynced: false,
+                            ...(exCursor ? { id: { gt: exCursor } } : {})
+                        },
+                        include: { items: true, payments: true },
+                        orderBy: { id: 'asc' },
+                        take: batchSize
+                    });
+                    if (exchanges.length === 0) break;
+                    exCursor = exchanges[exchanges.length - 1].id;
+
+                    await this.postWithRetry(`${this.apiUrl}/api/sync/exchanges`, { exchanges, isBulkSync: true }, {
+                        headers: this.getSyncHeaders(),
+                        timeout: 30000
                     });
 
                     await prisma.exchange.updateMany({
@@ -1484,17 +1651,28 @@ class CloudSyncService {
                 }
             }
 
-            // 6. Sync Refunds
-            if (unsyncedRefunds > 0) {
+            // 6. Sync Refunds (cursor-paginated)
+            if (unsyncedRefunds > 0 && !this.bulkSyncCancelled) {
                 updateProgress('Syncing refunds...');
-                const refunds = await prisma.refund.findMany({
-                    where: { isSynced: false },
-                    include: { items: true, payments: true }
-                });
+                let refCursor: string | undefined;
+                const batchSize = 50;
 
-                if (refunds.length > 0) {
-                    await axios.post(`${this.apiUrl}/api/sync/refunds`, { refunds }, {
-                        headers: this.getSyncHeaders()
+                while (!this.bulkSyncCancelled) {
+                    const refunds = await prisma.refund.findMany({
+                        where: {
+                            isSynced: false,
+                            ...(refCursor ? { id: { gt: refCursor } } : {})
+                        },
+                        include: { items: true, payments: true },
+                        orderBy: { id: 'asc' },
+                        take: batchSize
+                    });
+                    if (refunds.length === 0) break;
+                    refCursor = refunds[refunds.length - 1].id;
+
+                    await this.postWithRetry(`${this.apiUrl}/api/sync/refunds`, { refunds, isBulkSync: true }, {
+                        headers: this.getSyncHeaders(),
+                        timeout: 30000
                     });
 
                     await prisma.refund.updateMany({
@@ -1507,19 +1685,27 @@ class CloudSyncService {
                 }
             }
 
-            // 7. Sync Inventory Movements
-            if (unsyncedInventory > 0) {
+            // 7. Sync Inventory Movements (batches of 200 with batched server createMany)
+            if (unsyncedInventory > 0 && !this.bulkSyncCancelled) {
                 updateProgress('Syncing inventory movements...');
-                const movements = await prisma.inventoryMovement.findMany({
-                    where: { isSynced: false }
-                });
+                let moveCursor: string | undefined;
+                const batchSize = 200;
 
-                const batchSize = 100;
-                for (let i = 0; i < movements.length; i += batchSize) {
-                    const batch = movements.slice(i, i + batchSize);
+                while (!this.bulkSyncCancelled) {
+                    const batch = await prisma.inventoryMovement.findMany({
+                        where: {
+                            isSynced: false,
+                            ...(moveCursor ? { id: { gt: moveCursor } } : {})
+                        },
+                        orderBy: { id: 'asc' },
+                        take: batchSize
+                    });
+                    if (batch.length === 0) break;
+                    moveCursor = batch[batch.length - 1].id;
 
-                    await axios.post(`${this.apiUrl}/api/sync/inventory-movements`, { movements: batch }, {
-                        headers: this.getSyncHeaders()
+                    await this.postWithRetry(`${this.apiUrl}/api/sync/inventory-movements`, { movements: batch, isBulkSync: true }, {
+                        headers: this.getSyncHeaders(),
+                        timeout: 30000
                     });
 
                     await prisma.inventoryMovement.updateMany({
@@ -1530,6 +1716,12 @@ class CloudSyncService {
                     syncedRecords += batch.length;
                     updateProgress(`Syncing inventory... ${syncedRecords}/${totalRecords}`);
                 }
+            }
+
+            if (this.bulkSyncCancelled) {
+                const cancelMsg = `Bulk sync paused at ${syncedRecords}/${totalRecords} records. Progress is saved — click Start Initial Sync to resume.`;
+                this.bulkSyncStatus = { running: false, total: totalRecords, synced: syncedRecords, percentage: Math.round((syncedRecords / totalRecords) * 100), message: cancelMsg };
+                return { success: false, cancelled: true, error: cancelMsg, syncedRecords };
             }
 
             // Also sync POS user accounts & hashed passwords so Web Dashboard matches POS logins
@@ -1546,22 +1738,47 @@ class CloudSyncService {
                 console.warn('Bulk cash drawer sync skipped:', err?.message || err)
             );
 
-            updateProgress(cataloguePending > 0 ? 'Sales sync complete; catalogue update pending.' : 'Bulk sync complete!');
-            this.bulkSyncProgress = null;
+            const finalMsg = cataloguePending > 0
+                ? 'Sales sync complete; catalogue update pending.'
+                : failedSalesCount > 0
+                    ? `Bulk sync finished with ${failedSalesCount} failed sale(s).`
+                    : 'Bulk sync complete!';
+            updateProgress(finalMsg);
+            this.bulkSyncStatus = {
+                running: false,
+                total: totalRecords,
+                synced: syncedRecords,
+                percentage: totalRecords > 0 ? Math.min(100, Math.round((syncedRecords / totalRecords) * 100)) : 100,
+                message: finalMsg
+            };
 
             console.log(`✅ Bulk sync completed! ${syncedRecords} records synced.`);
             return {
                 success: true,
                 cataloguePending,
+                failedSalesCount,
                 message: cataloguePending > 0
                     ? `Synced ${syncedRecords} records. ${cataloguePending} catalogue products remain on this PC pending a compatible cloud catalogue update.`
-                    : `Successfully synced ${syncedRecords} records`,
+                    : failedSalesCount > 0
+                        ? `Synced ${syncedRecords} records (${failedSalesCount} failed sale(s) skipped).`
+                        : `Successfully synced ${syncedRecords} records`,
             };
 
         } catch (error: any) {
             console.error('Bulk sync failed:', error);
-            this.bulkSyncProgress = null;
+            this.bulkSyncStatus = {
+                running: false,
+                total: this.bulkSyncStatus.total,
+                synced: this.bulkSyncStatus.synced,
+                percentage: this.bulkSyncStatus.percentage,
+                message: error?.message || 'Bulk sync failed',
+                error: error?.message || 'Bulk sync failed'
+            };
             return { success: false, error: error.message };
+        } finally {
+            this.isBulkSyncing = false;
+            this.bulkSyncCancelled = false;
+            this.bulkSyncProgress = null;
         }
     }
 }

@@ -18,7 +18,20 @@ function round2(value: unknown): number {
 }
 
 function formatMoney(amount: unknown): string {
-    return round2(amount).toFixed(2);
+    return round2(amount).toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    });
+}
+
+function sanitizeHttpUrl(raw?: string | null): string {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    return /^https?:\/\/\S+$/i.test(trimmed) ? trimmed : '';
+}
+
+function formatDisplayUrl(url: string): string {
+    return url.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
 }
 
 const GST_STATE_CODES: Record<string, string> = {
@@ -94,7 +107,7 @@ export function buildInvoicePdfHtml(
     options?: { shopLogo?: string | null }
 ): string {
     const shopName = escapeHtml(payload.shopName || 'ZAIN GENTS PALACE');
-    const shopAddress = escapeHtml((payload.shopAddress || '').replace(/\n+/g, ', '));
+    const shopAddress = escapeHtml(payload.shopAddress || '').replace(/\n+/g, '<br />');
     const shopPhone = escapeHtml(payload.shopPhone || '');
     const rawGstin = (payload.gstin || '').trim();
     const gstin = escapeHtml(rawGstin);
@@ -132,13 +145,18 @@ export function buildInvoicePdfHtml(
         slab.gross = round2(slab.gross + gross);
         slabMap.set(gstRate, slab);
 
+        const variantAndHsn = [
+            item.variantInfo ? escapeHtml(item.variantInfo) : '',
+            item.hsn ? `HSN: ${escapeHtml(item.hsn)}` : '',
+        ]
+            .filter(Boolean)
+            .join(' • ');
+
         return {
             name: escapeHtml(item.name),
-            variant: item.variantInfo ? `<div class="variant">${escapeHtml(item.variantInfo)}</div>` : '',
-            hsn: escapeHtml(item.hsn || '—'),
+            variant: variantAndHsn ? `<div class="variant">${variantAndHsn}</div>` : '',
             qty,
             unitRate,
-            taxableAmt,
             gstRate,
             taxAmt,
             gross,
@@ -154,12 +172,11 @@ export function buildInvoicePdfHtml(
                         <div class="item-name">${item.name}</div>
                         ${item.variant}
                     </td>
-                    <td class="col-center">${item.hsn}</td>
-                    <td class="col-num">${item.qty}</td>
+                    <td class="col-center">${item.qty}</td>
                     <td class="col-num">₹${formatMoney(item.unitRate)}</td>
-                    <td class="col-num">₹${formatMoney(item.taxableAmt)}</td>
-                    <td class="col-center">${item.gstRate}%</td>
-                    <td class="col-num">₹${formatMoney(item.taxAmt)}</td>
+                    <td class="col-center">
+                        <span>${item.gstRate}%</span> <span class="tax-sub">(₹${formatMoney(item.taxAmt)})</span>
+                    </td>
                     <td class="col-num bold">₹${formatMoney(item.gross)}</td>
                 </tr>
             `
@@ -207,7 +224,7 @@ export function buildInvoicePdfHtml(
                       const halfPct = (s.rate / 2).toFixed(2).replace(/(\.\d*[1-9])0+$|\.0+$/, '$1');
                       return `
                           <tr>
-                              <td>GST @ ${s.rate}% (${halfPct}% + ${halfPct}%)</td>
+                              <td>${s.rate}%</td>
                               <td class="col-num">₹${formatMoney(scaledTaxable)}</td>
                               <td class="col-num">₹${formatMoney(halfCgst)}</td>
                               <td class="col-num">₹${formatMoney(halfSgst)}</td>
@@ -218,7 +235,7 @@ export function buildInvoicePdfHtml(
                   .join('')
             : `
                 <tr>
-                    <td>GST @ 5% (2.5% + 2.5%)</td>
+                    <td>5%</td>
                     <td class="col-num">₹${formatMoney(totalTaxable)}</td>
                     <td class="col-num">₹${formatMoney(cgstTotal)}</td>
                     <td class="col-num">₹${formatMoney(sgstTotal)}</td>
@@ -236,9 +253,14 @@ export function buildInvoicePdfHtml(
     const activeBalance = Number(payload.activeStoreCreditBalance || 0);
     const activeCodes = (payload.activeStoreCreditCodes || []).map(escapeHtml).join(', ');
 
-    const reviewUrl = payload.reviewUrl?.trim() || '';
-    const reviewQrSvg = reviewUrl ? generateQrSvg(reviewUrl, 88) : '';
+    const reviewUrl = sanitizeHttpUrl(payload.reviewUrl);
+    const safeReviewHref = escapeHtml(reviewUrl);
+    const reviewQrSvg = reviewUrl ? generateQrSvg(reviewUrl, 52) : '';
+    const websiteUrl = sanitizeHttpUrl(payload.website);
+    const safeWebsiteHref = escapeHtml(websiteUrl);
+    const websiteLabel = escapeHtml(websiteUrl ? formatDisplayUrl(websiteUrl) : '');
     const amountWords = escapeHtml(formatAmountInWords(grandTotal));
+    const netPaidAfterCredit = round2(Math.max(0, grandTotal - totalRedeemed));
 
     const singleSlab = totalSlabs.length === 1 ? totalSlabs[0].rate : 5;
     const halfSlabLabel = (singleSlab / 2).toFixed(2).replace(/(\.\d*[1-9])0+$|\.0+$/, '$1');
@@ -249,263 +271,334 @@ export function buildInvoicePdfHtml(
 <meta charset="UTF-8" />
 <title>Tax Invoice #${billNo}</title>
 <style>
+    @page {
+        size: A5 portrait;
+        margin: 4.5mm 5mm;
+    }
     * { box-sizing: border-box; }
-    body {
+    html, body {
         margin: 0;
-        padding: 24px 30px;
-        font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
-        color: #111827;
-        font-size: 12px;
-        line-height: 1.4;
+        padding: 0;
         background: #ffffff;
     }
-    .header {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        border-bottom: 2px solid #111827;
-        padding-bottom: 12px;
-        margin-bottom: 14px;
+    body {
+        padding: 0;
+        font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+        color: #0f172a;
+        font-size: 10.5px;
+        line-height: 1.35;
     }
-    .brand {
-        display: flex;
-        gap: 12px;
-        align-items: center;
+    a { color: #047857; text-decoration: underline; }
+    .brand-header {
+        text-align: center;
+        padding-bottom: 6px;
+        border-bottom: 1.5px solid #0f172a;
+        margin-bottom: 6px;
     }
-    .brand img {
-        width: 54px;
-        height: 54px;
+    .brand-logo {
+        display: block;
+        margin: 0 auto 3px auto;
+        max-height: 42px;
+        max-width: 175px;
+        width: auto;
+        height: auto;
+        border: none;
+        padding: 0;
+        background: transparent;
         object-fit: contain;
-        border-radius: 6px;
     }
     .shop-name {
-        font-size: 20px;
+        font-size: 17px;
         font-weight: 800;
-        letter-spacing: 0.4px;
-        color: #111827;
+        letter-spacing: 0.6px;
+        color: #0f172a;
+        margin-bottom: 2px;
     }
     .shop-meta {
-        font-size: 11px;
-        color: #4b5563;
-        margin-top: 2px;
+        font-size: 9.5px;
+        color: #475569;
+        margin-top: 1px;
     }
-    .gst-pill {
+    .shop-address {
+        font-size: 9.5px;
+        color: #334155;
+        font-weight: 500;
+        line-height: 1.3;
+    }
+    .gst-line {
         display: inline-block;
-        margin-top: 4px;
-        padding: 2px 8px;
-        background: #f3f4f6;
-        border: 1px solid #d1d5db;
+        margin-top: 3px;
+        padding: 1px 7px;
+        background: #f8fafc;
+        border: 1px solid #cbd5e1;
         border-radius: 4px;
-        font-size: 11px;
+        font-size: 9.5px;
         font-weight: 700;
-        color: #111827;
+        color: #0f172a;
+        letter-spacing: 0.3px;
     }
-    .doc-badge { text-align: right; }
+    .invoice-strip {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 4px 8px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 5px;
+        margin-bottom: 6px;
+    }
+    .invoice-strip-left {
+        display: flex;
+        align-items: baseline;
+        gap: 7px;
+    }
     .doc-title {
-        font-size: 16px;
+        font-size: 10.5px;
         font-weight: 800;
-        letter-spacing: 0.8px;
+        letter-spacing: 0.7px;
         color: #047857;
     }
     .doc-bill {
-        font-size: 14px;
-        font-weight: 700;
-        margin-top: 2px;
+        font-size: 13px;
+        font-weight: 800;
+        color: #0f172a;
     }
-    .doc-date {
-        font-size: 11px;
-        color: #4b5563;
+    .doc-meta-right {
+        text-align: right;
+        font-size: 9.5px;
+        color: #475569;
     }
     .info-grid {
         display: flex;
         justify-content: space-between;
-        gap: 20px;
-        background: #f9fafb;
-        border: 1px solid #e5e7eb;
-        border-radius: 8px;
-        padding: 10px 14px;
-        margin-bottom: 14px;
+        gap: 12px;
+        padding: 2px 2px 5px 2px;
+        border-bottom: 1px solid #e2e8f0;
+        margin-bottom: 6px;
+    }
+    .info-col {
+        flex: 1;
     }
     .info-label {
-        font-size: 10px;
+        font-size: 8.5px;
         text-transform: uppercase;
-        letter-spacing: 0.5px;
-        color: #6b7280;
+        letter-spacing: 0.6px;
+        color: #64748b;
         font-weight: 700;
     }
     .info-value {
-        font-size: 12.5px;
+        font-size: 12px;
         font-weight: 700;
-        color: #111827;
+        color: #0f172a;
         margin-top: 2px;
+    }
+    .mode-pill {
+        display: inline-block;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: #ecfdf5;
+        border: 1px solid #a7f3d0;
+        color: #047857;
+        font-size: 9.5px;
+        font-weight: 700;
     }
     table {
         width: 100%;
         border-collapse: collapse;
-        margin-bottom: 14px;
+        margin-bottom: 6px;
     }
+    thead { display: table-header-group; }
+    tr { break-inside: avoid; }
     th {
-        background: #111827;
+        background: #0f172a;
         color: #ffffff;
-        font-size: 10.5px;
+        font-size: 9px;
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.3px;
-        padding: 7px 7px;
+        padding: 4px 6px;
         text-align: left;
     }
+    th:first-child { border-top-left-radius: 4px; }
+    th:last-child { border-top-right-radius: 4px; }
     th.col-num, td.col-num { text-align: right; white-space: nowrap; }
     th.col-center, td.col-center { text-align: center; white-space: nowrap; }
-    th.col-idx, td.col-idx { width: 28px; text-align: center; color: #6b7280; }
+    th.col-idx, td.col-idx { width: 22px; text-align: center; color: #64748b; }
     td {
-        padding: 7px 7px;
-        border-bottom: 1px solid #e5e7eb;
+        padding: 4px 6px;
+        border-bottom: 1px solid #e2e8f0;
         vertical-align: top;
-        font-size: 11.5px;
+        font-size: 10px;
     }
-    .item-name { font-weight: 600; color: #111827; }
-    .variant { font-size: 10.5px; color: #6b7280; margin-top: 1px; }
+    tbody.items-body tr:nth-child(even) {
+        background: #fafafa;
+    }
+    .item-name { font-weight: 600; color: #0f172a; }
+    .variant { font-size: 9px; color: #64748b; margin-top: 1px; }
+    .tax-sub { font-size: 8.5px; color: #64748b; }
     .bold { font-weight: 700; }
     .summary-grid {
         display: flex;
         justify-content: space-between;
         align-items: flex-start;
-        gap: 16px;
-        margin-top: 6px;
+        gap: 10px;
+        margin-top: 2px;
+        break-inside: avoid;
     }
     .tax-box {
         flex: 1;
-        border: 1px solid #e5e7eb;
-        border-radius: 8px;
-        padding: 10px 12px;
+        min-width: 0;
+        border: 1px solid #e2e8f0;
+        border-radius: 6px;
+        padding: 7px 9px;
         background: #ffffff;
     }
     .tax-box-title {
-        font-size: 10.5px;
+        font-size: 9px;
         font-weight: 800;
         text-transform: uppercase;
         letter-spacing: 0.4px;
-        color: #374151;
-        margin-bottom: 6px;
+        color: #334155;
+        margin-bottom: 4px;
     }
-    .tax-table {
-        margin-bottom: 8px;
-    }
+    .tax-table { margin-bottom: 6px; }
     .tax-table th {
-        background: #f3f4f6;
-        color: #374151;
-        font-size: 10px;
-        padding: 5px 6px;
+        background: #f1f5f9;
+        color: #334155;
+        font-size: 8.5px;
+        padding: 3px 4px;
+        border-radius: 0;
     }
     .tax-table td {
-        font-size: 11px;
-        padding: 5px 6px;
+        font-size: 9px;
+        padding: 3px 4px;
     }
     .amount-words {
-        font-size: 11px;
-        color: #374151;
-        padding-top: 6px;
-        border-top: 1px dashed #e5e7eb;
+        font-size: 9.5px;
+        color: #334155;
+        line-height: 1.35;
+        padding-top: 5px;
+        border-top: 1px dashed #cbd5e1;
     }
-    .amount-words strong { color: #111827; }
-    .totals-box {
-        width: 265px;
-        border: 1px solid #e5e7eb;
-        border-radius: 8px;
-        padding: 10px 14px;
-        background: #f9fafb;
+    .amount-words strong { display: block; margin-bottom: 1px; font-size: 8.5px; text-transform: uppercase; letter-spacing: 0.4px; color: #64748b; }
+    .totals-wrap {
+        width: 215px;
         flex-shrink: 0;
+    }
+    .totals-box {
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        overflow: hidden;
+        background: #ffffff;
+    }
+    .totals-rows {
+        padding: 6px 10px 5px 10px;
     }
     .total-row {
         display: flex;
         justify-content: space-between;
-        padding: 2.5px 0;
-        font-size: 11.5px;
-        color: #374151;
-    }
-    .total-row.discount { color: #b91c1c; }
-    .total-row.grand {
-        margin-top: 6px;
-        padding-top: 7px;
-        border-top: 1.5px solid #111827;
-        font-size: 14.5px;
-        font-weight: 800;
-        color: #111827;
-    }
-    .tax-incl-note {
-        margin-top: 5px;
+        padding: 2px 0;
         font-size: 10px;
-        color: #6b7280;
-        text-align: right;
+        color: #334155;
     }
-    .credit-banner {
-        margin-top: 14px;
-        padding: 9px 13px;
-        border-radius: 8px;
-        background: #ecfdf5;
-        border: 1px solid #a7f3d0;
-        color: #065f46;
-        font-size: 11.5px;
-    }
-    .footer {
-        margin-top: 22px;
-        padding-top: 12px;
-        border-top: 1px dashed #d1d5db;
+    .total-row.discount { color: #b91c1c; font-weight: 600; }
+    .total-row.credit { color: #047857; font-weight: 600; }
+    .total-bar {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        gap: 16px;
+        padding: 6px 10px;
+        background: #0f172a;
+        color: #ffffff;
+        font-size: 12.5px;
+        font-weight: 800;
     }
-    .footer-note {
-        font-size: 11.5px;
-        color: #4b5563;
+    .total-bar.net-paid {
+        background: #047857;
     }
-    .footer-note strong { color: #111827; display: block; margin-bottom: 3px; }
-    .qr-box {
-        display: flex;
-        align-items: center;
-        gap: 10px;
+    .tax-incl-note {
+        margin-top: 3px;
+        font-size: 8.5px;
+        color: #64748b;
         text-align: right;
     }
+    .credit-banner {
+        margin-top: 8px;
+        padding: 6px 10px;
+        border-radius: 6px;
+        background: #ecfdf5;
+        border: 1px solid #a7f3d0;
+        color: #065f46;
+        font-size: 9.5px;
+        break-inside: avoid;
+    }
+    .footer {
+        margin-top: 7px;
+        padding-top: 6px;
+        border-top: 1px dashed #cbd5e1;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        break-inside: avoid;
+    }
+    .footer-note {
+        font-size: 9.5px;
+        color: #475569;
+        line-height: 1.35;
+    }
+    .footer-note strong { color: #0f172a; display: block; margin-bottom: 2px; }
+    .qr-link {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        text-align: right;
+        text-decoration: none;
+        padding: 5px 8px;
+        border: 1px solid #a7f3d0;
+        border-radius: 6px;
+        background: #f0fdf4;
+        flex-shrink: 0;
+    }
     .qr-caption {
-        font-size: 10.5px;
-        color: #374151;
-        max-width: 145px;
+        font-size: 9.5px;
+        color: #334155;
+        max-width: 125px;
     }
     .qr-caption strong { color: #047857; display: block; }
 </style>
 </head>
 <body>
-    <div class="header">
-        <div class="brand">
-            ${safeLogo ? `<img src="${safeLogo}" alt="${shopName}" />` : ''}
-            <div>
-                <div class="shop-name">${shopName}</div>
-                ${shopAddress ? `<div class="shop-meta">${shopAddress}</div>` : ''}
-                ${shopPhone ? `<div class="shop-meta">Ph: ${shopPhone}</div>` : ''}
-                ${gstin ? `<div class="gst-pill">GSTIN: ${gstin} &nbsp;|&nbsp; State: ${placeOfSupply}</div>` : `<div class="shop-meta">Place of Supply: ${placeOfSupply}</div>`}
-            </div>
+    <div class="brand-header">
+        ${safeLogo ? `<img class="brand-logo" src="${safeLogo}" alt="${shopName}" />` : `<div class="shop-name">${shopName}</div>`}
+        ${shopAddress ? `<div class="shop-address">${shopAddress}</div>` : ''}
+        ${shopPhone || websiteUrl ? `<div class="shop-meta">${shopPhone ? `Ph: ${shopPhone}` : ''}${shopPhone && websiteUrl ? ' &nbsp;&bull;&nbsp; ' : ''}${websiteUrl ? `<a href="${safeWebsiteHref}">${websiteLabel}</a>` : ''}</div>` : ''}
+        ${gstin ? `<div class="gst-line">GSTIN: ${gstin}</div>` : ''}
+    </div>
+
+    <div class="invoice-strip">
+        <div class="invoice-strip-left">
+            <span class="doc-title">TAX INVOICE</span>
+            <span class="doc-bill">#${billNo}</span>
         </div>
-        <div class="doc-badge">
-            <div class="doc-title">TAX INVOICE</div>
-            <div class="doc-bill">#${billNo}</div>
-            <div class="doc-date">${formattedDate}</div>
-            ${cashierName ? `<div class="doc-date">Cashier: ${cashierName}</div>` : ''}
+        <div class="doc-meta-right">
+            <span><strong>Date:</strong> ${formattedDate}</span>
+            ${cashierName ? ` &nbsp;&bull;&nbsp; <span><strong>Cashier:</strong> ${cashierName}</span>` : ''}
         </div>
     </div>
 
     <div class="info-grid">
-        <div>
+        <div class="info-col">
             <div class="info-label">Billed To</div>
             <div class="info-value">${customerName}</div>
             ${customerPhone ? `<div class="shop-meta">Ph: ${customerPhone}</div>` : ''}
             ${customerGstin ? `<div class="shop-meta">Customer GSTIN: <strong>${customerGstin}</strong></div>` : ''}
         </div>
-        <div style="text-align:right;">
-            <div class="info-label">Supply &amp; Payment</div>
-            <div class="info-value">${paymentMethod}</div>
+        <div class="info-col" style="text-align:right;">
+            <div class="info-label">Payment &amp; Supply</div>
+            <div class="info-value"><span class="mode-pill">${paymentMethod}</span></div>
             <div class="shop-meta">Place of Supply: ${placeOfSupply}</div>
-            ${paidAmount !== null && paidAmount > 0 ? `<div class="shop-meta">Paid: ₹${formatMoney(paidAmount)}${changeAmount && changeAmount > 0 ? ` | Change: ₹${formatMoney(changeAmount)}` : ''}</div>` : ''}
+            ${paidAmount !== null && paidAmount > 0 ? `<div class="shop-meta">Paid: ₹${formatMoney(paidAmount)}${changeAmount && changeAmount > 0 ? ` &bull; Change: ₹${formatMoney(changeAmount)}` : ''}</div>` : ''}
         </div>
     </div>
 
@@ -514,17 +607,14 @@ export function buildInvoicePdfHtml(
             <tr>
                 <th class="col-idx">#</th>
                 <th>Item &amp; Description</th>
-                <th class="col-center">HSN</th>
-                <th class="col-num">Qty</th>
+                <th class="col-center">Qty</th>
                 <th class="col-num">Rate</th>
-                <th class="col-num">Taxable</th>
                 <th class="col-center">GST</th>
-                <th class="col-num">Tax</th>
                 <th class="col-num">Amount</th>
             </tr>
         </thead>
-        <tbody>
-            ${itemsRowsHtml || '<tr><td colspan="9" style="text-align:center;color:#6b7280;">No line items</td></tr>'}
+        <tbody class="items-body">
+            ${itemsRowsHtml || '<tr><td colspan="6" style="text-align:center;color:#64748b;">No line items</td></tr>'}
         </tbody>
     </table>
 
@@ -534,11 +624,11 @@ export function buildInvoicePdfHtml(
             <table class="tax-table">
                 <thead>
                     <tr>
-                        <th>Tax Slab</th>
-                        <th class="col-num">Taxable Val</th>
+                        <th>Slab</th>
+                        <th class="col-num">Taxable</th>
                         <th class="col-num">CGST</th>
                         <th class="col-num">SGST</th>
-                        <th class="col-num">Total Tax</th>
+                        <th class="col-num">Tax</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -546,18 +636,30 @@ export function buildInvoicePdfHtml(
                 </tbody>
             </table>
             <div class="amount-words">
-                <strong>Amount in Words:</strong> ${amountWords}
+                <strong>Amount in Words</strong>
+                ${amountWords}
             </div>
         </div>
 
-        <div class="totals-box">
-            <div class="total-row"><span>Gross Subtotal</span><span>₹${formatMoney(payload.subtotal)}</span></div>
-            ${discount > 0 ? `<div class="total-row discount"><span>Discount</span><span>-₹${formatMoney(discount)}</span></div>` : ''}
-            <div class="total-row"><span>Taxable Value</span><span>₹${formatMoney(totalTaxable)}</span></div>
-            <div class="total-row"><span>CGST @ ${halfSlabLabel}%</span><span>₹${formatMoney(cgstTotal)}</span></div>
-            <div class="total-row"><span>SGST @ ${halfSlabLabel}%</span><span>₹${formatMoney(sgstTotal)}</span></div>
-            ${totalRedeemed > 0 ? `<div class="total-row"><span>Store Credit (${redeemedCodes || 'Applied'})</span><span>₹${formatMoney(totalRedeemed)}</span></div>` : ''}
-            <div class="total-row grand"><span>Grand Total</span><span>₹${formatMoney(grandTotal)}</span></div>
+        <div class="totals-wrap">
+            <div class="totals-box">
+                <div class="totals-rows">
+                    <div class="total-row"><span>Gross Subtotal</span><span>₹${formatMoney(payload.subtotal)}</span></div>
+                    ${discount > 0 ? `<div class="total-row discount"><span>Discount</span><span>-₹${formatMoney(discount)}</span></div>` : ''}
+                    <div class="total-row"><span>Taxable Value</span><span>₹${formatMoney(totalTaxable)}</span></div>
+                    <div class="total-row"><span>CGST @ ${halfSlabLabel}%</span><span>₹${formatMoney(cgstTotal)}</span></div>
+                    <div class="total-row"><span>SGST @ ${halfSlabLabel}%</span><span>₹${formatMoney(sgstTotal)}</span></div>
+                    ${totalRedeemed > 0 ? `
+                        <div class="total-row" style="border-top:1px solid #e2e8f0;padding-top:4px;margin-top:3px;font-weight:700;"><span>Invoice Total</span><span>₹${formatMoney(grandTotal)}</span></div>
+                        <div class="total-row credit"><span>Less Store Credit (${redeemedCodes || 'Applied'})</span><span>-₹${formatMoney(totalRedeemed)}</span></div>
+                    ` : ''}
+                </div>
+                ${totalRedeemed > 0 ? `
+                    <div class="total-bar net-paid"><span>Net Paid</span><span>₹${formatMoney(netPaidAfterCredit)}</span></div>
+                ` : `
+                    <div class="total-bar"><span>GRAND TOTAL</span><span>₹${formatMoney(grandTotal)}</span></div>
+                `}
+            </div>
             <div class="tax-incl-note">All prices are inclusive of GST</div>
         </div>
     </div>
@@ -573,16 +675,17 @@ export function buildInvoicePdfHtml(
     <div class="footer">
         <div class="footer-note">
             <strong>Thank you for shopping at ${shopName}!</strong>
-            This is a computer-generated GST Tax Invoice. Declaration: Goods once sold will be exchanged only as per store policy with original tag.
+            ${websiteUrl ? `<div>Visit us online: <a href="${safeWebsiteHref}">${websiteLabel}</a></div>` : ''}
+            <div>This is a computer-generated GST Tax Invoice. Goods once sold will be exchanged only as per store policy with original tag.</div>
         </div>
         ${reviewQrSvg ? `
-            <div class="qr-box">
+            <a href="${safeReviewHref}" class="qr-link">
                 <div class="qr-caption">
                     <strong>Love your outfit?</strong>
-                    Scan to leave us a quick Google Review
+                    Tap or scan to leave a Google Review &rarr;
                 </div>
                 ${reviewQrSvg}
-            </div>
+            </a>
         ` : ''}
     </div>
 </body>
@@ -590,7 +693,7 @@ export function buildInvoicePdfHtml(
 }
 
 /**
- * Renders an invoice HTML string to an A4 PDF Buffer using a hidden Electron BrowserWindow.
+ * Renders an invoice HTML string to an A5 Portrait PDF Buffer using a hidden Electron BrowserWindow.
  */
 export async function renderInvoicePdfBuffer(
     BrowserWindowCtor: any,
@@ -603,8 +706,8 @@ export async function renderInvoicePdfBuffer(
 
     const pdfWindow = new BrowserWindowCtor({
         show: false,
-        width: 794,
-        height: 1123,
+        width: 559,
+        height: 794,
         webPreferences: {
             sandbox: true,
             javascript: false,
@@ -615,15 +718,13 @@ export async function renderInvoicePdfBuffer(
         let timer: ReturnType<typeof setTimeout> | undefined;
         const renderPromise = (async () => {
             await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+            await new Promise((r) => setTimeout(r, 150));
             const pdfData = await pdfWindow.webContents.printToPDF({
-                pageSize: 'A4',
+                pageSize: 'A5',
                 printBackground: true,
+                preferCSSPageSize: true,
                 margins: {
-                    marginType: 'custom',
-                    top: 0.35,
-                    bottom: 0.35,
-                    left: 0.35,
-                    right: 0.35,
+                    marginType: 'none',
                 },
             });
             return Buffer.from(pdfData);

@@ -19,12 +19,20 @@ const api = {
         syncNow: () => ipcRenderer.invoke('cloud:syncNow'),
         configureSync: (config: { intervalMinutes: number }) => ipcRenderer.invoke('cloud:configure', config),
         bulkSyncAll: (progressCallback?: (progress: any) => void) => {
+            ipcRenderer.removeAllListeners('cloud:bulkSyncProgress');
             if (progressCallback) {
                 ipcRenderer.on('cloud:bulkSyncProgress', (_event, progress) => {
                     progressCallback(progress);
                 });
             }
             return ipcRenderer.invoke('cloud:bulkSyncAll');
+        },
+        getBulkSyncStatus: () => ipcRenderer.invoke('cloud:getBulkSyncStatus'),
+        cancelBulkSync: () => ipcRenderer.invoke('cloud:cancelBulkSync'),
+        onBulkSyncProgress: (callback: (progress: any) => void) => {
+            const listener = (_event: any, progress: any) => callback(progress);
+            ipcRenderer.on('cloud:bulkSyncProgress', listener);
+            return () => ipcRenderer.removeListener('cloud:bulkSyncProgress', listener);
         },
     },
 

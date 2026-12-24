@@ -55,6 +55,7 @@ export const Settings: React.FC = () => {
         email: '',
         logo: '',
         reviewUrl: '',
+        website: '',
     });
 
     const [printerSettings, setPrinterSettings] = useState({
@@ -108,6 +109,7 @@ export const Settings: React.FC = () => {
 
     // Bulk sync state
     const [bulkSyncing, setBulkSyncing] = useState(false);
+    const [bulkCancelling, setBulkCancelling] = useState(false);
     const [bulkSyncProgress, setBulkSyncProgress] = useState({ total: 0, synced: 0, percentage: 0, message: '' });
     const [showBulkSyncConfirm, setShowBulkSyncConfirm] = useState(false);
     const [showRestoreConfirm, setShowRestoreConfirm] = useState(false);
@@ -115,7 +117,60 @@ export const Settings: React.FC = () => {
 
     useEffect(() => {
         loadSettings();
+        let active = true;
+        window.electronAPI?.db?.getBulkSyncStatus?.().then((status: any) => {
+            if (!active || !status?.running) return;
+            setBulkSyncing(true);
+            setBulkSyncProgress({
+                total: status.total || 0,
+                synced: status.synced || 0,
+                percentage: status.percentage || 0,
+                message: status.message || 'Resuming bulk sync...'
+            });
+        }).catch(() => undefined);
+
+        const unsubscribe = window.electronAPI?.db?.onBulkSyncProgress?.((progress: any) => {
+            if (!active) return;
+            setBulkSyncing(true);
+            setBulkSyncProgress(progress);
+        });
+
+        return () => {
+            active = false;
+            if (typeof unsubscribe === 'function') unsubscribe();
+        };
     }, []);
+
+    useEffect(() => {
+        if (!bulkSyncing) return;
+        let cancelled = false;
+        const timer = setInterval(async () => {
+            try {
+                const status = await window.electronAPI?.db?.getBulkSyncStatus?.();
+                if (cancelled || !status) return;
+                if (!status.running) {
+                    setBulkSyncing(false);
+                    setBulkCancelling(false);
+                    if (status.error) {
+                        showToast('Bulk sync stopped: ' + status.error, 'error');
+                    } else if (status.message) {
+                        setBulkSyncProgress({
+                            total: status.total || 0,
+                            synced: status.synced || 0,
+                            percentage: status.percentage || 100,
+                            message: status.message
+                        });
+                    }
+                }
+            } catch {
+                // Ignore transient status poll errors
+            }
+        }, 2000);
+        return () => {
+            cancelled = true;
+            clearInterval(timer);
+        };
+    }, [bulkSyncing]);
 
     const loadSettings = async () => {
         try {
@@ -166,7 +221,12 @@ export const Settings: React.FC = () => {
                 showToast('Google Review Link must start with https:// or http://', 'warning');
                 return;
             }
-            const normalizedShopSettings = { ...shopSettings, reviewUrl: trimmedReviewUrl };
+            const trimmedWebsite = (shopSettings.website || '').trim();
+            if (trimmedWebsite && !/^https?:\/\/\S+$/i.test(trimmedWebsite)) {
+                showToast('Shop Website must start with https:// or http://', 'warning');
+                return;
+            }
+            const normalizedShopSettings = { ...shopSettings, reviewUrl: trimmedReviewUrl, website: trimmedWebsite };
             setShopSettings(normalizedShopSettings);
             saveStoredPaymentMethods(paymentMethods);
             const userId = user?.id || 'default-user';
@@ -381,30 +441,62 @@ export const Settings: React.FC = () => {
         setShowBulkSyncConfirm(true);
     };
 
+    const handleCancelBulkSync = async () => {
+        if (!bulkSyncing || bulkCancelling) return;
+        setBulkCancelling(true);
+        try {
+            await window.electronAPI.db.cancelBulkSync?.();
+            setBulkSyncProgress(prev => ({ ...prev, message: 'Stopping after current batch...' }));
+        } catch (err: any) {
+            showToast('Could not cancel bulk sync: ' + (err?.message || 'Unknown error'), 'error');
+            setBulkCancelling(false);
+        }
+    };
+
     const executeBulkSync = async () => {
         setShowBulkSyncConfirm(false);
         try {
             setBulkSyncing(true);
+            setBulkCancelling(false);
             setBulkSyncProgress({ total: 0, synced: 0, percentage: 0, message: 'Starting bulk sync...' });
 
-            const res = await window.electronAPI.db.bulkSyncAll((progress: any) => {
+            const res: any = await window.electronAPI.db.bulkSyncAll((progress: any) => {
                 setBulkSyncProgress(progress);
             });
 
-            if (res.success) {
+            if (res?.alreadyRunning) {
+                const status = await window.electronAPI.db.getBulkSyncStatus?.();
+                if (status?.running) {
+                    setBulkSyncProgress({
+                        total: status.total || 0,
+                        synced: status.synced || 0,
+                        percentage: status.percentage || 0,
+                        message: status.message || 'Bulk sync is already running...'
+                    });
+                    return;
+                }
+            }
+
+            if (res?.success) {
                 showToast(res.message || 'Bulk sync completed successfully!', 'success');
                 setBulkSyncProgress({ total: 0, synced: 0, percentage: 100, message: 'Complete!' });
+            } else if (res?.cancelled) {
+                showToast(res.error || 'Bulk sync paused. Click Start Initial Sync anytime to resume.', 'warning');
             } else {
-                showToast('Bulk sync failed: ' + (res.error || 'Unknown error'), 'error');
+                showToast('Bulk sync failed: ' + (res?.error || 'Unknown error'), 'error');
             }
         } catch (error: any) {
             console.error('Bulk sync error:', error);
             showToast('Bulk sync failed: ' + error.message, 'error');
         } finally {
-            setBulkSyncing(false);
-            setTimeout(() => {
-                setBulkSyncProgress({ total: 0, synced: 0, percentage: 0, message: '' });
-            }, 3000);
+            setBulkCancelling(false);
+            const liveStatus = await window.electronAPI.db.getBulkSyncStatus?.().catch(() => null);
+            if (!liveStatus?.running) {
+                setBulkSyncing(false);
+                setTimeout(() => {
+                    setBulkSyncProgress({ total: 0, synced: 0, percentage: 0, message: '' });
+                }, 3000);
+            }
         }
     };
 
@@ -544,6 +636,19 @@ export const Settings: React.FC = () => {
                                                 className="input min-h-[96px] py-2 leading-relaxed"
                                                 placeholder="Shop location, building, street, city, pin..."
                                             />
+                                        </div>
+
+                                        <div>
+                                            <Input
+                                                label="Shop Website (Optional)"
+                                                type="url"
+                                                value={shopSettings.website || ''}
+                                                onChange={(e) => setShopSettings({ ...shopSettings, website: e.target.value })}
+                                                placeholder="https://yourshop.com"
+                                            />
+                                            <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
+                                                Appears as a clickable link on WhatsApp invoice PDFs.
+                                            </p>
                                         </div>
 
                                         <div>
@@ -740,24 +845,36 @@ export const Settings: React.FC = () => {
                                                 </p>
                                             </div>
 
-                                            <Button
-                                                variant="outline"
-                                                onClick={handleBulkSync}
-                                                disabled={bulkSyncing || !syncConfig.apiUrl || !syncConfig.syncSecret}
-                                                className="w-full"
-                                            >
-                                                {bulkSyncing ? (
-                                                    <>
-                                                        <RefreshCw className="w-4 h-4 animate-spin" />
-                                                        Syncing... {bulkSyncProgress.percentage}%
-                                                    </>
-                                                ) : (
-                                                    <>
-                                                        <Upload className="w-4 h-4" />
-                                                        Start Initial Sync
-                                                    </>
+                                            <div className="flex items-center gap-2">
+                                                <Button
+                                                    variant="outline"
+                                                    onClick={handleBulkSync}
+                                                    disabled={bulkSyncing || !syncConfig.apiUrl || !syncConfig.syncSecret}
+                                                    className="flex-1"
+                                                >
+                                                    {bulkSyncing ? (
+                                                        <>
+                                                            <RefreshCw className="w-4 h-4 animate-spin" />
+                                                            Syncing... {bulkSyncProgress.percentage}%
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <Upload className="w-4 h-4" />
+                                                            Start Initial Sync
+                                                        </>
+                                                    )}
+                                                </Button>
+                                                {bulkSyncing && (
+                                                    <Button
+                                                        variant="outline"
+                                                        onClick={handleCancelBulkSync}
+                                                        disabled={bulkCancelling}
+                                                        className="border-red-300 text-red-600 hover:bg-red-50 dark:border-red-800 dark:text-red-400 dark:hover:bg-red-950/30"
+                                                    >
+                                                        {bulkCancelling ? 'Stopping...' : 'Stop'}
+                                                    </Button>
                                                 )}
-                                            </Button>
+                                            </div>
 
                                             {bulkSyncing && (
                                                 <div className="mt-3 space-y-2">

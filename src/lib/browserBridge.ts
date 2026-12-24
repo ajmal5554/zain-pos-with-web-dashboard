@@ -76,6 +76,9 @@ export function initBrowserBridge() {
             syncNow: async () => ({ success: false }),
             configureSync: async () => ({ success: false }),
             bulkSyncAll: async () => ({ success: false }),
+            getBulkSyncStatus: async () => ({ running: false, total: 0, synced: 0, percentage: 0, message: '' }),
+            cancelBulkSync: async () => ({ success: false }),
+            onBulkSyncProgress: () => () => {},
         },
         insights: {get:()=>callIpc('insights:get')},
         manager: {

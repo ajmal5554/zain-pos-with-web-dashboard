@@ -120,6 +120,7 @@ export interface InvoiceMessagePayload {
     shopPhone?: string;
     gstin?: string;
     reviewUrl?: string;
+    website?: string;
 
     // Delivery controls
     forceChannel?: MessagingChannel;

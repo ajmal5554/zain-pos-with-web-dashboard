@@ -3150,6 +3150,23 @@ export const POS: React.FC = () => {
                         setInvoiceModalSale(null);
                     }}
                     sale={invoiceModalSale}
+                    draftCustomerName={
+                        customerName && customerName.trim().toLowerCase() !== 'walk-in customer'
+                            ? customerName.trim()
+                            : undefined
+                    }
+                    draftCustomerPhone={customerPhone?.trim() || undefined}
+                    onCustomerUpdated={(updatedSale) => {
+                        if (updatedSale?.id === currentSaleId) {
+                            setOriginalSaleData((prev: any) => prev ? {
+                                ...prev,
+                                customerName: updatedSale.customerName,
+                                customerPhone: updatedSale.customerPhone,
+                            } : prev);
+                            setCustomerName(updatedSale.customerName || 'Walk-in Customer');
+                            setCustomerPhone(updatedSale.customerPhone || '');
+                        }
+                    }}
                     shopSettings={shopSettings}
                     appliedCredits={invoiceModalCredits}
                     activeStoreCreditBalance={invoiceModalActiveCredit}

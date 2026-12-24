@@ -1521,6 +1521,22 @@ function createWindow() {
     // Maximize window by default so the application opens full screen
     mainWindow.maximize();
 
+    // Prevent Ctrl+Click, Middle-Click, or window.open from spawning broken child app windows
+    mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+        try {
+            const parsed = new URL(url);
+            const isLocalApp =
+                parsed.protocol === 'file:' ||
+                (parsed.hostname === 'localhost' && parsed.port === '5173');
+            if (!isLocalApp && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) {
+                void shell.openExternal(url);
+            }
+        } catch {
+            // Ignore malformed URLs
+        }
+        return { action: 'deny' };
+    });
+
     // Add deep debugging listeners
     mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
         dialog.showErrorBox('Renderer Load Failed',
@@ -5758,6 +5774,14 @@ ipcMain.handle('cloud:bulkSyncAll', async (event) => {
     }
 });
 
+ipcMain.handle('cloud:getBulkSyncStatus', () => {
+    return cloudSync.getBulkSyncStatus();
+});
+
+ipcMain.handle('cloud:cancelBulkSync', () => {
+    return cloudSync.cancelBulkSync();
+});
+
 // ========================================
 // NETWORK STATUS IPC HANDLERS
 // ========================================
@@ -7049,10 +7073,26 @@ createSecureIpcHandler(
             let enrichedPayload = payload;
             let shopLogo: string | null = null;
             try {
+                const candidateLogoPaths = [
+                    path.join(__dirname, '../public/invoice-logo.png'),
+                    path.join(__dirname, '../dist/invoice-logo.png'),
+                ];
+                for (const candidate of candidateLogoPaths) {
+                    if (fs.existsSync(candidate)) {
+                        shopLogo = `data:image/png;base64,${fs.readFileSync(candidate).toString('base64')}`;
+                        break;
+                    }
+                }
+            } catch {
+                // Non-fatal fallback to SHOP_SETTINGS logo
+            }
+            try {
                 const shopSettingRow = await prisma.setting.findUnique({ where: { key: 'SHOP_SETTINGS' } });
                 if (shopSettingRow?.value) {
                     const parsedShop = JSON.parse(shopSettingRow.value);
-                    shopLogo = typeof parsedShop?.logo === 'string' ? parsedShop.logo : null;
+                    if (!shopLogo) {
+                        shopLogo = typeof parsedShop?.logo === 'string' ? parsedShop.logo : null;
+                    }
                     enrichedPayload = {
                         ...payload,
                         shopName: payload?.shopName || parsedShop?.shopName || undefined,
@@ -7063,6 +7103,8 @@ createSecureIpcHandler(
                             config.includeReviewLink !== false && !payload?.reviewUrl && typeof parsedShop?.reviewUrl === 'string' && parsedShop.reviewUrl.trim()
                                 ? parsedShop.reviewUrl.trim()
                                 : payload?.reviewUrl,
+                        website:
+                            payload?.website || (typeof parsedShop?.website === 'string' && parsedShop.website.trim() ? parsedShop.website.trim() : undefined),
                     };
                 }
             } catch {
@@ -7074,8 +7116,7 @@ createSecureIpcHandler(
                     const saleRecord: any = await prisma.sale.findUnique({
                         where: { id: String(enrichedPayload.saleId) },
                         include: {
-                            customer: { select: { gstin: true } },
-                            user: { select: { fullName: true } },
+                            user: { select: { name: true } },
                             items: {
                                 include: {
                                     variant: { include: { product: { select: { hsn: true, taxRate: true } } } },
@@ -7084,6 +7125,14 @@ createSecureIpcHandler(
                         },
                     });
                     if (saleRecord) {
+                        let customerGstin: string | undefined = enrichedPayload.customerGstin || undefined;
+                        if (!customerGstin && saleRecord.customerPhone) {
+                            const custRecord = await prisma.customer.findUnique({
+                                where: { phone: String(saleRecord.customerPhone) },
+                                select: { gstin: true },
+                            });
+                            customerGstin = custRecord?.gstin || undefined;
+                        }
                         const dbItems = Array.isArray(saleRecord.items) ? saleRecord.items : [];
                         const mergedItems = Array.isArray(enrichedPayload.items)
                             ? enrichedPayload.items.map((it: any, i: number) => {
@@ -7105,8 +7154,8 @@ createSecureIpcHandler(
                             taxableAmount:
                                 enrichedPayload.taxableAmount ??
                                 Number(((saleRecord.grandTotal || 0) - (saleRecord.taxAmount || 0)).toFixed(2)),
-                            customerGstin: enrichedPayload.customerGstin || saleRecord.customer?.gstin || undefined,
-                            cashierName: enrichedPayload.cashierName || saleRecord.user?.fullName || undefined,
+                            customerGstin,
+                            cashierName: enrichedPayload.cashierName || saleRecord.user?.name || undefined,
                         };
                     }
                 } catch {
