@@ -315,7 +315,9 @@ exports.Prisma.AuditLogScalarFieldEnum = {
   action: 'action',
   details: 'details',
   userId: 'userId',
-  createdAt: 'createdAt'
+  createdAt: 'createdAt',
+  isSynced: 'isSynced',
+  lastSyncedAt: 'lastSyncedAt'
 };
 
 exports.Prisma.InventoryMovementScalarFieldEnum = {

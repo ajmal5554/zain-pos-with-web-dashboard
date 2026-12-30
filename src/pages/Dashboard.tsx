@@ -30,6 +30,7 @@ import {
 } from 'recharts';
 import { startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, format as formatDate } from 'date-fns';
 import { getStoredPaymentMethods, saveStoredPaymentMethods } from '../lib/paymentMethods';
+import { usePersistedState, useRestoreScroll } from '../lib/pageState';
 
 type FilterPeriod = 'today' | 'week' | 'month' | 'year' | 'all';
 type DashboardStat = {
@@ -63,10 +64,11 @@ export const Dashboard: React.FC = () => {
     const [lowStockItems, setLowStockItems] = useState<any[]>([]);
     const [topProducts, setTopProducts] = useState<any[]>([]);
     const [chartData, setChartData] = useState<any[]>([]);
-    const [filterPeriod, setFilterPeriod] = useState<FilterPeriod>('today');
-    const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
-    const [selectedDate, setSelectedDate] = useState(formatDateInputValue(new Date()));
+    const [filterPeriod, setFilterPeriod] = usePersistedState<FilterPeriod>('dashboard', 'filterPeriod', 'today');
+    const [selectedYear, setSelectedYear] = usePersistedState('dashboard', 'selectedYear', () => new Date().getFullYear());
+    const [selectedDate, setSelectedDate] = usePersistedState('dashboard', 'selectedDate', () => formatDateInputValue(new Date()));
     const [paymentMethods, setPaymentMethods] = useState<Record<string, boolean>>(getStoredPaymentMethods);
+    useRestoreScroll(!loading);
     const [managerBrief, setManagerBrief] = useState<{
         headlineBrief: string;
         topActions: Array<{ id: string; title: string; impactLabel: string }>;

@@ -266,6 +266,53 @@ export async function saveProduct(prisma: any, input: SaveProductInput, user: an
                 formatVariantDescription(name, { ...attributes, size, color }), metadata, now);
         }
         await tx.$executeRawUnsafe('INSERT INTO "CatalogueSaveRequest" ("requestId", "userId", "payloadHash", "productId") VALUES (?, ?, ?, ?)', input.requestId, user.id, payloadHash, id);
+        const savedProd = await tx.product?.findUnique?.({
+            where: { id },
+            include: {
+                category: { select: { name: true } },
+                variants: { select: { id: true, size: true, color: true, sellingPrice: true, mrp: true, isActive: true } },
+            },
+        });
+        const isCreate = !input.id;
+        const variantPrices = (savedProd?.variants || input.variants || [])
+            .map((vr: any) => Number(vr.sellingPrice))
+            .filter((n: number) => Number.isFinite(n));
+        const variantMrps = (savedProd?.variants || input.variants || [])
+            .map((vr: any) => Number(vr.mrp))
+            .filter((n: number) => Number.isFinite(n));
+        const prodName = savedProd?.name || normalizeText(input.name) || 'Product';
+        const variantCount = savedProd?.variants?.length ?? (Array.isArray(input.variants) ? input.variants.length : 0);
+        if (tx?.auditLog?.create) {
+            const action = isCreate ? 'PRODUCT_CREATE' : 'PRODUCT_UPDATE';
+            await tx.auditLog.create({
+                data: {
+                    action,
+                    userId: user.id,
+                    createdAt: now,
+                    details: JSON.stringify({
+                        version: 2,
+                        type: action,
+                        category: 'inventory',
+                        summary: `${isCreate ? 'Created' : 'Updated'} product "${prodName}" (${variantCount} variants)`,
+                        entity: { kind: 'Product', id, label: prodName },
+                        metrics: {
+                            variantCount,
+                            minSellingPrice: variantPrices.length ? Math.min(...variantPrices) : undefined,
+                            maxSellingPrice: variantPrices.length ? Math.max(...variantPrices) : undefined,
+                            minMrp: variantMrps.length ? Math.min(...variantMrps) : undefined,
+                            maxMrp: variantMrps.length ? Math.max(...variantMrps) : undefined,
+                        },
+                        metadata: {
+                            categoryId: input.categoryId,
+                            categoryName: savedProd?.category?.name || null,
+                            hsn: savedProd?.hsn ?? input.hsn ?? null,
+                            taxRate: savedProd?.taxRate ?? input.taxRate ?? null,
+                            catalogueType: input.catalogueType || null,
+                        },
+                    }),
+                },
+            });
+        }
         return id;
     }, { timeout: 15000 });
     return getProduct(prisma, productId, user);

@@ -27,6 +27,7 @@ import { Modal } from '../ui/Modal';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { showToast } from '../ui/Toast';
 import { useAuthStore } from '../../store/authStore';
+import { usePersistedState } from '../../lib/pageState';
 import { toShopDateTimeLocal, fromShopDateTimeLocal } from '../../lib/stockDraftDateTime';
 import {
     stockDraftService,
@@ -93,10 +94,10 @@ export const CountDraftsView: React.FC<CountDraftsViewProps> = ({ canManageProdu
 
     // Draft list states
     const [drafts, setDrafts] = useState<StockDraftSummary[]>([]);
-    const [statusFilter, setStatusFilter] = useState<'ALL' | 'DRAFT' | 'CANCELLED' | 'POSTED'>('ALL');
-    const [searchQuery, setSearchQuery] = useState('');
-    const [debouncedSearch, setDebouncedSearch] = useState('');
-    const [currentPage, setCurrentPage] = useState(1);
+    const [statusFilter, setStatusFilter] = usePersistedState<'ALL' | 'DRAFT' | 'CANCELLED' | 'POSTED'>('count-drafts', 'statusFilter', 'ALL');
+    const [searchQuery, setSearchQuery] = usePersistedState('count-drafts', 'searchQuery', '');
+    const [debouncedSearch, setDebouncedSearch] = useState(() => searchQuery);
+    const [currentPage, setCurrentPage] = usePersistedState('count-drafts', 'currentPage', 1);
     const [totalPages, setTotalPages] = useState(1);
     const [totalMatching, setTotalMatching] = useState(0);
     const [stats, setStats] = useState({ totalDrafts: 0, activeDraftCount: 0, cancelledDraftCount: 0 });

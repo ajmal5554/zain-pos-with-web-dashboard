@@ -12,7 +12,8 @@ export const DEFAULT_LABEL_LAYOUT: LabelBlock[] = [
     { id: '4', type: 'product_code', styles: { align: 'left', fontSize: 8, bold: false, marginBottom: 0 }, visible: true },
     { id: '5', type: 'price', styles: { align: 'left', fontSize: 12, bold: true, marginBottom: 0 }, visible: true },
 ];
-export const DEFAULT_STICKER_CONFIG = { width: 32, height: 18, perRow: 2, gapX: 2, gapY: 1, marginLeft: 2, marginTop: 0, contentScale: 75, rowDelayMs: 1200 };
+export type LabelPrintMode = 'single_job' | 'row_by_row';
+export const DEFAULT_STICKER_CONFIG = { width: 32, height: 18, perRow: 2, gapX: 2, gapY: 1, marginLeft: 2, marginTop: 0, contentScale: 75, rowDelayMs: 1200, printMode: 'single_job' as LabelPrintMode };
 export type StickerConfig = typeof DEFAULT_STICKER_CONFIG;
 export interface SaveLabelTemplateInput { blocks: LabelBlock[]; config: StickerConfig; expectedLayout: string | null; expectedConfig: string | null }
 const types = new Set(DEFAULT_LABEL_LAYOUT.map(block => block.type).concat(['text', 'meta_row', 'divider', 'spacer']));
@@ -39,6 +40,7 @@ export function validateStickerConfig(value: unknown): StickerConfig {
         if (typeof config[key] !== 'number' || !Number.isFinite(config[key]) || config[key] < min || config[key] > max) throw new Error(`Invalid printer calibration: ${key}.`);
     }
     if (!Number.isInteger(config.perRow)) throw new Error('Labels per row must be a whole number.');
+    if (config.printMode !== 'single_job' && config.printMode !== 'row_by_row') throw new Error('Invalid printer calibration: printMode.');
     return config;
 }
 /** Repairs only the recognizable old default; custom text and layouts stay intact. */

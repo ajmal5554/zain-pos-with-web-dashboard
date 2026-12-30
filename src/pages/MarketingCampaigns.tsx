@@ -36,6 +36,7 @@ import { stitchColorGridCollage, dataUrlToJpegFile, type StitchedCollageResult }
 import { messagingService } from '../services/messaging.service';
 import { useWhatsAppInboxStore } from '../store/whatsappInboxStore';
 import { db } from '../lib/db';
+import { usePersistedState, useRestoreScroll } from '../lib/pageState';
 import {
     isSaleCustomerDismissed,
     normalizeCustomerPhoneToken,
@@ -66,9 +67,19 @@ const DEFAULT_CAROUSEL_SLOTS: ColorPhotoSlot[] = [
 
 export const MarketingCampaigns: React.FC = () => {
     const location = useLocation();
+    const campaignSearchParams = new URLSearchParams(location.search);
+    const campaignUrlTab = campaignSearchParams.get('tab');
+    const campaignUrlFrom = campaignSearchParams.get('from');
+    const hasCampaignTabOverride = campaignUrlTab === 'inbox' || campaignUrlFrom === 'manager';
     // Tab Navigation
-    const [activeTab, setActiveTab] = useState<'BROADCAST' | 'SOCIAL' | 'INBOX' | 'HISTORY'>(() =>
-        new URLSearchParams(location.search).get('tab') === 'inbox' ? 'INBOX' : 'SOCIAL'
+    const [activeTab, setActiveTab] = usePersistedState<'BROADCAST' | 'SOCIAL' | 'INBOX' | 'HISTORY'>(
+        'campaigns',
+        'activeTab',
+        'SOCIAL',
+        {
+            hasOverride: hasCampaignTabOverride,
+            overrideValue: campaignUrlTab === 'inbox' ? 'INBOX' : 'BROADCAST',
+        }
     );
     const unreadInboxCount = useWhatsAppInboxStore((s) => s.unreadCount);
 
@@ -106,19 +117,20 @@ export const MarketingCampaigns: React.FC = () => {
     // Customer & Audience State
     const [customers, setCustomers] = useState<CampaignRecipient[]>([]);
     const [loadingCustomers, setLoadingCustomers] = useState(true);
-    const [searchQuery, setSearchQuery] = useState('');
+    const [searchQuery, setSearchQuery] = usePersistedState('campaigns', 'searchQuery', '');
     const [selectedCustomerIds, setSelectedCustomerIds] = useState<Set<string>>(new Set());
-    const [activeSegment, setActiveSegment] = useState<'ALL' | 'RECENT' | 'VIP' | 'INACTIVE'>('ALL');
+    const [activeSegment, setActiveSegment] = usePersistedState<'ALL' | 'RECENT' | 'VIP' | 'INACTIVE'>('campaigns', 'activeSegment', 'ALL');
 
     // Campaign Builder State
-    const [campaignName, setCampaignName] = useState('New Stock Drop - Linen Collection');
-    const [mediaMode, setMediaMode] = useState<CampaignMediaMode>('SINGLE');
-    const [variables, setVariables] = useState<TemplateVariableValues>({
+    const [campaignName, setCampaignName] = usePersistedState('campaigns', 'campaignName', 'New Stock Drop - Linen Collection');
+    const [mediaMode, setMediaMode] = usePersistedState<CampaignMediaMode>('campaigns', 'mediaMode', 'SINGLE');
+    const [variables, setVariables] = usePersistedState<TemplateVariableValues>('campaigns', 'variables', {
         collectionName: 'Pure Linen Casual Shirts',
         details: 'Pure breathable linen in 6 premium colors',
         sizes: 'M, L, XL, XXL',
         startingPrice: '1,299',
     });
+    useRestoreScroll(!loadingCustomers);
 
     // Image & Carousel Media State
     const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);

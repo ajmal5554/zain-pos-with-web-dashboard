@@ -1,6 +1,7 @@
 import * as crypto from 'node:crypto';
 import {EXPENSE_CATEGORIES} from '../src/types/expenses';
 import type {ExpenseInput,ExpenseAction,ExpenseQuery,ExpenseRecord} from '../src/types/expenses';
+import { writeAuditLog } from './audit.helper';
 
 const sources=['CASH_DRAWER','UPI','BANK','PERSONAL_CASH'];
 const statuses=['ALL','ACTIVE','REVIEW','EXCLUDED','VOIDED'];
@@ -83,7 +84,18 @@ export async function createExpense(db:any,input:ExpenseInput,user:any){
             await tx.$executeRawUnsafe('INSERT INTO CashDrawerTx (id,registerId,type,category,amount,note,createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)',drawerTxId,drawer.id,'CASH_OUT','BUSINESS_EXPENSE',amount/100,`${EXPENSE_CATEGORIES[expenseCategory as keyof typeof EXPENSE_CATEGORIES]} · ${note}`,now);
         }
         await tx.$executeRawUnsafe('INSERT INTO ShopExpense VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, 1, ?, ?, ?)',id,expenseDate,expenseCategory,amount,note,source,drawerTxId,'ACTIVE',user.id,now,now);
-        const after=await get(tx,id);await audit(tx,id,'CREATE','Expense recorded',null,after,user,now);const result={id};await record(tx,operationId,hash,user,result);return result;
+        const after=await get(tx,id);await audit(tx,id,'CREATE','Expense recorded',null,after,user,now);
+        const categoryLabel=EXPENSE_CATEGORIES[expenseCategory as keyof typeof EXPENSE_CATEGORIES]||expenseCategory;
+        const amountRs=Math.round(amount)/100;
+        await writeAuditLog(tx,{
+            action:'EXPENSE_CREATE',
+            userId:user.id,
+            summary:`Recorded ${categoryLabel} expense ₹${amountRs.toLocaleString('en-IN',{maximumFractionDigits:2})} via ${source}`,
+            entity:{kind:'Expense',id,label:categoryLabel},
+            metrics:{amount:amountRs,expenseDate,source,category:expenseCategory},
+            after:{id,expenseDate,category:expenseCategory,amount:amountRs,source,note,status:'ACTIVE'},
+        });
+        const result={id};await record(tx,operationId,hash,user,result);return result;
     });
 }
 export async function actOnExpense(db:any,input:ExpenseAction,user:any){
@@ -111,7 +123,24 @@ export async function actOnExpense(db:any,input:ExpenseAction,user:any){
         }
         const status=input.action==='CLASSIFY'?'ACTIVE':input.action==='EXCLUDE'?'EXCLUDED':'VOIDED';
         await tx.$executeRawUnsafe('UPDATE ShopExpense SET category=?,status=?,revision=revision+1,reversalDrawerTxId=?,updatedAt=? WHERE id=?',newCategory??before.category,status,reversalId,now,realId);
-        const after=await get(tx,realId);await audit(tx,realId,input.action,reason,before,after,user,now);const result={id:realId};await record(tx,operationId,hash,user,result);return result;
+        const after=await get(tx,realId);await audit(tx,realId,input.action,reason,before,after,user,now);
+        const auditAction=input.action==='CLASSIFY'?'EXPENSE_CLASSIFY':input.action==='EXCLUDE'?'EXPENSE_EXCLUDE':'EXPENSE_VOID';
+        const amountRs=Number(after?.amountPaise??before?.amountPaise??0)/100;
+        const expenseCat=after?.category??before?.category??'';
+        const catLabel=EXPENSE_CATEGORIES[expenseCat as keyof typeof EXPENSE_CATEGORIES]||expenseCat;
+        const verb=input.action==='CLASSIFY'?'Reclassified':input.action==='EXCLUDE'?'Excluded':'Voided';
+        await writeAuditLog(tx,{
+            action:auditAction,
+            userId:user.id,
+            summary:`${verb} ${catLabel} expense (₹${amountRs.toLocaleString('en-IN',{maximumFractionDigits:2})}) — ${reason}`,
+            entity:{kind:'Expense',id:realId,label:catLabel},
+            metrics:{amount:amountRs,expenseDate:after?.expenseDate??before?.expenseDate,source:after?.paymentSource??before?.paymentSource,category:expenseCat},
+            before:{category:before?.category,status:before?.status,amount:amountRs},
+            after:{category:after?.category,status:after?.status,amount:amountRs},
+            reason,
+            metadata:{note:after?.note??before?.note,source:after?.paymentSource??before?.paymentSource,expenseDate:after?.expenseDate??before?.expenseDate,reversalDrawerTxId:reversalId},
+        });
+        const result={id:realId};await record(tx,operationId,hash,user,result);return result;
     });
 }
 export async function expenseDetail(db:any,input:any,user:any){

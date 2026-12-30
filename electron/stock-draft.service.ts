@@ -1025,6 +1025,25 @@ export async function saveDraft(prisma: any, input: SaveDraftInput, user: any) {
             totalLines: processedLines.length,
         };
 
+        if (tx?.auditLog?.create) {
+            await tx.auditLog.create({
+                data: {
+                    action: 'STOCK_DRAFT_SAVE',
+                    userId: user.id,
+                    createdAt: now,
+                    details: JSON.stringify({
+                        version: 2,
+                        type: 'STOCK_DRAFT_SAVE',
+                        category: 'inventory',
+                        summary: `Saved stock draft "${batchDescription}" (${processedLines.length} lines, rev ${nextRevision})`,
+                        entity: { kind: 'StockDraft', id: input.draftId, label: batchDescription },
+                        metrics: { lineCount: processedLines.length, revision: nextRevision, operationKind: draft.operationKind },
+                        metadata: { sourceReference, observedAt: observedAt ? observedAt.toISOString() : null },
+                    }),
+                },
+            });
+        }
+
         // Record operation replay record
         await tx.$executeRawUnsafe(`
             INSERT INTO "StockDraftOperation" ("operationId", "draftId", "action", "payloadHash", "resultJson", "createdAt")

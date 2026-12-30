@@ -447,12 +447,23 @@ export const LabelDesigner: React.FC = () => {
                     <div className="space-y-4">
                         <div className="rounded-lg border border-gray-200 dark:border-gray-700 p-4">
                             <h5 className="text-xs font-black uppercase tracking-widest text-gray-400 mb-3">Label Setup</h5>
-                            <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-5 gap-4">
+                            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
                                 <Input label="Width (mm)" type="number" placeholder="32" value={Number.isNaN(stickConfig.width) ? '' : stickConfig.width} onChange={e => setStickConfig({ ...stickConfig, width: e.target.value === '' ? NaN : Number(e.target.value) })} onBlur={() => { if (Number.isNaN(stickConfig.width)) setStickConfig({ ...stickConfig, width: 32 }); }} />
                                 <Input label="Height (mm)" type="number" placeholder="18" value={Number.isNaN(stickConfig.height) ? '' : stickConfig.height} onChange={e => setStickConfig({ ...stickConfig, height: e.target.value === '' ? NaN : Number(e.target.value) })} onBlur={() => { if (Number.isNaN(stickConfig.height)) setStickConfig({ ...stickConfig, height: 18 }); }} />
                                 <Input label="Per Row" type="number" placeholder="2" value={Number.isNaN(stickConfig.perRow) ? '' : stickConfig.perRow} onChange={e => setStickConfig({ ...stickConfig, perRow: e.target.value === '' ? NaN : Number(e.target.value) })} onBlur={() => { if (Number.isNaN(stickConfig.perRow)) setStickConfig({ ...stickConfig, perRow: 2 }); }} />
                                 <Input label="Zoom (%)" type="number" placeholder="100" value={Number.isNaN(stickConfig.contentScale) ? '' : stickConfig.contentScale} onChange={e => setStickConfig({ ...stickConfig, contentScale: e.target.value === '' ? NaN : Number(e.target.value) })} onBlur={() => { if (Number.isNaN(stickConfig.contentScale)) setStickConfig({ ...stickConfig, contentScale: 100 }); }} />
-                                <Input label="Row Delay (ms)" type="number" placeholder="1200" value={Number.isNaN((stickConfig as any).rowDelayMs) ? '' : ((stickConfig as any).rowDelayMs ?? 1200)} onChange={e => setStickConfig({ ...stickConfig, rowDelayMs: e.target.value === '' ? NaN : Number(e.target.value) })} onBlur={() => { if (Number.isNaN((stickConfig as any).rowDelayMs)) setStickConfig({ ...stickConfig, rowDelayMs: 1200 }); }} />
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Batch Mode</label>
+                                    <select
+                                        value={(stickConfig as any).printMode === 'row_by_row' ? 'row_by_row' : 'single_job'}
+                                        onChange={e => setStickConfig({ ...stickConfig, printMode: e.target.value === 'row_by_row' ? 'row_by_row' : 'single_job' })}
+                                        className="w-full h-10 px-3 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                                    >
+                                        <option value="single_job">Single Job (Continuous)</option>
+                                        <option value="row_by_row">Row-by-Row (Paced)</option>
+                                    </select>
+                                </div>
+                                <Input label="Row Delay (ms)" type="number" disabled={(stickConfig as any).printMode !== 'row_by_row'} placeholder="1200" value={Number.isNaN((stickConfig as any).rowDelayMs) ? '' : ((stickConfig as any).rowDelayMs ?? 1200)} onChange={e => setStickConfig({ ...stickConfig, rowDelayMs: e.target.value === '' ? NaN : Number(e.target.value) })} onBlur={() => { if (Number.isNaN((stickConfig as any).rowDelayMs)) setStickConfig({ ...stickConfig, rowDelayMs: 1200 }); }} />
                             </div>
                         </div>
 
@@ -464,7 +475,11 @@ export const LabelDesigner: React.FC = () => {
                                 <Input label="Margin L" type="number" placeholder="0" value={Number.isNaN(stickConfig.marginLeft) ? '' : stickConfig.marginLeft} onChange={e => setStickConfig({ ...stickConfig, marginLeft: e.target.value === '' ? NaN : Number(e.target.value) })} onBlur={() => { if (Number.isNaN(stickConfig.marginLeft)) setStickConfig({ ...stickConfig, marginLeft: 0 }); }} />
                                 <Input label="Margin T" type="number" placeholder="0" value={Number.isNaN(stickConfig.marginTop) ? '' : stickConfig.marginTop} onChange={e => setStickConfig({ ...stickConfig, marginTop: e.target.value === '' ? NaN : Number(e.target.value) })} onBlur={() => { if (Number.isNaN(stickConfig.marginTop)) setStickConfig({ ...stickConfig, marginTop: 0 }); }} />
                             </div>
-                            <p className="text-xs text-gray-500 mt-2">Printing sends one row at a time. Physical vertical label gaps and feed are controlled by the printer driver; preview row gap only spaces the on-screen rows.</p>
+                            <p className="text-xs text-gray-500 mt-2">
+                                {(stickConfig as any).printMode === 'row_by_row'
+                                    ? 'Row-by-Row sends one print job per row with Row Delay pacing. Physical vertical label gaps and feed are controlled by the printer driver.'
+                                    : 'Single Job (Continuous) sends all rows together in one print job so thermal printers flow continuously without retracting between rows.'}
+                            </p>
                         </div>
                     </div>
                 </div>

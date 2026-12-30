@@ -8,6 +8,7 @@ import { showToast } from '../ui/Toast';
 import { useAuthStore } from '../../store/authStore';
 import { excelAuditService } from '../../services/excel-audit.service';
 import type { ExcelAuditListResult, ExcelAuditPreview, ExcelAuditRow, ExcelAuditStatus } from '../../types/excelAudit';
+import { usePersistedState } from '../../lib/pageState';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_STYLE_ROWS = 100;
@@ -88,9 +89,9 @@ const ExcelAuditData: React.FC<ExcelAuditViewProps> = ({ onPrepareSelection, onO
     const canPrepare = Boolean(onPrepareSelection && user && (user.role === 'ADMIN' || user.permManageProducts));
     const [status, setStatus] = useState<ExcelAuditStatus | null>(null);
     const [loaded, setLoaded] = useState<LoadedAudit | null>(null);
-    const [search, setSearch] = useState('');
-    const [debouncedSearch, setDebouncedSearch] = useState('');
-    const [page, setPage] = useState(1);
+    const [search, setSearch] = usePersistedState('excel-audit', 'search', '');
+    const [debouncedSearch, setDebouncedSearch] = useState(() => search);
+    const [page, setPage] = usePersistedState('excel-audit', 'page', 1);
     const [loading, setLoading] = useState(true);
     const [listError, setListError] = useState<string | null>(null);
     const [selectedFile, setSelectedFile] = useState<File | null>(null);

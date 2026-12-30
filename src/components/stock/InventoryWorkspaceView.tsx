@@ -6,6 +6,7 @@ import { Input } from '../ui/Input';
 import { useAuthStore } from '../../store/authStore';
 import { inventoryWorkspaceService } from '../../services/inventory-workspace.service';
 import type { InventoryGroup, InventoryGroupBy, InventoryQuery, InventoryScope, InventoryVariant, InventoryWorkspaceResponse } from '../../types/inventoryWorkspace';
+import { usePersistedState, useRestoreScroll } from '../../lib/pageState';
 
 export interface InventoryWorkspaceViewProps {
     scope: InventoryScope;
@@ -56,14 +57,16 @@ const FilterSelect: React.FC<{ label: string; value: string; options: Array<{ va
 const InventoryWorkspaceData: React.FC<InventoryWorkspaceViewProps> = ({ scope, onOpenAudit, onViewMovements, onEditProduct, onAdjustStock, children }) => {
     const { user } = useAuthStore();
     const canEditProducts = Boolean(user && (user.role === 'ADMIN' || user.permManageProducts));
-    const [groupBy, setGroupBy] = useState<InventoryGroupBy>('STYLE');
-    const [search, setSearch] = useState('');
-    const [debouncedSearch, setDebouncedSearch] = useState('');
-    const [filters, setFilters] = useState<Filters>({ ...initialFilters });
-    const [advancedOpen, setAdvancedOpen] = useState(false);
-    const [page, setPage] = useState(1);
+    const stateKey = `inventory-workspace:${scope}`;
+    const [groupBy, setGroupBy] = usePersistedState<InventoryGroupBy>(stateKey, 'groupBy', 'STYLE');
+    const [search, setSearch] = usePersistedState(stateKey, 'search', '');
+    const [debouncedSearch, setDebouncedSearch] = useState(() => search);
+    const [filters, setFilters] = usePersistedState<Filters>(stateKey, 'filters', () => ({ ...initialFilters }));
+    const [advancedOpen, setAdvancedOpen] = usePersistedState(stateKey, 'advancedOpen', false);
+    const [page, setPage] = usePersistedState(stateKey, 'page', 1);
     const [data, setData] = useState<InventoryWorkspaceResponse | null>(null);
     const [loading, setLoading] = useState(true);
+    useRestoreScroll(!loading && Boolean(data));
     const [error, setError] = useState<string | null>(null);
     const mounted = useRef(true);
     const actorKey = useRef(sessionKey());

@@ -40,6 +40,9 @@ class CloudSyncService {
         percentage: number;
         message: string;
         error?: string;
+        cancelled?: boolean;
+        completed?: boolean;
+        updatedAt?: string;
     } = { running: false, total: 0, synced: 0, percentage: 0, message: '' };
 
     private withRealtimeLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -678,7 +681,12 @@ class CloudSyncService {
                 console.warn('Cash drawer sync skipped:', err?.message || err)
             );
 
-            // 8. Push fresh Store Manager Snapshot & Retail Operations (after directives + product/sales deltas)
+            // 8. Delta Sync: Unsynced Audit Logs
+            await this.syncAuditDelta().catch((err: any) =>
+                console.warn('Audit log sync skipped:', err?.message || err)
+            );
+
+            // 9. Push fresh Store Manager Snapshot & Retail Operations (after directives + product/sales deltas)
             await this.pushManagerSnapshotAndOperations().catch((err: any) =>
                 console.warn('AI Manager snapshot sync skipped:', err?.message || err)
             );
@@ -924,15 +932,84 @@ class CloudSyncService {
     }
 
     async syncAuditLogs(logs: any[]) {
-        if (!this.apiUrl) return;
+        if (!this.apiUrl || !Array.isArray(logs) || logs.length === 0) {
+            return { success: true, count: 0 };
+        }
+        if (this.uploadBlocked) {
+            return { success: false, blocked: true, error: this.uploadBlockReason || 'Cloud uploads disabled in dev/demo mode.' };
+        }
         try {
-            await axios.post(`${this.apiUrl}/api/sync/audit`, { logs }, {
-                headers: this.getSyncHeaders()
+            await this.postWithRetry(`${this.apiUrl}/api/sync/audit`, { logs }, {
+                headers: this.getSyncHeaders(),
+                timeout: 15000
             });
-            return { success: true };
+            const syncedIds = logs.map((l: any) => l?.id).filter(Boolean);
+            if (syncedIds.length > 0 && prisma?.auditLog && typeof prisma.auditLog.updateMany === 'function') {
+                await prisma.auditLog.updateMany({
+                    where: { id: { in: syncedIds } },
+                    data: { isSynced: true, lastSyncedAt: new Date() }
+                }).catch(() => {});
+            }
+            return { success: true, count: syncedIds.length };
         } catch (error: any) {
             return { success: false, error: error.message };
         }
+    }
+
+    async syncAuditDelta(batchSize = 250): Promise<number> {
+        if (!this.apiUrl || !prisma || this.uploadBlocked) return 0;
+        if (!prisma?.auditLog || typeof prisma.auditLog.findMany !== 'function') return 0;
+
+        let totalSynced = 0;
+        let cursor: { at: Date; id: string } | null = null;
+
+        while (true) {
+            const cursorWhere: any = cursor
+                ? {
+                    OR: [
+                        { createdAt: { gt: cursor.at } },
+                        { AND: [{ createdAt: cursor.at }, { id: { gt: cursor.id } }] }
+                    ]
+                }
+                : {};
+
+            const logs = await prisma.auditLog.findMany({
+                where: {
+                    isSynced: false,
+                    ...cursorWhere
+                },
+                include: {
+                    user: {
+                        select: {
+                            id: true,
+                            username: true,
+                            name: true,
+                            role: true,
+                            isActive: true
+                        }
+                    }
+                },
+                orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+                take: batchSize
+            });
+
+            if (!logs || logs.length === 0) break;
+
+            const result = await this.syncAuditLogs(logs);
+            if (!result?.success) {
+                throw new Error(result?.error || 'Audit delta sync failed');
+            }
+
+            const last = logs[logs.length - 1];
+            cursor = {
+                at: last.createdAt instanceof Date ? last.createdAt : new Date(last.createdAt),
+                id: last.id
+            };
+            totalSynced += logs.length;
+            if (logs.length < batchSize) break;
+        }
+
+        return totalSynced;
     }
 
     private async pushUnsyncedProducts(knownCloudStatus?: any) {
@@ -1346,7 +1423,16 @@ class CloudSyncService {
     }
 
     // Initial Bulk Sync - Upload all historical unsynced data safely with resume, timeouts & cursor paging
-    async bulkSyncAll(onProgress?: (progress: { total: number; synced: number; percentage: number; message: string }) => void) {
+    async bulkSyncAll(onProgress?: (progress: {
+        total: number;
+        synced: number;
+        percentage: number;
+        message: string;
+        running?: boolean;
+        error?: string;
+        cancelled?: boolean;
+        completed?: boolean;
+    }) => void) {
         if (!this.apiUrl || !prisma) {
             throw new Error('Sync not configured');
         }
@@ -1372,15 +1458,32 @@ class CloudSyncService {
         this.bulkSyncStatus = { running: true, total: 0, synced: 0, percentage: 0, message: 'Checking cloud sync status...' };
         console.log('🚀 Starting initial bulk sync...');
 
-        const emitState = (total: number, synced: number, message: string, percentageOverride?: number) => {
+        const emitState = (
+            total: number,
+            synced: number,
+            message: string,
+            percentageOverride?: number,
+            extra: { running?: boolean; error?: string; cancelled?: boolean; completed?: boolean } = {}
+        ) => {
             const percentage =
                 percentageOverride !== undefined
                     ? percentageOverride
                     : (total > 0 ? Math.min(100, Math.round((synced / total) * 100)) : 0);
-            this.bulkSyncProgress = { total, synced, percentage };
-            this.bulkSyncStatus = { running: true, total, synced, percentage, message };
+            const running = extra.running ?? true;
+            this.bulkSyncProgress = running ? { total, synced, percentage } : null;
+            this.bulkSyncStatus = {
+                running,
+                total,
+                synced,
+                percentage,
+                message,
+                ...(extra.error ? { error: extra.error } : {}),
+                ...(extra.cancelled ? { cancelled: true } : {}),
+                ...(extra.completed ? { completed: true } : {}),
+                updatedAt: new Date().toISOString(),
+            };
             if (onProgress) {
-                onProgress({ ...this.bulkSyncProgress, message });
+                onProgress({ total, synced, percentage, message, ...extra, running });
             }
         };
 
@@ -1495,7 +1598,7 @@ class CloudSyncService {
             });
 
             if (totalRecords === 0) {
-                this.bulkSyncStatus = { running: false, total: 0, synced: 0, percentage: 100, message: 'All data already synced' };
+                emitState(0, 0, 'All data already synced', 100, { running: false, completed: true });
                 return { success: true, message: 'All data already synced' };
             }
 
@@ -1720,7 +1823,7 @@ class CloudSyncService {
 
             if (this.bulkSyncCancelled) {
                 const cancelMsg = `Bulk sync paused at ${syncedRecords}/${totalRecords} records. Progress is saved — click Start Initial Sync to resume.`;
-                this.bulkSyncStatus = { running: false, total: totalRecords, synced: syncedRecords, percentage: Math.round((syncedRecords / totalRecords) * 100), message: cancelMsg };
+                emitState(totalRecords, syncedRecords, cancelMsg, undefined, { running: false, cancelled: true });
                 return { success: false, cancelled: true, error: cancelMsg, syncedRecords };
             }
 
@@ -1738,19 +1841,17 @@ class CloudSyncService {
                 console.warn('Bulk cash drawer sync skipped:', err?.message || err)
             );
 
+            await this.syncAuditDelta(250).catch((err: any) =>
+                console.warn('Bulk audit log sync skipped:', err?.message || err)
+            );
+
             const finalMsg = cataloguePending > 0
                 ? 'Sales sync complete; catalogue update pending.'
                 : failedSalesCount > 0
                     ? `Bulk sync finished with ${failedSalesCount} failed sale(s).`
                     : 'Bulk sync complete!';
-            updateProgress(finalMsg);
-            this.bulkSyncStatus = {
-                running: false,
-                total: totalRecords,
-                synced: syncedRecords,
-                percentage: totalRecords > 0 ? Math.min(100, Math.round((syncedRecords / totalRecords) * 100)) : 100,
-                message: finalMsg
-            };
+            const finalPct = totalRecords > 0 ? Math.min(100, Math.round((syncedRecords / totalRecords) * 100)) : 100;
+            emitState(totalRecords, syncedRecords, finalMsg, finalPct, { running: false, completed: true });
 
             console.log(`✅ Bulk sync completed! ${syncedRecords} records synced.`);
             return {
@@ -1766,14 +1867,14 @@ class CloudSyncService {
 
         } catch (error: any) {
             console.error('Bulk sync failed:', error);
-            this.bulkSyncStatus = {
-                running: false,
-                total: this.bulkSyncStatus.total,
-                synced: this.bulkSyncStatus.synced,
-                percentage: this.bulkSyncStatus.percentage,
-                message: error?.message || 'Bulk sync failed',
-                error: error?.message || 'Bulk sync failed'
-            };
+            const errMsg = error?.message || 'Bulk sync failed';
+            emitState(
+                this.bulkSyncStatus.total,
+                this.bulkSyncStatus.synced,
+                errMsg,
+                this.bulkSyncStatus.percentage,
+                { running: false, error: errMsg }
+            );
             return { success: false, error: error.message };
         } finally {
             this.isBulkSyncing = false;

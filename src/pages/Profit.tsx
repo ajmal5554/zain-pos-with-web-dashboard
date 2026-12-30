@@ -27,6 +27,7 @@ import { useAuthStore } from '../store/authStore';
 import { formatIndianCurrency } from '../lib/format';
 import { showToast } from '../components/ui/Toast';
 import { Loading } from '../components/ui/Loading';
+import { usePersistedState, useRestoreScroll } from '../lib/pageState';
 import {
     format,
     startOfMonth,
@@ -68,14 +69,15 @@ export const Profit: React.FC = () => {
     const user = useAuthStore((s) => s.user);
     const allowed = user?.role === 'ADMIN' && user.isActive !== false;
 
-    const [from, setFrom] = useState(() => getTodayStr().slice(0, 7) + '-01');
-    const [to, setTo] = useState(() => getTodayStr());
+    const [from, setFrom] = usePersistedState('profit', 'from', () => getTodayStr().slice(0, 7) + '-01');
+    const [to, setTo] = usePersistedState('profit', 'to', () => getTodayStr());
     const [retry, setRetry] = useState(0);
     const [data, setData] = useState<Report | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
-    const [productSearch, setProductSearch] = useState('');
+    const [productSearch, setProductSearch] = usePersistedState('profit', 'productSearch', '');
     const [exporting, setExporting] = useState(false);
+    useRestoreScroll(!loading && Boolean(data));
 
     // Date presets calculation
     const datePresets = useMemo(() => {

@@ -304,21 +304,67 @@ function labelHarness(overrides = {}) {
 }
 
 test('Labels reject blank, fractional, nonpositive and excessive copy counts before printer access', async () => {
-    for (const quantity of ['', 0, -1, 1.5, 101, Infinity]) {
+    for (const quantity of ['', 0, -1, 1.5, 201, Infinity]) {
         const harness = labelHarness({ quantity });
         await harness.run();
         assert.equal(harness.jobs.length, 0);
         assert.equal(harness.reads(), 0);
-        assert.match(harness.notices[0][0], /whole number.*1 to 100/);
+        assert.match(harness.notices[0][0], /whole number.*1 to 200/);
     }
 });
 
-test('Labels restore the compact product name, preserve code strings, escape HTML and print exactly five copies', async () => {
+test('Labels allow up to 200 copies in a single continuous job and support global/mid-batch cancellation', async () => {
+    const storeEvents = [];
+    const storeState = {
+        cancelRequested: false,
+        startJob: job => storeEvents.push({ type: 'start', quantity: job.quantity, rowCount: job.rowCount }),
+        finishSpooling: () => storeEvents.push({ type: 'finishSpooling' }),
+        clearJob: () => storeEvents.push({ type: 'clearJob' }),
+        setRowDelayAbort: () => {},
+    };
+    const batch200 = labelHarness({ quantity: 200, useLabelPrintStore: { getState: () => storeState } });
+    await batch200.run();
+    assert.equal(batch200.jobs.length, 1);
+    assert.equal(batch200.jobs[0].options.pageCount, 100);
+    assert.equal(batch200.jobs[0].auditMeta.labelsInBatch, 200);
+    assert.equal((batch200.jobs[0].html.match(/class="sticker"/g) || []).length, 200);
+    assert.deepEqual(storeEvents, [{ type: 'start', quantity: 200, rowCount: 100 }, { type: 'finishSpooling' }]);
+
+    const finalized = [];
+    const cancelRef = { current: false };
+    const rowCancel = labelHarness({
+        quantity: 6,
+        cancelRequestedRef: cancelRef,
+        config: { width: 32, height: 18, perRow: 2, gapX: 2, marginLeft: 2, marginTop: 0, contentScale: 75, rowDelayMs: 300, printMode: 'row_by_row' },
+        window: {
+            electronAPI: {
+                print: {
+                    label: async data => {
+                        rowCancel.jobs.push(data);
+                        cancelRef.current = true;
+                        return { success: true };
+                    },
+                    finalizeLabelJob: async args => { finalized.push(args); return { success: true }; },
+                },
+            },
+        },
+    });
+    await rowCancel.run();
+    assert.equal(rowCancel.jobs.length, 1);
+    assert.equal(finalized.length, 1);
+    assert.match(finalized[0].abortedReason, /Cancelled/);
+    assert.match(rowCancel.notices[0][0], /cancelled/i);
+});
+
+test('Labels restore the compact product name, preserve code strings, escape HTML and print five copies in a single continuous job', async () => {
     const harness = labelHarness({ product: { ...variant.product, name: 'Shirt </title><script>bad()</script>' } });
     await harness.run();
-    assert.equal(harness.jobs.length, 3);
-    const html = harness.jobs.map(job => job.html).join('');
+    assert.equal(harness.jobs.length, 1);
+    const html = harness.jobs[0].html;
+    assert.equal((html.match(/class="label-page/g) || []).length, 3);
+    assert.equal((html.match(/class="sheet"/g) || []).length, 3);
     assert.equal((html.match(/class="sticker"/g) || []).length, 5);
+    assert.equal((html.match(/class="sticker blank"/g) || []).length, 1);
     assert.ok(html.includes('0012345'));
     assert.ok(html.includes('Shirt &lt;/title&gt;&lt;script&gt;bad()&lt;/script&gt;'));
     assert.equal(html.includes('Collar: Spread'), false);
@@ -326,10 +372,25 @@ test('Labels restore the compact product name, preserve code strings, escape HTM
     assert.equal(html.includes('white-space: normal; word-break: break-word'), false);
     assert.ok(html.includes('&lt;/title&gt;&lt;script&gt;'));
     assert.equal(html.includes('<script>bad()'), false);
+    assert.equal(harness.jobs[0].options.pageCount, 3);
+    assert.equal(harness.jobs[0].auditMeta.labelsInBatch, 5);
+    assert.equal(harness.jobs[0].auditMeta.rowCount, 1);
     assert.equal(harness.jobs[0].expectedUpdatedAt, 'catalogue-revision');
     assert.equal(harness.jobs[0].barcode, '0012345');
     assert.equal(harness.context.printing.current, false);
     assert.equal(variant.isPrepared, false);
+});
+
+test('Labels support optional row-by-row paced mode for five copies across three rows', async () => {
+    const harness = labelHarness({
+        config: { width: 32, height: 18, perRow: 2, gapX: 2, marginLeft: 2, marginTop: 0, contentScale: 75, rowDelayMs: 300, printMode: 'row_by_row' },
+    });
+    await harness.run();
+    assert.equal(harness.jobs.length, 3);
+    const html = harness.jobs.map(job => job.html).join('');
+    assert.equal((html.match(/class="sticker"/g) || []).length, 5);
+    assert.equal((html.match(/class="sticker blank"/g) || []).length, 1);
+    assert.deepEqual(harness.jobs.map(job => job.auditMeta.labelsInBatch), [2, 2, 1]);
 });
 
 test('Labels serialize repeated clicks and stop on a truthful printer failure', async () => {
@@ -422,13 +483,14 @@ test('POS consumes enriched variants, rejects prepared selection and snapshots s
 });
 
 test('POS scanning rejects prepared codes before adding an item and keeps leading-zero strings', async () => {
-    let item;
+    let item, focusTimers = [];
     const notices = [];
     const { run, context } = callback(posFile, 'handleBarcodeSubmit', {
         barcode: '0012345', items: [], user: { role: 'CASHIER', permAddItem: true },
         barcodeMap: new Map([['0012345', { ...variant, isPrepared: true }]]),
         showNotification: (...args) => notices.push(args), addItem: value => { item = value; },
-        setBarcode() {}, markAsChanged() {}, handleCheckout() {}, barcodeInputRef: { current: { focus() {} } },
+        setBarcode() {}, markAsChanged() {}, handleCheckout() {},
+        barcodeInputRef: { current: { focus() { focusTimers.push('focused'); } } },
     });
     await run({ preventDefault() {} });
     assert.equal(item, undefined);
@@ -437,6 +499,15 @@ test('POS scanning rejects prepared codes before adding an item and keeps leadin
     await run({ preventDefault() {} });
     assert.equal(item.barcode, '0012345');
     assert.ok(item.productName.includes('Oxford'));
+    await new Promise(resolve => setTimeout(resolve, 35));
+    assert.ok(focusTimers.length >= 2);
+});
+
+test('POS keeps barcode scanner focused after loading completes and on non-input actions', () => {
+    const posSource = fs.readFileSync(path.join(root, posFile), 'utf8');
+    assert.match(posSource, /loadingSession[\s\S]*barcodeInputRef\.current\?\.focus\(\)/);
+    assert.match(posSource, /mouseup[\s\S]*refocusIfIdle/);
+    assert.match(posSource, /!\s*isEditable\s*&&\s*barcodeInputRef\.current/);
 });
 
 test('Replacement picker searches structured identity and blocks prepared selection', () => {

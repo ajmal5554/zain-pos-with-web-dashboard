@@ -22,6 +22,7 @@ function fixture(seed=null,denied=false){
             if(name.endsWith('/types/expenses'))return types.exports;
             if(name.endsWith('/expenses.service'))return{ExpenseRequestError,expensesService:Object.fromEntries(['list','detail','create','act','export'].map(key=>[key,input=>call(key,input)]))};
             if(name.endsWith('/Toast'))return{showToast(){}};
+            if(name.endsWith('/pageState'))return{usePersistedState:(_p,_k,init)=>react.useState(init),useRestoreScroll:()=>{},useDidMountEffect:(fn,deps)=>react.useEffect(fn,deps)};
             if(name.endsWith('/lib/format')){const f={exports:{}};vm.runInNewContext(compile(fs.readFileSync('src/lib/format.ts','utf8')),{module:f,exports:f.exports,Intl,Math,Number,String});return f.exports;}
             for(const component of ['Modal','ConfirmDialog'])if(name.endsWith('/'+component))return{[component]:component};throw new Error(name);},
     });

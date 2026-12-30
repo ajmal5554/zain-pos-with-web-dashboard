@@ -1,6 +1,7 @@
 import { sendReceipt } from './receipt-printer.service';
-import {getBusinessInsights} from './insights.service';
-import {getProfitReport} from './profit.service';
+import { assertPrinterReady, checkWindowsPrinterStatus } from './printer-status.service';
+import { getBusinessInsights } from './insights.service';
+import { getProfitReport } from './profit.service';
 import {
     getStoreManagerReport,
     askDesktopStoreManager,
@@ -18,6 +19,13 @@ import * as bcrypt from 'bcryptjs';
 import { format as fmtDate, parse as parseDate } from 'date-fns';
 import { cloudSync } from './sync.service';
 import { logger } from './logger';
+import {
+    writeAuditLog,
+    triggerAuditCloudSync,
+    recordAndSyncAuditLog,
+    LabelPrintAuditCoordinator,
+    sanitizeSettingValueForAudit,
+} from './audit.helper';
 import { getNetworkStatusService, cleanupNetworkStatusService, type NetworkStatus } from './networkStatus.service';
 import { PermissionService, PermissionMiddleware, type UserPermissions } from './permission.service';
 import { quoteRefund, toPaise, validateRefundPayments, validateReturnQuantities } from '../src/lib/refund';
@@ -25,13 +33,13 @@ import { getSaleEditLockReason, hasLaterSaleOnBusinessDay, isSameLocalBusinessDa
 import { getStockOverview, getStockMovements } from './stock.service';
 import { getInventoryWorkspace } from './inventory-workspace.service';
 import { assertTrackedStockAvailable } from './tracked-stock.service';
-import {prepareStockCosts,syncSaleCosts,restoreSaleCosts,getSaleCosts} from './stock-cost.service';
+import { prepareStockCosts, syncSaleCosts, restoreSaleCosts, getSaleCosts } from './stock-cost.service';
 import { prepareAuditStyle, postStockBatch, adjustTrackedStock, getAuditRowStatuses, saveStockEntry } from './stock-conversion.service';
 import { getStockAuditSetup, saveStockAuditSetup } from './stock-audit-setup.service';
 import { saveLabelTemplate } from './label-template.service';
 import { receivePurchase, payPurchase, listPurchases, purchaseDetail, purchaseItems, listSuppliers, upsertSupplier } from './purchases.service';
 import { adjustPurchase, refundPurchase } from './purchase-adjustments.service';
-import {createExpense,actOnExpense,listExpenses,expenseDetail,exportExpenses} from './expenses.service';
+import { createExpense, actOnExpense, listExpenses, expenseDetail, exportExpenses } from './expenses.service';
 import {
     initCreditNoteSchema,
     issueCreditNote,
@@ -475,12 +483,12 @@ async function flushDatabaseForBackup(): Promise<boolean> {
             if (fs.existsSync(walPath)) {
                 const walSize = fs.statSync(walPath).size;
                 if (walSize < 1024) {
-                    logger.info('Backup', `WAL checkpoint completed (attempt ${i+1})`);
+                    logger.info('Backup', `WAL checkpoint completed (attempt ${i + 1})`);
                     return true; // Success: WAL is minimal
                 }
             } else {
                 // WAL file doesn't exist, checkpoint succeeded
-                logger.info('Backup', `WAL checkpoint completed (attempt ${i+1}, no WAL file)`);
+                logger.info('Backup', `WAL checkpoint completed (attempt ${i + 1}, no WAL file)`);
                 return true;
             }
 
@@ -488,7 +496,7 @@ async function flushDatabaseForBackup(): Promise<boolean> {
                 await new Promise(resolve => setTimeout(resolve, 200));
             }
         } catch (err) {
-            logger.warn('Backup', `WAL checkpoint attempt ${i+1} failed:`, err);
+            logger.warn('Backup', `WAL checkpoint attempt ${i + 1} failed:`, err);
         }
     }
 
@@ -612,7 +620,7 @@ async function performAutoBackup() {
         const integrityOk = await verifyBackupIntegrity(backupPath);
         if (!integrityOk) {
             logger.error('Backup', 'Backup failed integrity check - removing corrupt backup');
-            await fs.promises.unlink(backupPath).catch(() => {});
+            await fs.promises.unlink(backupPath).catch(() => { });
             return;
         }
 
@@ -1144,19 +1152,40 @@ async function ensureSchemaUpdated() {
         }
 
         // Add sync tracking columns (isSynced, lastSyncedAt) to support cloud sync
-        const syncTables = ['Sale', 'Exchange', 'Refund', 'Product', 'ProductVariant', 'Customer', 'InventoryMovement'];
+        const syncTables = ['Sale', 'Exchange', 'Refund', 'Product', 'ProductVariant', 'Customer', 'InventoryMovement', 'AuditLog'];
         for (const tableName of syncTables) {
             try {
                 const tableInfo: any[] = await prisma.$queryRawUnsafe(`PRAGMA table_info("${tableName}")`);
                 const hasCol = (name: string) => tableInfo.some((c: any) => c.name === name);
-                
+                let addedAuditSyncCol = false;
+
                 if (!hasCol('isSynced')) {
                     await prisma.$executeRawUnsafe(`ALTER TABLE "${tableName}" ADD COLUMN isSynced BOOLEAN DEFAULT 0`);
                     console.log(`Added isSynced to ${tableName}`);
+                    if (tableName === 'AuditLog') addedAuditSyncCol = true;
                 }
                 if (!hasCol('lastSyncedAt')) {
                     await prisma.$executeRawUnsafe(`ALTER TABLE "${tableName}" ADD COLUMN lastSyncedAt DATETIME`);
                     console.log(`Added lastSyncedAt to ${tableName}`);
+                }
+                if (addedAuditSyncCol) {
+                    const cursorSetting = await prisma.setting.findUnique({ where: { key: 'CLOUD_AUDIT_CURSOR' } }).catch(() => null);
+                    if (cursorSetting?.value) {
+                        try {
+                            const parsedCursor = JSON.parse(cursorSetting.value);
+                            if (typeof parsedCursor?.at === 'string') {
+                                const cutoff = new Date(parsedCursor.at);
+                                if (!isNaN(cutoff.getTime())) {
+                                    await prisma.auditLog.updateMany({
+                                        where: { createdAt: { lte: cutoff } },
+                                        data: { isSynced: true, lastSyncedAt: new Date() }
+                                    });
+                                }
+                            }
+                        } catch {
+                            // Ignore malformed legacy cursor
+                        }
+                    }
                 }
             } catch (syncErr: any) {
                 // Table may not exist in older backups - that's fine
@@ -1391,8 +1420,8 @@ async function initializePrisma() {
             if (headerStr !== 'SQLite format 3') {
                 console.error(`DATABASE CORRUPT: Header is "${headerStr}" instead of "SQLite format 3". Recreating...`);
                 fs.unlinkSync(dbPath);
-                try { fs.unlinkSync(dbPath + '-wal'); } catch (_) {}
-                try { fs.unlinkSync(dbPath + '-shm'); } catch (_) {}
+                try { fs.unlinkSync(dbPath + '-wal'); } catch (_) { }
+                try { fs.unlinkSync(dbPath + '-shm'); } catch (_) { }
             }
         } catch (headerErr) {
             console.warn('Could not verify DB header, continuing:', headerErr);
@@ -1713,8 +1742,12 @@ app.on('window-all-closed', async () => {
     }
 
     if (process.platform !== 'darwin') {
+        // Flush any pending multi-row label print audit logs before closing
+        if (labelPrintAudit) {
+            await labelPrintAudit.flushAllPending().catch(() => { });
+        }
         // Wait briefly for in-flight realtime/cash-drawer sync before disconnecting
-        await cloudSync.flushPendingOnClose(2500).catch(() => {});
+        await cloudSync.flushPendingOnClose(2500).catch(() => { });
 
         // Clean up network status service
         cleanupNetworkStatusService();
@@ -1723,6 +1756,14 @@ app.on('window-all-closed', async () => {
         app.quit();
     }
 });
+
+let labelPrintAudit: LabelPrintAuditCoordinator | null = null;
+function getLabelPrintAudit(): LabelPrintAuditCoordinator {
+    if (!labelPrintAudit) {
+        labelPrintAudit = new LabelPrintAuditCoordinator((input) => recordAndSyncAuditLog(prisma, cloudSync, input));
+    }
+    return labelPrintAudit;
+}
 
 let backupInterval: NodeJS.Timeout | null = null;
 
@@ -1836,42 +1877,8 @@ async function syncSalesDelta(batchSize = 500) {
     return totalSynced;
 }
 
-async function syncAuditDelta(batchSize = 500) {
-    const cursorKey = 'CLOUD_AUDIT_CURSOR';
-    let cursor = await getCloudSyncCursor(cursorKey);
-    let totalSynced = 0;
-
-    while (true) {
-        const where: any = cursor
-            ? {
-                OR: [
-                    { createdAt: { gt: new Date(cursor.at) } },
-                    { AND: [{ createdAt: new Date(cursor.at) }, { id: { gt: cursor.id } }] }
-                ]
-            }
-            : {};
-
-        const auditLogs = await prisma.auditLog.findMany({
-            where,
-            include: { user: true },
-            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-            take: batchSize
-        });
-
-        if (auditLogs.length === 0) break;
-
-        const result = await cloudSync.syncAuditLogs(auditLogs);
-        if (result && (result as any).success === false) {
-            throw new Error((result as any).error || 'Audit delta sync failed');
-        }
-
-        const last = auditLogs[auditLogs.length - 1];
-        cursor = { at: new Date(last.createdAt).toISOString(), id: last.id };
-        await setCloudSyncCursor(cursorKey, cursor);
-        totalSynced += auditLogs.length;
-    }
-
-    return totalSynced;
+async function syncAuditDelta(batchSize = 250) {
+    return await cloudSync.syncAuditDelta(batchSize);
 }
 
 function isLocalCloudApiUrl(url?: string | null): boolean {
@@ -2102,7 +2109,7 @@ createSecureIpcHandler(
             return { success: false, error: 'Permission denied: cost prices are restricted.' };
         }
         let previousCustomer: any = null;
-        if (model === 'customer' && method === 'update' && args?.where) {
+        if (model === 'customer' && ['update', 'upsert', 'delete'].includes(method) && args?.where) {
             previousCustomer = await prisma.customer.findUnique({ where: args.where }).catch(() => null);
         }
 
@@ -2139,9 +2146,9 @@ createSecureIpcHandler(
                             include: { items: true, payments: true, user: { select: { id: true, username: true, name: true, role: true, isActive: true } } }
                         }).then((updatedSales: any[]) => {
                             for (const s of updatedSales) {
-                                cloudSync.queueSale(s).catch(() => {});
+                                cloudSync.queueSale(s).catch(() => { });
                             }
-                        }).catch(() => {});
+                        }).catch(() => { });
                     }
 
                     // CreditNote is managed via raw SQL in credit-note.service.ts (not a Prisma model)
@@ -2151,14 +2158,14 @@ createSecureIpcHandler(
                             result.name,
                             result.phone || null,
                             previousCustomer.phone
-                        ).catch(() => {});
+                        ).catch(() => { });
                     } else if (previousCustomer.name && !previousCustomer.name.toLowerCase().includes('walk-in')) {
                         await prisma.$executeRawUnsafe(
                             `UPDATE "CreditNote" SET "customerName" = ?, "customerPhone" = ? WHERE "customerName" = ? AND ("customerPhone" IS NULL OR "customerPhone" = '')`,
                             result.name,
                             result.phone || null,
                             previousCustomer.name
-                        ).catch(() => {});
+                        ).catch(() => { });
                     }
                 } catch (propErr) {
                     console.warn('Customer-to-sales propagation warning:', propErr);
@@ -2170,6 +2177,61 @@ createSecureIpcHandler(
         if (['create', 'update', 'updateMany', 'delete', 'upsert'].includes(method) &&
             ['product', 'productVariant', 'category'].includes(model)) {
             debouncedProductSync();
+        }
+
+        // Authoritative backend audit logging for db:secureQuery mutations (customers, categories, soft product deactivation)
+        if (isMutation && result && typeof recordAndSyncAuditLog === 'function' && (prisma as any)?.auditLog?.create) {
+            const syncTarget = typeof cloudSync !== 'undefined' ? cloudSync : null;
+            if (model === 'customer') {
+                if (method === 'create' || (method === 'upsert' && !previousCustomer)) {
+                    await recordAndSyncAuditLog(prisma, syncTarget, {
+                        action: 'CUSTOMER_CREATE',
+                        userId: user?.id || null,
+                        summary: `New customer registered: "${result.name}" (${result.phone || 'No phone'})`,
+                        entity: { kind: 'Customer', id: result.id, label: result.name, code: result.phone || undefined },
+                        metadata: { customerId: result.id, customerName: result.name, customerPhone: result.phone || null },
+                    }).catch(() => { });
+                } else if (method === 'update' || (method === 'upsert' && previousCustomer)) {
+                    await recordAndSyncAuditLog(prisma, syncTarget, {
+                        action: 'CUSTOMER_UPDATE',
+                        userId: user?.id || null,
+                        summary: `Customer profile updated: "${previousCustomer?.name || result.name}" (${previousCustomer?.phone || 'No phone'}) → "${result.name}" (${result.phone || 'No phone'})`,
+                        entity: { kind: 'Customer', id: result.id, label: result.name, code: result.phone || undefined },
+                        before: previousCustomer ? { name: previousCustomer.name, phone: previousCustomer.phone || null } : undefined,
+                        after: { name: result.name, phone: result.phone || null },
+                        metadata: { customerId: result.id, customerName: result.name, customerPhone: result.phone || null, previousName: previousCustomer?.name, previousPhone: previousCustomer?.phone || null },
+                    }).catch(() => { });
+                } else if (method === 'delete') {
+                    const delName = previousCustomer?.name || result?.name || 'Customer';
+                    const delPhone = previousCustomer?.phone || result?.phone || null;
+                    await recordAndSyncAuditLog(prisma, syncTarget, {
+                        action: 'CUSTOMER_DELETE',
+                        userId: user?.id || null,
+                        summary: `Customer profile deleted: "${delName}" (${delPhone || 'No phone'})`,
+                        entity: { kind: 'Customer', id: previousCustomer?.id || result?.id || args?.where?.id, label: delName, code: delPhone || undefined },
+                        metadata: { customerId: previousCustomer?.id || result?.id || args?.where?.id, customerName: delName, customerPhone: delPhone },
+                    }).catch(() => { });
+                }
+            } else if (['product', 'productVariant'].includes(model)) {
+                const count = typeof result?.count === 'number' ? result.count : 1;
+                const label = result?.name || result?.sku || args?.where?.id || (model === 'product' ? 'Product' : 'Variant');
+                await recordAndSyncAuditLog(prisma, syncTarget, {
+                    action: 'PRODUCT_DELETE',
+                    userId: user?.id || null,
+                    summary: `Deactivated ${model === 'product' ? 'product' : 'variant'}${count > 1 ? ` (${count} items)` : `: ${label}`}`,
+                    entity: { kind: model === 'product' ? 'Product' : 'ProductVariant', id: result?.id || args?.where?.id, label: String(label) },
+                    metrics: { count, model },
+                }).catch(() => { });
+            } else if (model === 'category') {
+                const catAction = method === 'create' ? 'CATEGORY_CREATE' : method === 'delete' ? 'CATEGORY_DELETE' : 'CATEGORY_UPDATE';
+                const catName = result?.name || args?.data?.name || args?.where?.id || 'Category';
+                await recordAndSyncAuditLog(prisma, syncTarget, {
+                    action: catAction,
+                    userId: user?.id || null,
+                    summary: `${method === 'create' ? 'Created' : method === 'delete' ? 'Deleted' : 'Renamed'} category "${catName}"`,
+                    entity: { kind: 'Category', id: result?.id || args?.where?.id, label: String(catName) },
+                }).catch(() => { });
+            }
         }
 
         // Fast auto-sync customers when created or updated
@@ -2222,14 +2284,23 @@ createSecureIpcHandler(
         });
 
         const effectiveUserId = user?.id || (userId && userId !== 'SYSTEM' && userId !== 'default-user' ? userId : null);
-        if (effectiveUserId) {
+        if (effectiveUserId && typeof recordAndSyncAuditLog === 'function') {
             try {
-                await prisma.auditLog.create({
-                    data: {
-                        action: 'SETTING_UPDATE',
-                        details: `Setting "${key}" updated by ${user?.role || 'user'}`,
-                        userId: effectiveUserId
-                    }
+                const sanitized = typeof sanitizeSettingValueForAudit === 'function'
+                    ? sanitizeSettingValueForAudit(key, value)
+                    : { isSensitive: false, summarySuffix: `updated by ${user?.role || 'user'}` };
+                await recordAndSyncAuditLog(prisma, typeof cloudSync !== 'undefined' ? cloudSync : null, {
+                    action: 'SETTING_UPDATE',
+                    userId: effectiveUserId,
+                    category: 'system',
+                    summary: `Setting "${key}" ${sanitized.summarySuffix}`,
+                    entity: { kind: 'Setting', id: key, label: key },
+                    metadata: {
+                        key,
+                        isSensitive: sanitized.isSensitive,
+                        ...(sanitized.preview ? { preview: sanitized.preview } : {}),
+                        detail: sanitized.summarySuffix,
+                    },
                 });
             } catch (auditErr) {
                 logger.warn('Settings', `Could not create audit log for setting "${key}":`, auditErr);
@@ -2241,7 +2312,7 @@ createSecureIpcHandler(
         if (key === 'MESSAGING_CONFIG') {
             try {
                 const parsed = { ...DEFAULT_MESSAGING_CONFIG, ...JSON.parse(value) };
-                syncCloudWhatsAppConfig(prisma, parsed).catch(() => {});
+                syncCloudWhatsAppConfig(prisma, parsed).catch(() => { });
             } catch {
                 // Non-fatal
             }
@@ -2262,7 +2333,11 @@ createSecureIpcHandler(
 );
 
 createSecureIpcHandler('settings:saveLabelTemplate', PermissionMiddleware.editSettings, async (_event, input: any, user) => {
-    try { return { success: true, data: await saveLabelTemplate(prisma, input, user) }; }
+    try {
+        const data = await saveLabelTemplate(prisma, input, user);
+        cloudSync.syncAuditDelta(20).catch(err => console.warn('Label template audit sync skipped:', err?.message));
+        return { success: true, data };
+    }
     catch (error) { return { success: false, error: error instanceof Error ? error.message : 'Could not save label settings.' }; }
 }, { trustedSession: true });
 
@@ -2299,192 +2374,319 @@ ipcMain.handle('sales:checkout', async (_event, saleData) => {
 
     let result;
     try {
-      result = await prisma.$transaction(async (tx: any) => {
-        try {
-            const createdAt = new Date();  // Always use current timestamp for invoice
+        result = await prisma.$transaction(async (tx: any) => {
+            try {
+                const createdAt = new Date();  // Always use current timestamp for invoice
 
-            // Validate user permissions and discount allowance
-            if (saleData.userId) {
-                const checkoutUser = await tx.user.findUnique({
-                    where: { id: saleData.userId },
-                    select: { role: true, maxDiscount: true, isActive: true }
-                });
-                if (!checkoutUser || !checkoutUser.isActive) {
-                    throw new Error('User account is invalid or deactivated.');
-                }
-                if (checkoutUser.role !== 'ADMIN') {
-                    const subtotalNum = Number(saleData.subtotal || 0);
-                    const discountNum = Number(saleData.discount || 0);
-                    const discountPercent = subtotalNum > 0 ? (discountNum / subtotalNum) * 100 : 0;
-                    const maxAllowedPercent = Number(checkoutUser.maxDiscount || 0);
-                    if (discountPercent > maxAllowedPercent + 0.05) {
-                        throw new Error(`Discount (${discountPercent.toFixed(1)}%) exceeds allowed limit of ${maxAllowedPercent}%.`);
+                // Validate user permissions and discount allowance
+                if (saleData.userId) {
+                    const checkoutUser = await tx.user.findUnique({
+                        where: { id: saleData.userId },
+                        select: { role: true, maxDiscount: true, isActive: true }
+                    });
+                    if (!checkoutUser || !checkoutUser.isActive) {
+                        throw new Error('User account is invalid or deactivated.');
+                    }
+                    if (checkoutUser.role !== 'ADMIN') {
+                        const subtotalNum = Number(saleData.subtotal || 0);
+                        const discountNum = Number(saleData.discount || 0);
+                        const discountPercent = subtotalNum > 0 ? (discountNum / subtotalNum) * 100 : 0;
+                        const maxAllowedPercent = Number(checkoutUser.maxDiscount || 0);
+                        if (discountPercent > maxAllowedPercent + 0.05) {
+                            throw new Error(`Discount (${discountPercent.toFixed(1)}%) exceeds allowed limit of ${maxAllowedPercent}%.`);
+                        }
                     }
                 }
-            }
 
-            // ST-02: Reject sale of variants in preparation state
-            const checkoutVariantIds = (saleData.items || []).map((i: any) => i.variantId).filter(Boolean);
-            if (await checkAnyVariantPreparedSafe(tx, checkoutVariantIds)) {
-                throw new Error('Stock conversion pending for this item. Cannot be sold until converted.');
-            }
-            await assertTrackedStockAvailable(tx, (saleData.items || []).map((item: any) => ({
-                variantId: item.variantId, quantity: item.quantity,
-            })));
+                // ST-02: Reject sale of variants in preparation state
+                const checkoutVariantIds = (saleData.items || []).map((i: any) => i.variantId).filter(Boolean);
+                if (await checkAnyVariantPreparedSafe(tx, checkoutVariantIds)) {
+                    throw new Error('Stock conversion pending for this item. Cannot be sold until converted.');
+                }
+                await assertTrackedStockAvailable(tx, (saleData.items || []).map((item: any) => ({
+                    variantId: item.variantId, quantity: item.quantity,
+                })));
 
-            const net = roundCurrency(Number(saleData.subtotal || 0) - Number(saleData.discount || 0));
-            const taxable = roundCurrency(net / 1.05);
-            const taxAmount = roundCurrency(net - taxable);
-            const cgst = roundCurrency(taxAmount / 2);
-            const sgst = roundCurrency(taxAmount / 2);
+                const variantPriceRows = checkoutVariantIds.length > 0
+                    ? await tx.productVariant.findMany({
+                        where: { id: { in: checkoutVariantIds } },
+                        select: { id: true, sellingPrice: true, mrp: true }
+                    })
+                    : [];
+                const cataloguePriceByVariant = new Map<string, number>(
+                    variantPriceRows.map((vr: any) => [vr.id, Number(vr.sellingPrice ?? 0)])
+                );
 
-            // Atomically assign next sequential bill number
-            const billNo = await getNextBillNoForDate(createdAt, tx);
+                const net = roundCurrency(Number(saleData.subtotal || 0) - Number(saleData.discount || 0));
+                const taxable = roundCurrency(net / 1.05);
+                const taxAmount = roundCurrency(net - taxable);
+                const cgst = roundCurrency(taxAmount / 2);
+                const sgst = roundCurrency(taxAmount / 2);
 
-            // 1. Create Sale
-            const sale = await tx.sale.create({
-                data: {
-                    billNo,
-                    userId: saleData.userId,
-                    customerName: saleData.customerName,
-                    customerPhone: saleData.customerPhone,
-                    subtotal: saleData.subtotal,
-                    discount: saleData.discount,
-                    discountPercent: saleData.discountPercent || 0,
-                    taxAmount,
-                    cgst,
-                    sgst,
-                    grandTotal: saleData.grandTotal,
-                    paymentMethod: saleData.paymentMethod, // Main method for display
-                    paidAmount: saleData.paidAmount,
-                    changeAmount: saleData.changeAmount,
-                    remarks: saleData.remarks,
-                    createdAt: createdAt,
-                    items: {
-                        create: saleData.items.map((item: any) => ({
+                // Atomically assign next sequential bill number
+                const billNo = await getNextBillNoForDate(createdAt, tx);
+
+                // 1. Create Sale
+                const sale = await tx.sale.create({
+                    data: {
+                        billNo,
+                        userId: saleData.userId,
+                        customerName: saleData.customerName,
+                        customerPhone: saleData.customerPhone,
+                        subtotal: saleData.subtotal,
+                        discount: saleData.discount,
+                        discountPercent: saleData.discountPercent || 0,
+                        taxAmount,
+                        cgst,
+                        sgst,
+                        grandTotal: saleData.grandTotal,
+                        paymentMethod: saleData.paymentMethod, // Main method for display
+                        paidAmount: saleData.paidAmount,
+                        changeAmount: saleData.changeAmount,
+                        remarks: saleData.remarks,
+                        createdAt: createdAt,
+                        items: {
+                            create: saleData.items.map((item: any) => ({
+                                variantId: item.variantId,
+                                productName: item.productName,
+                                variantInfo: item.variantInfo,
+                                quantity: item.quantity,
+                                mrp: item.mrp,
+                                sellingPrice: item.sellingPrice,
+                                discount: item.discount,
+                                taxRate: item.taxRate,
+                                taxAmount: item.taxAmount,
+                                total: item.total,
+                            })),
+                        },
+                        payments: {
+                            create: saleData.payments || [{
+                                paymentMode: saleData.paymentMethod,
+                                amount: saleData.grandTotal
+                            }]
+                        }
+                    },
+                    include: {
+                        items: true,
+                        payments: true,
+                        user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
+                    }
+                });
+
+                // Process Credit Note Redemptions if applied
+                if (Array.isArray(saleData.creditNoteRedemptions) && saleData.creditNoteRedemptions.length > 0) {
+                    await redeemCreditNotes(
+                        tx,
+                        saleData.creditNoteRedemptions,
+                        sale.id,
+                        billNo,
+                        { id: saleData.userId }
+                    );
+                }
+
+                // Auto-register / sync customer to Customer directory table if not a generic walk-in
+                const checkoutCustName = (saleData.customerName || '').trim();
+                const rawCustPhone = (saleData.customerPhone || '').trim();
+                const custPhoneDigits = rawCustPhone.replace(/\D/g, '');
+                const checkoutCustPhone = custPhoneDigits.length >= 10 ? rawCustPhone : null;
+                const isCheckoutWalkIn = !checkoutCustName || checkoutCustName.toLowerCase() === 'walk-in customer' || checkoutCustName.toLowerCase() === 'walk-in';
+
+                if (!isCheckoutWalkIn || checkoutCustPhone) {
+                    try {
+                        if (checkoutCustPhone) {
+                            const existing = await tx.customer.findUnique({
+                                where: { phone: checkoutCustPhone }
+                            });
+                            if (!existing) {
+                                await tx.customer.create({
+                                    data: {
+                                        name: isCheckoutWalkIn ? `Customer ${checkoutCustPhone}` : checkoutCustName,
+                                        phone: checkoutCustPhone,
+                                        isSynced: false
+                                    }
+                                });
+                            } else if (!isCheckoutWalkIn && existing.name.startsWith('Customer ') && checkoutCustName !== existing.name) {
+                                await tx.customer.update({
+                                    where: { id: existing.id },
+                                    data: { name: checkoutCustName, isSynced: false }
+                                });
+                            }
+                        } else if (!isCheckoutWalkIn) {
+                            const existing = await tx.customer.findFirst({
+                                where: { name: checkoutCustName }
+                            });
+                            if (!existing) {
+                                await tx.customer.create({
+                                    data: {
+                                        name: checkoutCustName,
+                                        phone: null,
+                                        isSynced: false
+                                    }
+                                });
+                            }
+                        }
+                    } catch (autoCustErr) {
+                        console.warn('Customer auto-registration on checkout skipped:', autoCustErr);
+                    }
+                }
+
+                const checkoutCostQuantities = new Map<string, number>();
+                for (const item of saleData.items) checkoutCostQuantities.set(item.variantId, (checkoutCostQuantities.get(item.variantId) || 0) + item.quantity);
+                await syncSaleCosts(tx, sale.id, checkoutCostQuantities);
+                // 2. Update Stock and Inventory Movements
+                for (const item of saleData.items) {
+                    await tx.productVariant.update({
+                        where: { id: item.variantId },
+                        data: { stock: { decrement: item.quantity }, isSynced: false }
+                    });
+
+                    await tx.inventoryMovement.create({
+                        data: {
+                            variantId: item.variantId,
+                            type: 'OUT',
+                            quantity: -item.quantity,
+                            reason: 'Sale',
+                            reference: sale.id,
+                            createdBy: saleData.userId,
+                            createdAt: createdAt
+                        }
+                    });
+                }
+
+                const checkoutAuditInclude = {
+                    user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
+                };
+                const createdAuditLogs: any[] = [];
+                const cleanAuditUserId = saleData.userId && !['SYSTEM', 'system', 'anonymous', 'default-user', 'unknown'].includes(saleData.userId)
+                    ? saleData.userId
+                    : null;
+
+                const priceOverrides = (saleData.items || []).reduce((acc: any[], item: any) => {
+                    const catPrice = cataloguePriceByVariant.get(item.variantId);
+                    if (catPrice === undefined) return acc;
+                    const soldPrice = Number(item.sellingPrice ?? 0);
+                    if (Math.abs(soldPrice - catPrice) > 0.01) {
+                        const qty = Number(item.quantity || 1);
+                        acc.push({
                             variantId: item.variantId,
                             productName: item.productName,
-                            variantInfo: item.variantInfo,
-                            quantity: item.quantity,
-                            mrp: item.mrp,
-                            sellingPrice: item.sellingPrice,
-                            discount: item.discount,
-                            taxRate: item.taxRate,
-                            taxAmount: item.taxAmount,
-                            total: item.total,
-                        })),
-                    },
-                    payments: {
-                        create: saleData.payments || [{
-                            paymentMode: saleData.paymentMethod,
-                            amount: saleData.grandTotal
-                        }]
-                    }
-                },
-                include: {
-                    items: true,
-                    payments: true,
-                    user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
-                }
-            });
-
-            // Process Credit Note Redemptions if applied
-            if (Array.isArray(saleData.creditNoteRedemptions) && saleData.creditNoteRedemptions.length > 0) {
-                await redeemCreditNotes(
-                    tx,
-                    saleData.creditNoteRedemptions,
-                    sale.id,
-                    billNo,
-                    { id: saleData.userId }
-                );
-            }
-
-            // Auto-register / sync customer to Customer directory table if not a generic walk-in
-            const checkoutCustName = (saleData.customerName || '').trim();
-            const rawCustPhone = (saleData.customerPhone || '').trim();
-            const custPhoneDigits = rawCustPhone.replace(/\D/g, '');
-            const checkoutCustPhone = custPhoneDigits.length >= 10 ? rawCustPhone : null;
-            const isCheckoutWalkIn = !checkoutCustName || checkoutCustName.toLowerCase() === 'walk-in customer' || checkoutCustName.toLowerCase() === 'walk-in';
-
-            if (!isCheckoutWalkIn || checkoutCustPhone) {
-                try {
-                    if (checkoutCustPhone) {
-                        const existing = await tx.customer.findUnique({
-                            where: { phone: checkoutCustPhone }
+                            variantInfo: item.variantInfo || '',
+                            quantity: qty,
+                            cataloguePrice: roundCurrency(catPrice),
+                            overriddenPrice: roundCurrency(soldPrice),
+                            diff: roundCurrency((soldPrice - catPrice) * qty),
                         });
-                        if (!existing) {
-                            await tx.customer.create({
-                                data: {
-                                    name: isCheckoutWalkIn ? `Customer ${checkoutCustPhone}` : checkoutCustName,
-                                    phone: checkoutCustPhone,
-                                    isSynced: false
-                                }
-                            });
-                        } else if (!isCheckoutWalkIn && existing.name.startsWith('Customer ') && checkoutCustName !== existing.name) {
-                            await tx.customer.update({
-                                where: { id: existing.id },
-                                data: { name: checkoutCustName, isSynced: false }
-                            });
-                        }
-                    } else if (!isCheckoutWalkIn) {
-                        const existing = await tx.customer.findFirst({
-                            where: { name: checkoutCustName }
-                        });
-                        if (!existing) {
-                            await tx.customer.create({
-                                data: {
-                                    name: checkoutCustName,
-                                    phone: null,
-                                    isSynced: false
-                                }
-                            });
-                        }
                     }
-                } catch (autoCustErr) {
-                    console.warn('Customer auto-registration on checkout skipped:', autoCustErr);
+                    return acc;
+                }, []);
+
+                if (priceOverrides.length > 0 && tx.auditLog?.create) {
+                    const netImpact = roundCurrency(priceOverrides.reduce((s: number, o: any) => s + o.diff, 0));
+                    createdAuditLogs.push(await tx.auditLog.create({
+                        data: {
+                            action: 'PRICE_OVERRIDE',
+                            details: JSON.stringify({
+                                version: 2,
+                                type: 'PRICE_OVERRIDE',
+                                billNo: sale.billNo,
+                                saleId: sale.id,
+                                overrideCount: priceOverrides.length,
+                                netImpact,
+                                overrides: priceOverrides,
+                                summary: `Price overridden on ${priceOverrides.length} item(s) in Bill #${sale.billNo} (${priceOverrides.map((o: any) => `${o.productName}: ₹${o.cataloguePrice} → ₹${o.overriddenPrice}`).slice(0, 3).join(', ')})`
+                            }),
+                            userId: cleanAuditUserId,
+                            createdAt
+                        },
+                        include: checkoutAuditInclude
+                    }));
                 }
-            }
 
-            const checkoutCostQuantities=new Map<string,number>();
-            for(const item of saleData.items)checkoutCostQuantities.set(item.variantId,(checkoutCostQuantities.get(item.variantId)||0)+item.quantity);
-            await syncSaleCosts(tx,sale.id,checkoutCostQuantities);
-            // 2. Update Stock and Inventory Movements
-            for (const item of saleData.items) {
-                await tx.productVariant.update({
-                    where: { id: item.variantId },
-                    data: { stock: { decrement: item.quantity }, isSynced: false }
-                });
+                const billDiscount = roundCurrency(Number(saleData.discount || 0));
+                if (billDiscount > 0 && tx.auditLog?.create) {
+                    createdAuditLogs.push(await tx.auditLog.create({
+                        data: {
+                            action: 'DISCOUNT_APPLIED',
+                            details: JSON.stringify({
+                                version: 2,
+                                type: 'DISCOUNT_APPLIED',
+                                billNo: sale.billNo,
+                                saleId: sale.id,
+                                discount: billDiscount,
+                                discountPercent: Number(saleData.discountPercent || 0),
+                                subtotal: roundCurrency(Number(saleData.subtotal || 0)),
+                                grandTotal: roundCurrency(Number(saleData.grandTotal || 0)),
+                                customerName: sale.customerName || 'Walk-in Customer',
+                                summary: `Applied ₹${billDiscount.toLocaleString('en-IN', { maximumFractionDigits: 2 })} bill discount${Number(saleData.discountPercent || 0) > 0 ? ` (${Number(saleData.discountPercent).toFixed(1)}%)` : ''} on Bill #${sale.billNo}`
+                            }),
+                            userId: cleanAuditUserId,
+                            createdAt
+                        },
+                        include: checkoutAuditInclude
+                    }));
+                }
 
-                await tx.inventoryMovement.create({
-                    data: {
-                        variantId: item.variantId,
-                        type: 'OUT',
-                        quantity: -item.quantity,
-                        reason: 'Sale',
-                        reference: sale.id,
-                        createdBy: saleData.userId,
-                        createdAt: createdAt
+                if (Array.isArray(saleData.creditNoteRedemptions) && saleData.creditNoteRedemptions.length > 0 && tx.auditLog?.create) {
+                    const totalRedeemed = roundCurrency(saleData.creditNoteRedemptions.reduce((s: number, r: any) => s + Number(r.amount || 0), 0));
+                    createdAuditLogs.push(await tx.auditLog.create({
+                        data: {
+                            action: 'CREDIT_NOTE_REDEEM',
+                            details: JSON.stringify({
+                                version: 2,
+                                type: 'CREDIT_NOTE_REDEEM',
+                                billNo: sale.billNo,
+                                saleId: sale.id,
+                                totalRedeemed,
+                                redemptions: saleData.creditNoteRedemptions,
+                                customerName: sale.customerName || 'Walk-in Customer',
+                                summary: `Redeemed ₹${totalRedeemed.toLocaleString('en-IN', { maximumFractionDigits: 2 })} store credit across ${saleData.creditNoteRedemptions.length} note(s) on Bill #${sale.billNo}`
+                            }),
+                            userId: cleanAuditUserId,
+                            createdAt
+                        },
+                        include: checkoutAuditInclude
+                    }));
+                }
+
+                if (saleData.actualSaleDate && tx.auditLog?.create) {
+                    const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
+                    const actualDateStr = fmt.format(new Date(saleData.actualSaleDate));
+                    const todayDateStr = fmt.format(createdAt);
+                    if (/^\d{4}-\d{2}-\d{2}$/.test(actualDateStr) && actualDateStr !== todayDateStr) {
+                        createdAuditLogs.push(await tx.auditLog.create({
+                            data: {
+                                action: 'BACKDATED_SALE',
+                                details: JSON.stringify({
+                                    version: 2,
+                                    type: 'BACKDATED_SALE',
+                                    billNo: sale.billNo,
+                                    saleId: sale.id,
+                                    actualSaleDate: actualDateStr,
+                                    recordedDate: todayDateStr,
+                                    grandTotal: roundCurrency(Number(saleData.grandTotal || 0)),
+                                    summary: `Backdated sale Bill #${sale.billNo} recorded on ${todayDateStr} for date ${actualDateStr} (₹${roundCurrency(Number(saleData.grandTotal || 0)).toLocaleString('en-IN', { maximumFractionDigits: 2 })})`
+                                }),
+                                userId: cleanAuditUserId,
+                                createdAt
+                            },
+                            include: checkoutAuditInclude
+                        }));
                     }
-                });
+                }
+
+                // Trigger Backup every 10 sales
+                saleCounterSinceLastBackup++;
+                if (saleCounterSinceLastBackup >= 10) {
+                    performAutoBackup();
+                    saleCounterSinceLastBackup = 0;
+                }
+
+                return { success: true, data: sale, auditLogs: createdAuditLogs };
+            } catch (error: any) {
+                console.error('Checkout failed:', error);
+                throw error; // Transaction will rollback
             }
-
-            // NOTE: SALE_CREATE audit log removed - redundant with Sales History
-            // Activity log is for security-relevant actions, not routine sales
-            // Sales are already tracked in Sales History page
-
-            // Trigger Backup every 10 sales
-            saleCounterSinceLastBackup++;
-            if (saleCounterSinceLastBackup >= 10) {
-                performAutoBackup();
-                saleCounterSinceLastBackup = 0;
-            }
-
-            return { success: true, data: sale };
-        } catch (error: any) {
-            console.error('Checkout failed:', error);
-            throw error; // Transaction will rollback
-        }
-      });
+        });
     } catch (error: any) {
         console.error('sales:checkout transaction error:', error);
         return { success: false, error: error.message };
@@ -2492,6 +2694,10 @@ ipcMain.handle('sales:checkout', async (_event, saleData) => {
 
     if (result?.success && result?.data) {
         cloudSync.queueSale(result.data).catch(err => console.error('Queue Error:', err));
+        if (Array.isArray((result as any).auditLogs) && (result as any).auditLogs.length > 0 && typeof cloudSync !== 'undefined' && typeof cloudSync.syncAuditLogs === 'function') {
+            cloudSync.syncAuditLogs((result as any).auditLogs).catch(err => console.warn('Checkout audit sync skipped:', err?.message));
+        }
+        delete (result as any).auditLogs;
         if (typeof debouncedCustomerSync === 'function') debouncedCustomerSync();
 
         const hasCashPayment =
@@ -2499,7 +2705,7 @@ ipcMain.handle('sales:checkout', async (_event, saleData) => {
             (Array.isArray(saleData?.payments) &&
                 saleData.payments.some((p: any) => String(p.paymentMode || '').toUpperCase() === 'CASH' && Number(p.amount || 0) > 0));
         if (hasCashPayment) {
-            const reopened = await reopenTodayClosedRegisterIfNeeded().catch(() => false);
+            const reopened = await reopenTodayClosedRegisterIfNeeded(saleData?.userId).catch(() => false);
             if (reopened) {
                 (result as any).registerAutoReopened = true;
             }
@@ -2512,126 +2718,126 @@ ipcMain.handle('sales:checkout', async (_event, saleData) => {
 ipcMain.handle('sales:updatePayment', async (_event, { saleId, paymentData, userId }) => {
     let result;
     try {
-      result = await prisma.$transaction(async (tx: any) => {
-        try {
-            // 1. Load user and sale
-            const user = await tx.user.findUnique({ where: { id: userId } });
-            const originalSale = await tx.sale.findUnique({
-                where: { id: saleId },
-                include: { payments: true }
-            });
-            if (!originalSale) throw new Error("Sale not found.");
+        result = await prisma.$transaction(async (tx: any) => {
+            try {
+                // 1. Load user and sale
+                const user = await tx.user.findUnique({ where: { id: userId } });
+                const originalSale = await tx.sale.findUnique({
+                    where: { id: saleId },
+                    include: { payments: true }
+                });
+                if (!originalSale) throw new Error("Sale not found.");
 
-            const isExchangeGeneratedSale =
-                originalSale.paymentMethod === 'EXCHANGE' ||
-                (originalSale.remarks || '').includes('Replacement sale for Invoice');
+                const isExchangeGeneratedSale =
+                    originalSale.paymentMethod === 'EXCHANGE' ||
+                    (originalSale.remarks || '').includes('Replacement sale for Invoice');
 
-            const canChangePayment =
-                user?.role === 'ADMIN' ||
-                !!user?.permChangePayment ||
-                (isExchangeGeneratedSale && !!user?.permEditSales);
+                const canChangePayment =
+                    user?.role === 'ADMIN' ||
+                    !!user?.permChangePayment ||
+                    (isExchangeGeneratedSale && !!user?.permEditSales);
 
-            if (!canChangePayment) {
-                throw new Error("Unauthorized: You do not have permission to change payment modes.");
-            }
-
-            const normalizePayments = (payments: any[] = []) =>
-                payments
-                    .map((p: any) => ({
-                        paymentMode: p.paymentMode,
-                        amount: Number(p.amount || 0)
-                    }))
-                    .sort((a: any, b: any) => a.paymentMode.localeCompare(b.paymentMode));
-
-            const nextPayments = normalizePayments(paymentData.payments || []);
-            const previousPayments = normalizePayments(originalSale.payments || []);
-            const paymentChanged =
-                originalSale.paymentMethod !== paymentData.paymentMethod ||
-                Number(originalSale.paidAmount || 0) !== Number(paymentData.paidAmount || 0) ||
-                Number(originalSale.changeAmount || 0) !== Number(paymentData.changeAmount || 0) ||
-                JSON.stringify(previousPayments) !== JSON.stringify(nextPayments);
-
-            // 2. Update Sale Record
-            const updatedSale = await tx.sale.update({
-                where: { id: saleId },
-                data: {
-                    paymentMethod: paymentData.paymentMethod,
-                    paidAmount: paymentData.paidAmount,
-                    changeAmount: paymentData.changeAmount,
-                    isSynced: false
+                if (!canChangePayment) {
+                    throw new Error("Unauthorized: You do not have permission to change payment modes.");
                 }
-            });
 
-            // 3. Update Payments (Delete and Re-create)
-            await tx.invoicePayment.deleteMany({ where: { saleId } });
-            await tx.invoicePayment.createMany({
-                data: (paymentData.payments || []).map((p: any) => ({
-                    saleId: saleId,
-                    paymentMode: p.paymentMode,
-                    amount: p.amount
-                }))
-            });
+                const normalizePayments = (payments: any[] = []) =>
+                    payments
+                        .map((p: any) => ({
+                            paymentMode: p.paymentMode,
+                            amount: Number(p.amount || 0)
+                        }))
+                        .sort((a: any, b: any) => a.paymentMode.localeCompare(b.paymentMode));
 
-            // 4. Log Activity only when the persisted payment state changed
-            let createdAuditLog = null;
-            if (paymentChanged) {
-                const paymentPayload = {
-                    version: 2,
-                    type: 'PAYMENT_UPDATE',
-                    invoiceNo: String(originalSale.billNo),
-                    summary: `Payment method updated for Bill #${originalSale.billNo}: ${originalSale.paymentMethod} -> ${paymentData.paymentMethod}`,
-                    payment: {
-                        before: {
-                            method: originalSale.paymentMethod,
-                            paidAmount: Number(originalSale.paidAmount || 0),
-                            payments: previousPayments
-                        },
-                        after: {
-                            method: paymentData.paymentMethod,
-                            paidAmount: Number(paymentData.paidAmount || 0),
-                            payments: nextPayments
-                        }
-                    }
-                };
+                const nextPayments = normalizePayments(paymentData.payments || []);
+                const previousPayments = normalizePayments(originalSale.payments || []);
+                const paymentChanged =
+                    originalSale.paymentMethod !== paymentData.paymentMethod ||
+                    Number(originalSale.paidAmount || 0) !== Number(paymentData.paidAmount || 0) ||
+                    Number(originalSale.changeAmount || 0) !== Number(paymentData.changeAmount || 0) ||
+                    JSON.stringify(previousPayments) !== JSON.stringify(nextPayments);
 
-                createdAuditLog = await tx.auditLog.create({
+                // 2. Update Sale Record
+                const updatedSale = await tx.sale.update({
+                    where: { id: saleId },
                     data: {
-                        action: 'PAYMENT_UPDATE',
-                        details: JSON.stringify(paymentPayload),
-                        userId: userId
-                    },
-                    include: {
-                        user: {
-                            select: {
-                                id: true,
-                                username: true,
-                                name: true,
-                                role: true,
-                                isActive: true
-                            }
-                        }
+                        paymentMethod: paymentData.paymentMethod,
+                        paidAmount: paymentData.paidAmount,
+                        changeAmount: paymentData.changeAmount,
+                        isSynced: false
                     }
                 });
-            }
 
-            // 5. Return refreshed sale
-            return {
-                success: true,
-                data: await tx.sale.findUnique({
-                    where: { id: saleId },
-                    include: {
-                        items: true,
-                        payments: true,
-                        user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
-                    }
-                }),
-                auditLog: createdAuditLog
-            };
-        } catch (error: any) {
-            console.error('Update Payment failed:', error);
-            return { success: false, error: error.message };
-        }
-      });
+                // 3. Update Payments (Delete and Re-create)
+                await tx.invoicePayment.deleteMany({ where: { saleId } });
+                await tx.invoicePayment.createMany({
+                    data: (paymentData.payments || []).map((p: any) => ({
+                        saleId: saleId,
+                        paymentMode: p.paymentMode,
+                        amount: p.amount
+                    }))
+                });
+
+                // 4. Log Activity only when the persisted payment state changed
+                let createdAuditLog = null;
+                if (paymentChanged) {
+                    const paymentPayload = {
+                        version: 2,
+                        type: 'PAYMENT_UPDATE',
+                        invoiceNo: String(originalSale.billNo),
+                        summary: `Payment method updated for Bill #${originalSale.billNo}: ${originalSale.paymentMethod} -> ${paymentData.paymentMethod}`,
+                        payment: {
+                            before: {
+                                method: originalSale.paymentMethod,
+                                paidAmount: Number(originalSale.paidAmount || 0),
+                                payments: previousPayments
+                            },
+                            after: {
+                                method: paymentData.paymentMethod,
+                                paidAmount: Number(paymentData.paidAmount || 0),
+                                payments: nextPayments
+                            }
+                        }
+                    };
+
+                    createdAuditLog = await tx.auditLog.create({
+                        data: {
+                            action: 'PAYMENT_UPDATE',
+                            details: JSON.stringify(paymentPayload),
+                            userId: userId
+                        },
+                        include: {
+                            user: {
+                                select: {
+                                    id: true,
+                                    username: true,
+                                    name: true,
+                                    role: true,
+                                    isActive: true
+                                }
+                            }
+                        }
+                    });
+                }
+
+                // 5. Return refreshed sale
+                return {
+                    success: true,
+                    data: await tx.sale.findUnique({
+                        where: { id: saleId },
+                        include: {
+                            items: true,
+                            payments: true,
+                            user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
+                        }
+                    }),
+                    auditLog: createdAuditLog
+                };
+            } catch (error: any) {
+                console.error('Update Payment failed:', error);
+                return { success: false, error: error.message };
+            }
+        });
     } catch (error: any) {
         console.error('sales:updatePayment transaction error:', error);
         return { success: false, error: error.message };
@@ -2811,6 +3017,7 @@ ipcMain.handle('sales:updateCustomer', async (_event, { saleId, customerName, cu
                     data: {
                         action: 'SALE_UPDATE',
                         details: JSON.stringify({
+                            version: 2,
                             type: 'CUSTOMER_UPDATE',
                             saleId: updated.id,
                             billNo: updated.billNo,
@@ -2820,6 +3027,9 @@ ipcMain.handle('sales:updateCustomer', async (_event, { saleId, customerName, cu
                             summary: `Customer assigned to Bill #${updated.billNo}: ${finalCustName}${validCustPhone ? ` (${validCustPhone})` : ''}`
                         }),
                         userId: userId
+                    },
+                    include: {
+                        user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
                     }
                 });
             } catch (auditErr) {
@@ -2865,421 +3075,421 @@ ipcMain.handle('sales:updateSale', async (_event, { saleId, saleData, userId }) 
 
     let result;
     try {
-      result = await prisma.$transaction(async (tx: any) => {
-        try {
-            // 1. Verify Permission
-            const user = await tx.user.findUnique({ where: { id: userId } });
-            if (!user?.isActive || (user?.role !== 'ADMIN' && !user?.permEditSales)) {
-                throw new Error("Unauthorized: You do not have permission to edit finalized sales.");
-            }
-
-            // 2. Fetch Original Sale
-            const originalSale = await tx.sale.findUnique({
-                where: { id: saleId },
-                include: { items: true, payments: true, exchanges: { select: { id: true } }, refunds: { select: { id: true } } }
-            });
-            if (!originalSale) throw new Error("Sale not found.");
-            const editLockReason = getSaleEditLockReason(originalSale);
-            if (editLockReason) throw new Error(editLockReason);
-            if (!isSameLocalBusinessDay(originalSale.actualSaleDate || originalSale.createdAt)) {
-                throw new Error(`Bill #${originalSale.billNo} is from another business day and cannot be updated in POS.`);
-            }
-            const laterSale = await findLaterSaleOnBusinessDay(tx, originalSale);
-            if (laterSale) {
-                throw new Error(`Bill #${originalSale.billNo} is no longer the latest bill for this business day. A newer bill (#${laterSale.billNo}) exists.`);
-            }
-
-            const oldQtyByVariant = new Map<string, number>();
-            for (const item of originalSale.items) {
-                oldQtyByVariant.set(item.variantId, (oldQtyByVariant.get(item.variantId) || 0) + item.quantity);
-            }
-
-            const newItems = normalizedSaleData.items || [];
-            const newQtyByVariant = new Map<string, number>();
-            for (const item of newItems) {
-                newQtyByVariant.set(item.variantId, (newQtyByVariant.get(item.variantId) || 0) + item.quantity);
-            }
-
-            const affectedVariantIds = new Set<string>([
-                ...oldQtyByVariant.keys(),
-                ...newQtyByVariant.keys()
-            ]);
-
-            // ST-02: Reject sale updates that increase/add items in preparation state
-            const addedVariantIds = Array.from(affectedVariantIds).filter(vid => {
-                const oldQty = oldQtyByVariant.get(vid) || 0;
-                const newQty = newQtyByVariant.get(vid) || 0;
-                return newQty > oldQty;
-            });
-            if (addedVariantIds.length > 0 && await checkAnyVariantPreparedSafe(tx, addedVariantIds)) {
-                throw new Error('Stock conversion pending for this item. Cannot be sold until converted.');
-            }
-            await assertTrackedStockAvailable(tx, Array.from(affectedVariantIds).map(variantId => ({
-                variantId, quantity: (newQtyByVariant.get(variantId) || 0) - (oldQtyByVariant.get(variantId) || 0),
-            })));
-
-            await syncSaleCosts(tx,saleId,newQtyByVariant,oldQtyByVariant);
-            // 3. Update stock based on quantity delta
-            for (const variantId of affectedVariantIds) {
-                const oldQty = oldQtyByVariant.get(variantId) || 0;
-                const newQty = newQtyByVariant.get(variantId) || 0;
-                const delta = newQty - oldQty;
-                if (delta === 0) continue;
-
-                if (delta > 0) {
-                    // More items sold now -> reduce stock
-                    await tx.productVariant.update({
-                        where: { id: variantId },
-                        data: { stock: { decrement: delta }, isSynced: false }
-                    });
-                    await tx.inventoryMovement.create({
-                        data: {
-                            variantId,
-                            type: 'OUT',
-                            quantity: -delta,
-                            reason: `Sale Update: additional qty on Bill #${originalSale.billNo}`,
-                            reference: saleId,
-                            createdBy: userId
-                        }
-                    });
-                } else {
-                    // Fewer items sold now -> return stock
-                    const restockQty = Math.abs(delta);
-                    await tx.productVariant.update({
-                        where: { id: variantId },
-                        data: { stock: { increment: restockQty }, isSynced: false }
-                    });
-                    await tx.inventoryMovement.create({
-                        data: {
-                            variantId,
-                            type: 'IN',
-                            quantity: restockQty,
-                            reason: `Sale Update: item removed/reduced on Bill #${originalSale.billNo}`,
-                            reference: saleId,
-                            createdBy: userId
-                        }
-                    });
+        result = await prisma.$transaction(async (tx: any) => {
+            try {
+                // 1. Verify Permission
+                const user = await tx.user.findUnique({ where: { id: userId } });
+                if (!user?.isActive || (user?.role !== 'ADMIN' && !user?.permEditSales)) {
+                    throw new Error("Unauthorized: You do not have permission to edit finalized sales.");
                 }
-            }
 
-            // 4. Replace sale items with updated set
-            await tx.saleItem.deleteMany({ where: { saleId } });
-            if (newItems.length > 0) {
-                await tx.saleItem.createMany({
-                    data: newItems.map((item: any) => ({
-                        saleId,
-                        variantId: item.variantId,
-                        productName: item.productName,
-                        variantInfo: item.variantInfo,
-                        quantity: item.quantity,
-                        mrp: item.mrp,
-                        sellingPrice: item.sellingPrice,
-                        discount: item.discount || 0,
-                        taxRate: item.taxRate || 0,
-                        taxAmount: item.taxAmount || 0,
-                        total: item.total || 0
-                    }))
+                // 2. Fetch Original Sale
+                const originalSale = await tx.sale.findUnique({
+                    where: { id: saleId },
+                    include: { items: true, payments: true, exchanges: { select: { id: true } }, refunds: { select: { id: true } } }
                 });
-            }
+                if (!originalSale) throw new Error("Sale not found.");
+                const editLockReason = getSaleEditLockReason(originalSale);
+                if (editLockReason) throw new Error(editLockReason);
+                if (!isSameLocalBusinessDay(originalSale.actualSaleDate || originalSale.createdAt)) {
+                    throw new Error(`Bill #${originalSale.billNo} is from another business day and cannot be updated in POS.`);
+                }
+                const laterSale = await findLaterSaleOnBusinessDay(tx, originalSale);
+                if (laterSale) {
+                    throw new Error(`Bill #${originalSale.billNo} is no longer the latest bill for this business day. A newer bill (#${laterSale.billNo}) exists.`);
+                }
 
-            // 5. Update sale totals/header
-            const oldItemCount = originalSale.items.reduce((sum: number, it: any) => sum + it.quantity, 0);
-            const newItemCount = newItems.reduce((sum: number, it: any) => sum + (it.quantity || 0), 0);
+                const oldQtyByVariant = new Map<string, number>();
+                for (const item of originalSale.items) {
+                    oldQtyByVariant.set(item.variantId, (oldQtyByVariant.get(item.variantId) || 0) + item.quantity);
+                }
 
-            const describeItem = (item: any) => {
-                const baseName = item.productName || 'Item';
-                const variant = (item.variantInfo || '').trim();
-                return variant ? `${baseName} (${variant})` : baseName;
-            };
+                const newItems = normalizedSaleData.items || [];
+                const newQtyByVariant = new Map<string, number>();
+                for (const item of newItems) {
+                    newQtyByVariant.set(item.variantId, (newQtyByVariant.get(item.variantId) || 0) + item.quantity);
+                }
 
-            const oldItemsByVariant = new Map<string, any>(
-                (originalSale.items || []).map((item: any) => [item.variantId, item])
-            );
-            const newItemsByVariant = new Map<string, any>(
-                (newItems || []).map((item: any) => [item.variantId, item])
-            );
+                const affectedVariantIds = new Set<string>([
+                    ...oldQtyByVariant.keys(),
+                    ...newQtyByVariant.keys()
+                ]);
 
-            const itemChanges: string[] = [];
-            const structuredItemChanges: Array<{
-                type: 'ADDED' | 'REMOVED' | 'QTY_CHANGED' | 'RATE_CHANGED';
-                name: string;
-                variant?: string;
-                oldQty?: number;
-                newQty?: number;
-                oldRate?: number;
-                newRate?: number;
-                rate?: number;
-            }> = [];
+                // ST-02: Reject sale updates that increase/add items in preparation state
+                const addedVariantIds = Array.from(affectedVariantIds).filter(vid => {
+                    const oldQty = oldQtyByVariant.get(vid) || 0;
+                    const newQty = newQtyByVariant.get(vid) || 0;
+                    return newQty > oldQty;
+                });
+                if (addedVariantIds.length > 0 && await checkAnyVariantPreparedSafe(tx, addedVariantIds)) {
+                    throw new Error('Stock conversion pending for this item. Cannot be sold until converted.');
+                }
+                await assertTrackedStockAvailable(tx, Array.from(affectedVariantIds).map(variantId => ({
+                    variantId, quantity: (newQtyByVariant.get(variantId) || 0) - (oldQtyByVariant.get(variantId) || 0),
+                })));
 
-            const changedVariantIds = new Set<string>([
-                ...oldItemsByVariant.keys(),
-                ...newItemsByVariant.keys()
-            ]);
+                await syncSaleCosts(tx, saleId, newQtyByVariant, oldQtyByVariant);
+                // 3. Update stock based on quantity delta
+                for (const variantId of affectedVariantIds) {
+                    const oldQty = oldQtyByVariant.get(variantId) || 0;
+                    const newQty = newQtyByVariant.get(variantId) || 0;
+                    const delta = newQty - oldQty;
+                    if (delta === 0) continue;
 
-            for (const variantId of changedVariantIds) {
-                const oldItem = oldItemsByVariant.get(variantId);
-                const newItem = newItemsByVariant.get(variantId);
+                    if (delta > 0) {
+                        // More items sold now -> reduce stock
+                        await tx.productVariant.update({
+                            where: { id: variantId },
+                            data: { stock: { decrement: delta }, isSynced: false }
+                        });
+                        await tx.inventoryMovement.create({
+                            data: {
+                                variantId,
+                                type: 'OUT',
+                                quantity: -delta,
+                                reason: `Sale Update: additional qty on Bill #${originalSale.billNo}`,
+                                reference: saleId,
+                                createdBy: userId
+                            }
+                        });
+                    } else {
+                        // Fewer items sold now -> return stock
+                        const restockQty = Math.abs(delta);
+                        await tx.productVariant.update({
+                            where: { id: variantId },
+                            data: { stock: { increment: restockQty }, isSynced: false }
+                        });
+                        await tx.inventoryMovement.create({
+                            data: {
+                                variantId,
+                                type: 'IN',
+                                quantity: restockQty,
+                                reason: `Sale Update: item removed/reduced on Bill #${originalSale.billNo}`,
+                                reference: saleId,
+                                createdBy: userId
+                            }
+                        });
+                    }
+                }
 
-                if (!oldItem && newItem) {
-                    const desc = describeItem(newItem);
-                    itemChanges.push(`added ${desc} x${newItem.quantity}`);
-                    structuredItemChanges.push({
-                        type: 'ADDED',
-                        name: newItem.productName || 'Item',
-                        variant: (newItem.variantInfo || '').trim() || undefined,
-                        newQty: Number(newItem.quantity || 1),
-                        rate: Number(newItem.sellingPrice || 0)
+                // 4. Replace sale items with updated set
+                await tx.saleItem.deleteMany({ where: { saleId } });
+                if (newItems.length > 0) {
+                    await tx.saleItem.createMany({
+                        data: newItems.map((item: any) => ({
+                            saleId,
+                            variantId: item.variantId,
+                            productName: item.productName,
+                            variantInfo: item.variantInfo,
+                            quantity: item.quantity,
+                            mrp: item.mrp,
+                            sellingPrice: item.sellingPrice,
+                            discount: item.discount || 0,
+                            taxRate: item.taxRate || 0,
+                            taxAmount: item.taxAmount || 0,
+                            total: item.total || 0
+                        }))
                     });
-                    continue;
                 }
 
-                if (oldItem && !newItem) {
-                    const desc = describeItem(oldItem);
-                    itemChanges.push(`removed ${desc} x${oldItem.quantity}`);
-                    structuredItemChanges.push({
-                        type: 'REMOVED',
-                        name: oldItem.productName || 'Item',
-                        variant: (oldItem.variantInfo || '').trim() || undefined,
-                        oldQty: Number(oldItem.quantity || 1),
-                        rate: Number(oldItem.sellingPrice || 0)
-                    });
-                    continue;
-                }
+                // 5. Update sale totals/header
+                const oldItemCount = originalSale.items.reduce((sum: number, it: any) => sum + it.quantity, 0);
+                const newItemCount = newItems.reduce((sum: number, it: any) => sum + (it.quantity || 0), 0);
 
-                if (oldItem && newItem) {
-                    const oldQty = Number(oldItem.quantity || 0);
-                    const newQty = Number(newItem.quantity || 0);
-                    const oldPrice = Number(oldItem.sellingPrice || 0);
-                    const newPrice = Number(newItem.sellingPrice || 0);
-
-                    if (oldQty !== newQty) {
-                        const desc = describeItem(newItem);
-                        itemChanges.push(`${desc} qty ${oldQty} -> ${newQty}`);
-                        structuredItemChanges.push({
-                            type: 'QTY_CHANGED',
-                            name: newItem.productName || 'Item',
-                            variant: (newItem.variantInfo || '').trim() || undefined,
-                            oldQty,
-                            newQty,
-                            rate: newPrice
-                        });
-                    }
-                    if (oldPrice !== newPrice) {
-                        const desc = describeItem(newItem);
-                        itemChanges.push(`${desc} rate Rs.${oldPrice.toFixed(2)} -> Rs.${newPrice.toFixed(2)}`);
-                        structuredItemChanges.push({
-                            type: 'RATE_CHANGED',
-                            name: newItem.productName || 'Item',
-                            variant: (newItem.variantInfo || '').trim() || undefined,
-                            oldRate: oldPrice,
-                            newRate: newPrice,
-                            newQty
-                        });
-                    }
-                }
-            }
-
-            const oldCustDesc = [originalSale.customerName, originalSale.customerPhone].filter(Boolean).join(' • ') || 'Walk-in Customer';
-            const newCustDesc = [normalizedSaleData.customerName, normalizedSaleData.customerPhone].filter(Boolean).join(' • ') || 'Walk-in Customer';
-            const customerChanged = (originalSale.customerName || '') !== (normalizedSaleData.customerName || '') ||
-                (originalSale.customerPhone || '') !== (normalizedSaleData.customerPhone || '');
-            const customerSummary = customerChanged ? ` | Customer: "${oldCustDesc}" -> "${newCustDesc}"` : '';
-
-            const changeSummary = (itemChanges.length > 0 ? ` | ${itemChanges.join('; ')}` : '') + customerSummary;
-            const updateTag = `[UPDATE ${new Date().toISOString()}] POS edit: items ${oldItemCount} -> ${newItemCount}, total Rs.${originalSale.grandTotal.toFixed(2)} -> Rs.${normalizedSaleData.grandTotal.toFixed(2)}${changeSummary}`;
-
-            const updatedSale = await tx.sale.update({
-                where: { id: saleId },
-                data: {
-                    customerName: normalizedSaleData.customerName,
-                    customerPhone: normalizedSaleData.customerPhone,
-                    subtotal: normalizedSaleData.subtotal,
-                    discount: normalizedSaleData.discount || 0,
-                    discountPercent: normalizedSaleData.discountPercent || 0,
-                    taxAmount: normalizedSaleData.taxAmount || 0,
-                    cgst: normalizedSaleData.cgst || 0,
-                    sgst: normalizedSaleData.sgst || 0,
-                    grandTotal: normalizedSaleData.grandTotal,
-                    paymentMethod: normalizedSaleData.paymentMethod,
-                    paidAmount: normalizedSaleData.paidAmount,
-                    changeAmount: normalizedSaleData.changeAmount,
-                    remarks: normalizedSaleData.remarks
-                        ? `${normalizedSaleData.remarks}\n${updateTag}`
-                        : (originalSale.remarks ? `${originalSale.remarks}\n${updateTag}` : updateTag),
-                    isSynced: false
-                }
-            });
-
-            // Auto-register / sync customer to Customer directory table if updated on sale
-            const updateCustName = (normalizedSaleData.customerName || '').trim();
-            const updateCustPhone = (normalizedSaleData.customerPhone || '').trim() || null;
-            const isUpdateWalkIn = !updateCustName || updateCustName.toLowerCase() === 'walk-in customer' || updateCustName.toLowerCase() === 'walk-in';
-
-            const rawUpdatePhone = (updateCustPhone || '').trim();
-            const updatePhoneDigits = rawUpdatePhone.replace(/\D/g, '');
-            const validUpdateCustPhone = updatePhoneDigits.length >= 10 ? rawUpdatePhone : null;
-
-            if (!isUpdateWalkIn || validUpdateCustPhone) {
-                try {
-                    if (validUpdateCustPhone) {
-                        const existing = await tx.customer.findUnique({
-                            where: { phone: validUpdateCustPhone }
-                        });
-                        if (!existing) {
-                            await tx.customer.create({
-                                data: {
-                                    name: isUpdateWalkIn ? `Customer ${validUpdateCustPhone}` : updateCustName,
-                                    phone: validUpdateCustPhone,
-                                    isSynced: false
-                                }
-                            });
-                        } else if (!isUpdateWalkIn && existing.name.startsWith('Customer ') && updateCustName !== existing.name) {
-                            await tx.customer.update({
-                                where: { id: existing.id },
-                                data: { name: updateCustName, isSynced: false }
-                            });
-                        }
-                    } else if (!isUpdateWalkIn) {
-                        const existing = await tx.customer.findFirst({
-                            where: { name: updateCustName }
-                        });
-                        if (!existing) {
-                            await tx.customer.create({
-                                data: {
-                                    name: updateCustName,
-                                    phone: null,
-                                    isSynced: false
-                                }
-                            });
-                        }
-                    }
-                } catch (autoCustErr) {
-                    console.warn('Customer auto-registration on update skipped:', autoCustErr);
-                }
-            }
-
-            // 6. Replace payments
-            await tx.invoicePayment.deleteMany({ where: { saleId } });
-            await tx.invoicePayment.createMany({
-                data: (normalizedSaleData.payments || []).map((p: any) => ({
-                    saleId: saleId,
-                    paymentMode: p.paymentMode,
-                    amount: p.amount
-                }))
-            });
-
-            // 7. Log Activity (ONLY if actual persisted sale data changed)
-            const normalizeSaleItems = (items: any[] = []) =>
-                items
-                    .map((item: any) => ({
-                        variantId: item.variantId,
-                        productName: item.productName,
-                        variantInfo: item.variantInfo || '',
-                        quantity: Number(item.quantity || 0),
-                        mrp: Number(item.mrp || 0),
-                        sellingPrice: Number(item.sellingPrice || 0),
-                        discount: Number(item.discount || 0),
-                        taxRate: Number(item.taxRate || 0),
-                        taxAmount: Number(item.taxAmount || 0),
-                        total: Number(item.total || 0),
-                    }))
-                    .sort((a: any, b: any) => `${a.variantId}-${a.productName}`.localeCompare(`${b.variantId}-${b.productName}`));
-
-            const normalizePayments = (payments: any[] = []) =>
-                payments
-                    .map((payment: any) => ({
-                        paymentMode: payment.paymentMode,
-                        amount: Number(payment.amount || 0),
-                    }))
-                    .sort((a: any, b: any) => a.paymentMode.localeCompare(b.paymentMode));
-
-            const hasChanges = (
-                originalSale.grandTotal !== updatedSale.grandTotal ||
-                Number(originalSale.subtotal || 0) !== Number(normalizedSaleData.subtotal || 0) ||
-                Number(originalSale.discount || 0) !== Number(normalizedSaleData.discount || 0) ||
-                Number(originalSale.taxAmount || 0) !== Number(normalizedSaleData.taxAmount || 0) ||
-                originalSale.customerName !== normalizedSaleData.customerName ||
-                originalSale.customerPhone !== normalizedSaleData.customerPhone ||
-                originalSale.paymentMethod !== normalizedSaleData.paymentMethod ||
-                Number(originalSale.paidAmount || 0) !== Number(normalizedSaleData.paidAmount || 0) ||
-                Number(originalSale.changeAmount || 0) !== Number(normalizedSaleData.changeAmount || 0) ||
-                JSON.stringify(normalizeSaleItems(originalSale.items || [])) !== JSON.stringify(normalizeSaleItems(newItems || [])) ||
-                JSON.stringify(normalizePayments(originalSale.payments || [])) !== JSON.stringify(normalizePayments(normalizedSaleData.payments || []))
-            );
-
-            let createdAuditLog = null;
-            if (hasChanges) {
-                const changePayload = {
-                    version: 2,
-                    type: 'SALE_UPDATE',
-                    invoiceNo: String(originalSale.billNo),
-                    summary: `Bill #${originalSale.billNo} modified: Total Rs.${originalSale.grandTotal.toFixed(2)} -> Rs.${updatedSale.grandTotal.toFixed(2)}${changeSummary}`,
-                    totals: {
-                        before: {
-                            grandTotal: Number(originalSale.grandTotal || 0),
-                            subtotal: Number(originalSale.subtotal || 0),
-                            discount: Number(originalSale.discount || 0),
-                            discountPercent: Number(originalSale.discountPercent || 0),
-                            taxAmount: Number(originalSale.taxAmount || 0),
-                            itemCount: oldItemCount,
-                            paymentMethod: originalSale.paymentMethod,
-                            customerName: originalSale.customerName || undefined,
-                            customerPhone: originalSale.customerPhone || undefined
-                        },
-                        after: {
-                            grandTotal: Number(updatedSale.grandTotal || 0),
-                            subtotal: Number(normalizedSaleData.subtotal || 0),
-                            discount: Number(normalizedSaleData.discount || 0),
-                            discountPercent: Number(normalizedSaleData.discountPercent || 0),
-                            taxAmount: Number(normalizedSaleData.taxAmount || 0),
-                            itemCount: newItemCount,
-                            paymentMethod: normalizedSaleData.paymentMethod,
-                            customerName: normalizedSaleData.customerName || undefined,
-                            customerPhone: normalizedSaleData.customerPhone || undefined
-                        }
-                    },
-                    itemChanges: structuredItemChanges,
-                    remarks: updateTag
+                const describeItem = (item: any) => {
+                    const baseName = item.productName || 'Item';
+                    const variant = (item.variantInfo || '').trim();
+                    return variant ? `${baseName} (${variant})` : baseName;
                 };
 
-                createdAuditLog = await tx.auditLog.create({
-                    data: {
-                        action: 'SALE_UPDATE',
-                        details: JSON.stringify(changePayload),
-                        userId: userId
-                    },
-                    include: {
-                        user: {
-                            select: {
-                                id: true,
-                                username: true,
-                                name: true,
-                                role: true,
-                                isActive: true
-                            }
+                const oldItemsByVariant = new Map<string, any>(
+                    (originalSale.items || []).map((item: any) => [item.variantId, item])
+                );
+                const newItemsByVariant = new Map<string, any>(
+                    (newItems || []).map((item: any) => [item.variantId, item])
+                );
+
+                const itemChanges: string[] = [];
+                const structuredItemChanges: Array<{
+                    type: 'ADDED' | 'REMOVED' | 'QTY_CHANGED' | 'RATE_CHANGED';
+                    name: string;
+                    variant?: string;
+                    oldQty?: number;
+                    newQty?: number;
+                    oldRate?: number;
+                    newRate?: number;
+                    rate?: number;
+                }> = [];
+
+                const changedVariantIds = new Set<string>([
+                    ...oldItemsByVariant.keys(),
+                    ...newItemsByVariant.keys()
+                ]);
+
+                for (const variantId of changedVariantIds) {
+                    const oldItem = oldItemsByVariant.get(variantId);
+                    const newItem = newItemsByVariant.get(variantId);
+
+                    if (!oldItem && newItem) {
+                        const desc = describeItem(newItem);
+                        itemChanges.push(`added ${desc} x${newItem.quantity}`);
+                        structuredItemChanges.push({
+                            type: 'ADDED',
+                            name: newItem.productName || 'Item',
+                            variant: (newItem.variantInfo || '').trim() || undefined,
+                            newQty: Number(newItem.quantity || 1),
+                            rate: Number(newItem.sellingPrice || 0)
+                        });
+                        continue;
+                    }
+
+                    if (oldItem && !newItem) {
+                        const desc = describeItem(oldItem);
+                        itemChanges.push(`removed ${desc} x${oldItem.quantity}`);
+                        structuredItemChanges.push({
+                            type: 'REMOVED',
+                            name: oldItem.productName || 'Item',
+                            variant: (oldItem.variantInfo || '').trim() || undefined,
+                            oldQty: Number(oldItem.quantity || 1),
+                            rate: Number(oldItem.sellingPrice || 0)
+                        });
+                        continue;
+                    }
+
+                    if (oldItem && newItem) {
+                        const oldQty = Number(oldItem.quantity || 0);
+                        const newQty = Number(newItem.quantity || 0);
+                        const oldPrice = Number(oldItem.sellingPrice || 0);
+                        const newPrice = Number(newItem.sellingPrice || 0);
+
+                        if (oldQty !== newQty) {
+                            const desc = describeItem(newItem);
+                            itemChanges.push(`${desc} qty ${oldQty} -> ${newQty}`);
+                            structuredItemChanges.push({
+                                type: 'QTY_CHANGED',
+                                name: newItem.productName || 'Item',
+                                variant: (newItem.variantInfo || '').trim() || undefined,
+                                oldQty,
+                                newQty,
+                                rate: newPrice
+                            });
+                        }
+                        if (oldPrice !== newPrice) {
+                            const desc = describeItem(newItem);
+                            itemChanges.push(`${desc} rate Rs.${oldPrice.toFixed(2)} -> Rs.${newPrice.toFixed(2)}`);
+                            structuredItemChanges.push({
+                                type: 'RATE_CHANGED',
+                                name: newItem.productName || 'Item',
+                                variant: (newItem.variantInfo || '').trim() || undefined,
+                                oldRate: oldPrice,
+                                newRate: newPrice,
+                                newQty
+                            });
                         }
                     }
-                });
-            }
+                }
 
-            // 8. Return refreshed sale
-            return {
-                success: true,
-                data: await tx.sale.findUnique({
+                const oldCustDesc = [originalSale.customerName, originalSale.customerPhone].filter(Boolean).join(' • ') || 'Walk-in Customer';
+                const newCustDesc = [normalizedSaleData.customerName, normalizedSaleData.customerPhone].filter(Boolean).join(' • ') || 'Walk-in Customer';
+                const customerChanged = (originalSale.customerName || '') !== (normalizedSaleData.customerName || '') ||
+                    (originalSale.customerPhone || '') !== (normalizedSaleData.customerPhone || '');
+                const customerSummary = customerChanged ? ` | Customer: "${oldCustDesc}" -> "${newCustDesc}"` : '';
+
+                const changeSummary = (itemChanges.length > 0 ? ` | ${itemChanges.join('; ')}` : '') + customerSummary;
+                const updateTag = `[UPDATE ${new Date().toISOString()}] POS edit: items ${oldItemCount} -> ${newItemCount}, total Rs.${originalSale.grandTotal.toFixed(2)} -> Rs.${normalizedSaleData.grandTotal.toFixed(2)}${changeSummary}`;
+
+                const updatedSale = await tx.sale.update({
                     where: { id: saleId },
-                    include: {
-                        items: true,
-                        payments: true,
-                        user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
+                    data: {
+                        customerName: normalizedSaleData.customerName,
+                        customerPhone: normalizedSaleData.customerPhone,
+                        subtotal: normalizedSaleData.subtotal,
+                        discount: normalizedSaleData.discount || 0,
+                        discountPercent: normalizedSaleData.discountPercent || 0,
+                        taxAmount: normalizedSaleData.taxAmount || 0,
+                        cgst: normalizedSaleData.cgst || 0,
+                        sgst: normalizedSaleData.sgst || 0,
+                        grandTotal: normalizedSaleData.grandTotal,
+                        paymentMethod: normalizedSaleData.paymentMethod,
+                        paidAmount: normalizedSaleData.paidAmount,
+                        changeAmount: normalizedSaleData.changeAmount,
+                        remarks: normalizedSaleData.remarks
+                            ? `${normalizedSaleData.remarks}\n${updateTag}`
+                            : (originalSale.remarks ? `${originalSale.remarks}\n${updateTag}` : updateTag),
+                        isSynced: false
                     }
-                }),
-                auditLog: createdAuditLog
-            };
-        } catch (error: any) {
-            console.error('Update Sale failed:', error);
-            throw error; // Roll back any earlier stock/item writes on failure.
-        }
-      });
+                });
+
+                // Auto-register / sync customer to Customer directory table if updated on sale
+                const updateCustName = (normalizedSaleData.customerName || '').trim();
+                const updateCustPhone = (normalizedSaleData.customerPhone || '').trim() || null;
+                const isUpdateWalkIn = !updateCustName || updateCustName.toLowerCase() === 'walk-in customer' || updateCustName.toLowerCase() === 'walk-in';
+
+                const rawUpdatePhone = (updateCustPhone || '').trim();
+                const updatePhoneDigits = rawUpdatePhone.replace(/\D/g, '');
+                const validUpdateCustPhone = updatePhoneDigits.length >= 10 ? rawUpdatePhone : null;
+
+                if (!isUpdateWalkIn || validUpdateCustPhone) {
+                    try {
+                        if (validUpdateCustPhone) {
+                            const existing = await tx.customer.findUnique({
+                                where: { phone: validUpdateCustPhone }
+                            });
+                            if (!existing) {
+                                await tx.customer.create({
+                                    data: {
+                                        name: isUpdateWalkIn ? `Customer ${validUpdateCustPhone}` : updateCustName,
+                                        phone: validUpdateCustPhone,
+                                        isSynced: false
+                                    }
+                                });
+                            } else if (!isUpdateWalkIn && existing.name.startsWith('Customer ') && updateCustName !== existing.name) {
+                                await tx.customer.update({
+                                    where: { id: existing.id },
+                                    data: { name: updateCustName, isSynced: false }
+                                });
+                            }
+                        } else if (!isUpdateWalkIn) {
+                            const existing = await tx.customer.findFirst({
+                                where: { name: updateCustName }
+                            });
+                            if (!existing) {
+                                await tx.customer.create({
+                                    data: {
+                                        name: updateCustName,
+                                        phone: null,
+                                        isSynced: false
+                                    }
+                                });
+                            }
+                        }
+                    } catch (autoCustErr) {
+                        console.warn('Customer auto-registration on update skipped:', autoCustErr);
+                    }
+                }
+
+                // 6. Replace payments
+                await tx.invoicePayment.deleteMany({ where: { saleId } });
+                await tx.invoicePayment.createMany({
+                    data: (normalizedSaleData.payments || []).map((p: any) => ({
+                        saleId: saleId,
+                        paymentMode: p.paymentMode,
+                        amount: p.amount
+                    }))
+                });
+
+                // 7. Log Activity (ONLY if actual persisted sale data changed)
+                const normalizeSaleItems = (items: any[] = []) =>
+                    items
+                        .map((item: any) => ({
+                            variantId: item.variantId,
+                            productName: item.productName,
+                            variantInfo: item.variantInfo || '',
+                            quantity: Number(item.quantity || 0),
+                            mrp: Number(item.mrp || 0),
+                            sellingPrice: Number(item.sellingPrice || 0),
+                            discount: Number(item.discount || 0),
+                            taxRate: Number(item.taxRate || 0),
+                            taxAmount: Number(item.taxAmount || 0),
+                            total: Number(item.total || 0),
+                        }))
+                        .sort((a: any, b: any) => `${a.variantId}-${a.productName}`.localeCompare(`${b.variantId}-${b.productName}`));
+
+                const normalizePayments = (payments: any[] = []) =>
+                    payments
+                        .map((payment: any) => ({
+                            paymentMode: payment.paymentMode,
+                            amount: Number(payment.amount || 0),
+                        }))
+                        .sort((a: any, b: any) => a.paymentMode.localeCompare(b.paymentMode));
+
+                const hasChanges = (
+                    originalSale.grandTotal !== updatedSale.grandTotal ||
+                    Number(originalSale.subtotal || 0) !== Number(normalizedSaleData.subtotal || 0) ||
+                    Number(originalSale.discount || 0) !== Number(normalizedSaleData.discount || 0) ||
+                    Number(originalSale.taxAmount || 0) !== Number(normalizedSaleData.taxAmount || 0) ||
+                    originalSale.customerName !== normalizedSaleData.customerName ||
+                    originalSale.customerPhone !== normalizedSaleData.customerPhone ||
+                    originalSale.paymentMethod !== normalizedSaleData.paymentMethod ||
+                    Number(originalSale.paidAmount || 0) !== Number(normalizedSaleData.paidAmount || 0) ||
+                    Number(originalSale.changeAmount || 0) !== Number(normalizedSaleData.changeAmount || 0) ||
+                    JSON.stringify(normalizeSaleItems(originalSale.items || [])) !== JSON.stringify(normalizeSaleItems(newItems || [])) ||
+                    JSON.stringify(normalizePayments(originalSale.payments || [])) !== JSON.stringify(normalizePayments(normalizedSaleData.payments || []))
+                );
+
+                let createdAuditLog = null;
+                if (hasChanges) {
+                    const changePayload = {
+                        version: 2,
+                        type: 'SALE_UPDATE',
+                        invoiceNo: String(originalSale.billNo),
+                        summary: `Bill #${originalSale.billNo} modified: Total Rs.${originalSale.grandTotal.toFixed(2)} -> Rs.${updatedSale.grandTotal.toFixed(2)}${changeSummary}`,
+                        totals: {
+                            before: {
+                                grandTotal: Number(originalSale.grandTotal || 0),
+                                subtotal: Number(originalSale.subtotal || 0),
+                                discount: Number(originalSale.discount || 0),
+                                discountPercent: Number(originalSale.discountPercent || 0),
+                                taxAmount: Number(originalSale.taxAmount || 0),
+                                itemCount: oldItemCount,
+                                paymentMethod: originalSale.paymentMethod,
+                                customerName: originalSale.customerName || undefined,
+                                customerPhone: originalSale.customerPhone || undefined
+                            },
+                            after: {
+                                grandTotal: Number(updatedSale.grandTotal || 0),
+                                subtotal: Number(normalizedSaleData.subtotal || 0),
+                                discount: Number(normalizedSaleData.discount || 0),
+                                discountPercent: Number(normalizedSaleData.discountPercent || 0),
+                                taxAmount: Number(normalizedSaleData.taxAmount || 0),
+                                itemCount: newItemCount,
+                                paymentMethod: normalizedSaleData.paymentMethod,
+                                customerName: normalizedSaleData.customerName || undefined,
+                                customerPhone: normalizedSaleData.customerPhone || undefined
+                            }
+                        },
+                        itemChanges: structuredItemChanges,
+                        remarks: updateTag
+                    };
+
+                    createdAuditLog = await tx.auditLog.create({
+                        data: {
+                            action: 'SALE_UPDATE',
+                            details: JSON.stringify(changePayload),
+                            userId: userId
+                        },
+                        include: {
+                            user: {
+                                select: {
+                                    id: true,
+                                    username: true,
+                                    name: true,
+                                    role: true,
+                                    isActive: true
+                                }
+                            }
+                        }
+                    });
+                }
+
+                // 8. Return refreshed sale
+                return {
+                    success: true,
+                    data: await tx.sale.findUnique({
+                        where: { id: saleId },
+                        include: {
+                            items: true,
+                            payments: true,
+                            user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
+                        }
+                    }),
+                    auditLog: createdAuditLog
+                };
+            } catch (error: any) {
+                console.error('Update Sale failed:', error);
+                throw error; // Roll back any earlier stock/item writes on failure.
+            }
+        });
     } catch (error: any) {
         console.error('sales:updateSale transaction error:', error);
         return { success: false, error: error.message };
@@ -3329,421 +3539,425 @@ createSecureIpcHandler(
         let result: any;
         try {
             result = await prisma.$transaction(async (tx: any) => {
-        try {
-            const now = new Date();
-            const sanitizedNotes = sanitizeString(exchangeData.notes, 500);
-            const returnedItems = (exchangeData.items || []).filter((item: any) => item.returnedId && (item.returnedQty || 0) > 0);
-            const newItems = (exchangeData.items || []).filter((item: any) => item.newId && (item.newQty || 0) > 0);
+                try {
+                    const now = new Date();
+                    const sanitizedNotes = sanitizeString(exchangeData.notes, 500);
+                    const returnedItems = (exchangeData.items || []).filter((item: any) => item.returnedId && (item.returnedQty || 0) > 0);
+                    const newItems = (exchangeData.items || []).filter((item: any) => item.newId && (item.newQty || 0) > 0);
 
-            for (const item of exchangeData.items || []) {
-                if ((item.returnedId && (!Number.isInteger(item.returnedQty) || item.returnedQty < 0)) ||
-                    (item.newId && (!Number.isInteger(item.newQty) || item.newQty < 0))) {
-                    throw new Error('Exchange quantities must be non-negative whole numbers.');
-                }
-            }
-
-            if (returnedItems.length === 0) {
-                throw new Error('Exchange requires at least one returned item.');
-            }
-            if (newItems.length === 0) {
-                throw new Error('Exchange requires at least one replacement item. For returns only, please process a Refund.');
-            }
-
-            const originalSale = await tx.sale.findUnique({
-                where: { id: exchangeData.originalInvoiceId },
-                include: {
-                    items: true,
-                    refunds: { include: { items: true } },
-                    exchanges: { include: { items: true } }
-                }
-            });
-            if (!originalSale) {
-                throw new Error('Original invoice not found for exchange.');
-            }
-            if (originalSale.status === 'VOIDED') {
-                throw new Error('Voided invoices cannot be exchanged.');
-            }
-
-            const originalItemsByVariant = new Map<string, any>(
-                (originalSale.items || []).map((item: any) => [item.variantId, item])
-            );
-
-            // Exchange credit uses MRP (sellingPrice), not net-paid-after-discount
-            const totalReturnedValue = returnedItems.reduce((sum: number, item: any) => {
-                if ((item.returnedQty || 0) <= 0) {
-                    throw new Error('Returned quantity must be greater than zero.');
-                }
-                const saleItem = originalItemsByVariant.get(item.returnedId);
-                if (!saleItem) {
-                    throw new Error(`Returned item not found in original invoice: ${item.returnedId}`);
-                }
-                const unitMrp = Number(saleItem.sellingPrice || 0);
-                return sum + (unitMrp * Number(item.returnedQty || 0));
-            }, 0);
-
-            const replacementVariants = newItems.length > 0
-                ? await tx.productVariant.findMany({
-                    where: { id: { in: newItems.map((i: any) => i.newId) } },
-                    include: { product: true }
-                })
-                : [];
-
-            // ST-02: Reject replacement items that are in preparation state
-            const replacementIds = newItems.map((i: any) => i.newId).filter(Boolean);
-            if (replacementIds.length > 0 && await checkAnyVariantPreparedSafe(tx, replacementIds)) {
-                throw new Error('Stock conversion pending for this item. Cannot be sold until converted.');
-            }
-
-            const enrichedReplacementVariants = await enrichCatalogueVariants(tx, replacementVariants, user);
-            const replacementVariantById = new Map<string, any>(
-                enrichedReplacementVariants.map((variant: any) => [variant.id, variant])
-            );
-
-            const totalNewValue = newItems.reduce((sum: number, item: any) => {
-                if ((item.newQty || 0) <= 0) {
-                    throw new Error('Replacement quantity must be greater than zero.');
-                }
-                const variant = replacementVariantById.get(item.newId);
-                if (!variant) {
-                    throw new Error(`Replacement item not found: ${item.newId}`);
-                }
-                return sum + (Number(variant.sellingPrice || 0) * Number(item.newQty || 0));
-            }, 0);
-
-            // Apply bill-level discount from the exchange modal
-            const exchangeItemDiscount = roundCurrency(Math.max(0, Number(exchangeData.discount || 0)));
-            const discountedNewValue = roundCurrency(totalNewValue - exchangeItemDiscount);
-
-            // Cap exchange credit to the discounted new bill subtotal (no cash refunds in exchange)
-            const exchangeCreditApplied = Math.min(totalReturnedValue, discountedNewValue);
-            const netPayable = roundCurrency(Math.max(0, discountedNewValue - exchangeCreditApplied));
-            const normalizedDifferenceAmount = roundCurrency(discountedNewValue - totalReturnedValue);
-            // Store credit: if returned value > discounted new value, the excess becomes a credit note
-            const storeCreditBalance = roundCurrency(Math.max(0, totalReturnedValue - discountedNewValue));
-            const exchangePayments = (exchangeData.payments || [])
-                .filter((payment: any) => Number(payment.amount || 0) > 0)
-                .map((payment: any) => ({
-                    paymentMode: payment.paymentMode,
-                    amount: roundCurrency(payment.amount)
-                }));
-            const exchangePaymentsTotal = roundCurrency(
-                exchangePayments.reduce((sum: number, payment: any) => sum + Number(payment.amount || 0), 0)
-            );
-
-            if (exchangePayments.some((payment: any) => !payment.paymentMode)) {
-                throw new Error('Exchange payments must include a payment mode.');
-            }
-            if (exchangePaymentsTotal !== netPayable) {
-                throw new Error('Exchange payment total does not match the payable amount.');
-            }
-
-            // 2. IMMUTABLE BILL: Validate returned quantities but DO NOT modify original sale items or totals
-            validateReturnQuantities(originalSale, returnedItems.map((item: any) => ({ id: item.returnedId, qty: item.returnedQty })));
-            for (const item of returnedItems) {
-                const saleItem = originalSale.items.find((si: any) => si.variantId === item.returnedId);
-                if (!saleItem) {
-                    throw new Error(`Returned item not found in original invoice: ${item.returnedId}`);
-                }
-                const refundedQty = (originalSale.refunds || []).reduce((sum: number, refund: any) => {
-                    const refundItem = (refund.items || []).find((ri: any) => ri.variantId === item.returnedId);
-                    return sum + (refundItem?.quantity || 0);
-                }, 0);
-                // Also count quantities already returned via previous exchanges
-                const previouslyExchangedQty = (originalSale.exchanges || []).reduce((sum: number, ex: any) => {
-                    return sum + (ex.items || [])
-                        .filter((ei: any) => ei.returnedItemId === item.returnedId)
-                        .reduce((s: number, ei: any) => s + (ei.returnedQty || 0), 0);
-                }, 0);
-                const availableQty = Math.max(0, saleItem.quantity - refundedQty - previouslyExchangedQty);
-                if (availableQty < item.returnedQty) {
-                    throw new Error(`Returned qty exceeds available qty for ${saleItem.productName}`);
-                }
-                // Original SaleItem rows are NOT modified — bill remains immutable
-            }
-
-            const returnStockRoutes = await resolveReturnStockRoutes(tx, returnedItems.map((item: any) => ({
-                sourceVariantId: item.returnedId, quantity: item.returnedQty, choice: item.stockChoice,
-            })), user);
-            await assertTrackedStockAvailable(tx, [
-                ...newItems.map((item: any) => ({ variantId: item.newId, quantity: item.newQty })),
-                ...Array.from(returnStockRoutes.values()).filter(route => route.targetVariantId).map(route => ({
-                    variantId: route.targetVariantId!, quantity: -route.quantity,
-                })),
-            ]);
-
-            // 3. Create Exchange Entry
-            const exchange = await tx.exchange.create({
-                data: {
-                    originalInvoiceId: exchangeData.originalInvoiceId,
-                    exchangeDate: now,
-                    differenceAmount: normalizedDifferenceAmount,
-                    notes: sanitizedNotes,
-                    createdBy: exchangeData.userId,
-                    items: {
-                        create: exchangeData.items.map((item: any) => ({
-                            returnedItemId: item.returnedId,
-                            returnedQty: item.returnedQty,
-                            newItemId: item.newId,
-                            newQty: item.newQty,
-                            priceDiff: item.priceDiff
-                        }))
-                    },
-                    payments: {
-                        create: exchangePayments
-                    }
-                }
-            });
-
-            // 4. Create replacement sale on exchange date
-            const replacementPaymentMethod = ['CASH', 'CARD', 'UPI', 'SPLIT'].includes(exchangeData.replacementPaymentMethod)
-                ? exchangeData.replacementPaymentMethod
-                : (['CASH', 'CARD', 'UPI', 'SPLIT'].includes(originalSale.paymentMethod) ? originalSale.paymentMethod : 'CASH');
-
-            let replacementSale: any = null;
-            if (newItems.length > 0) {
-                const nextBillNo = await getNextBillNoForDate(new Date(), tx);
-
-                const replacementSaleItems = newItems.map((item: any) => {
-                    const variant = replacementVariantById.get(item.newId);
-                    const taxRate = variant?.product?.taxRate || 0;
-                    const lineBase = (item.newQty || 0) * (variant?.sellingPrice || 0);
-                    const lineTax = taxRate > 0 ? (lineBase * taxRate) / (100 + taxRate) : 0;
-
-                    return {
-                        variantId: item.newId,
-                        productName: formatVariantDescription(variant?.product?.name || 'Unknown Item', variant),
-                        variantInfo: '',
-                        quantity: item.newQty || 0,
-                        mrp: variant?.mrp || variant?.sellingPrice || 0,
-                        sellingPrice: variant?.sellingPrice || 0,
-                        discount: 0,
-                        taxRate,
-                        taxAmount: lineTax,
-                        total: lineBase
-                    };
-                });
-
-                const subtotal = replacementSaleItems.reduce((sum: number, line: any) => sum + (line.sellingPrice * line.quantity), 0);
-                const grossTotal = replacementSaleItems.reduce((sum: number, line: any) => sum + line.total, 0);
-                // Apply discount: grandTotal = gross - discount, then recalculate tax on discounted amount
-                const discountedGrandTotal = roundCurrency(grossTotal - exchangeItemDiscount);
-                // Recalculate GST on the discounted grand total (GST-inclusive back-calculation)
-                const GST_INCLUSIVE_FACTOR = 1.05;
-                const discountedTaxable = roundCurrency(discountedGrandTotal / GST_INCLUSIVE_FACTOR);
-                const discountedTaxAmount = roundCurrency(discountedGrandTotal - discountedTaxable);
-
-                const replacementSalePayments = [
-                    ...(exchangeCreditApplied > 0 ? [{
-                        paymentMode: 'EXCHANGE_CREDIT',
-                        amount: roundCurrency(exchangeCreditApplied)
-                    }] : []),
-                    ...exchangePayments
-                ];
-
-                const discountNote = exchangeItemDiscount > 0 ? `, Discount: Rs.${exchangeItemDiscount.toFixed(2)}` : '';
-                replacementSale = await tx.sale.create({
-                    data: {
-                        billNo: nextBillNo,
-                        userId: exchangeData.userId,
-                        customerName: originalSale.customerName,
-                        customerPhone: originalSale.customerPhone,
-                        subtotal,
-                        discount: exchangeItemDiscount,
-                        discountPercent: subtotal > 0 ? roundCurrency((exchangeItemDiscount / subtotal) * 100) : 0,
-                        taxAmount: discountedTaxAmount,
-                        cgst: roundCurrency(discountedTaxAmount / 2),
-                        sgst: roundCurrency(discountedTaxAmount / 2),
-                        grandTotal: discountedGrandTotal,
-                        paymentMethod: netPayable > 0 ? replacementPaymentMethod : 'EXCHANGE',
-                        paidAmount: netPayable, // Only the fresh money collected today
-                        changeAmount: 0,
-                        remarks: `Replacement sale for Invoice #${originalSale.billNo}. Exchange Ref: ${exchange.id}. New: Rs.${grossTotal.toFixed(2)}${discountNote}, Credit: Rs.${exchangeCreditApplied.toFixed(2)}, Payable: Rs.${netPayable.toFixed(2)}${storeCreditBalance > 0 ? `. STORE CREDIT NOTE: Rs.${storeCreditBalance.toFixed(2)} issued to customer for future use.` : ''}`,
-                        createdAt: now,
-                        items: {
-                            create: replacementSaleItems
-                        },
-                        payments: {
-                            create: replacementSalePayments
+                    for (const item of exchangeData.items || []) {
+                        if ((item.returnedId && (!Number.isInteger(item.returnedQty) || item.returnedQty < 0)) ||
+                            (item.newId && (!Number.isInteger(item.newQty) || item.newQty < 0))) {
+                            throw new Error('Exchange quantities must be non-negative whole numbers.');
                         }
                     }
-                });
-            }
 
-            // Save the agreed exchange values in the same transaction as both stock legs.
-            // Surplus credit is a customer obligation, never extra sale revenue.
-            await tx.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS ExchangeRevenue (
+                    if (returnedItems.length === 0) {
+                        throw new Error('Exchange requires at least one returned item.');
+                    }
+                    if (newItems.length === 0) {
+                        throw new Error('Exchange requires at least one replacement item. For returns only, please process a Refund.');
+                    }
+
+                    const originalSale = await tx.sale.findUnique({
+                        where: { id: exchangeData.originalInvoiceId },
+                        include: {
+                            items: true,
+                            refunds: { include: { items: true } },
+                            exchanges: { include: { items: true } }
+                        }
+                    });
+                    if (!originalSale) {
+                        throw new Error('Original invoice not found for exchange.');
+                    }
+                    if (originalSale.status === 'VOIDED') {
+                        throw new Error('Voided invoices cannot be exchanged.');
+                    }
+
+                    const originalItemsByVariant = new Map<string, any>(
+                        (originalSale.items || []).map((item: any) => [item.variantId, item])
+                    );
+
+                    // Exchange credit uses MRP (sellingPrice), not net-paid-after-discount
+                    const totalReturnedValue = returnedItems.reduce((sum: number, item: any) => {
+                        if ((item.returnedQty || 0) <= 0) {
+                            throw new Error('Returned quantity must be greater than zero.');
+                        }
+                        const saleItem = originalItemsByVariant.get(item.returnedId);
+                        if (!saleItem) {
+                            throw new Error(`Returned item not found in original invoice: ${item.returnedId}`);
+                        }
+                        const unitMrp = Number(saleItem.sellingPrice || 0);
+                        return sum + (unitMrp * Number(item.returnedQty || 0));
+                    }, 0);
+
+                    const replacementVariants = newItems.length > 0
+                        ? await tx.productVariant.findMany({
+                            where: { id: { in: newItems.map((i: any) => i.newId) } },
+                            include: { product: true }
+                        })
+                        : [];
+
+                    // ST-02: Reject replacement items that are in preparation state
+                    const replacementIds = newItems.map((i: any) => i.newId).filter(Boolean);
+                    if (replacementIds.length > 0 && await checkAnyVariantPreparedSafe(tx, replacementIds)) {
+                        throw new Error('Stock conversion pending for this item. Cannot be sold until converted.');
+                    }
+
+                    const enrichedReplacementVariants = await enrichCatalogueVariants(tx, replacementVariants, user);
+                    const replacementVariantById = new Map<string, any>(
+                        enrichedReplacementVariants.map((variant: any) => [variant.id, variant])
+                    );
+
+                    const totalNewValue = newItems.reduce((sum: number, item: any) => {
+                        if ((item.newQty || 0) <= 0) {
+                            throw new Error('Replacement quantity must be greater than zero.');
+                        }
+                        const variant = replacementVariantById.get(item.newId);
+                        if (!variant) {
+                            throw new Error(`Replacement item not found: ${item.newId}`);
+                        }
+                        return sum + (Number(variant.sellingPrice || 0) * Number(item.newQty || 0));
+                    }, 0);
+
+                    // Apply bill-level discount from the exchange modal
+                    const exchangeItemDiscount = roundCurrency(Math.max(0, Number(exchangeData.discount || 0)));
+                    const discountedNewValue = roundCurrency(totalNewValue - exchangeItemDiscount);
+
+                    // Cap exchange credit to the discounted new bill subtotal (no cash refunds in exchange)
+                    const exchangeCreditApplied = Math.min(totalReturnedValue, discountedNewValue);
+                    const netPayable = roundCurrency(Math.max(0, discountedNewValue - exchangeCreditApplied));
+                    const normalizedDifferenceAmount = roundCurrency(discountedNewValue - totalReturnedValue);
+                    // Store credit: if returned value > discounted new value, the excess becomes a credit note
+                    const storeCreditBalance = roundCurrency(Math.max(0, totalReturnedValue - discountedNewValue));
+                    const exchangePayments = (exchangeData.payments || [])
+                        .filter((payment: any) => Number(payment.amount || 0) > 0)
+                        .map((payment: any) => ({
+                            paymentMode: payment.paymentMode,
+                            amount: roundCurrency(payment.amount)
+                        }));
+                    const exchangePaymentsTotal = roundCurrency(
+                        exchangePayments.reduce((sum: number, payment: any) => sum + Number(payment.amount || 0), 0)
+                    );
+
+                    if (exchangePayments.some((payment: any) => !payment.paymentMode)) {
+                        throw new Error('Exchange payments must include a payment mode.');
+                    }
+                    if (exchangePaymentsTotal !== netPayable) {
+                        throw new Error('Exchange payment total does not match the payable amount.');
+                    }
+
+                    // 2. IMMUTABLE BILL: Validate returned quantities but DO NOT modify original sale items or totals
+                    validateReturnQuantities(originalSale, returnedItems.map((item: any) => ({ id: item.returnedId, qty: item.returnedQty })));
+                    for (const item of returnedItems) {
+                        const saleItem = originalSale.items.find((si: any) => si.variantId === item.returnedId);
+                        if (!saleItem) {
+                            throw new Error(`Returned item not found in original invoice: ${item.returnedId}`);
+                        }
+                        const refundedQty = (originalSale.refunds || []).reduce((sum: number, refund: any) => {
+                            const refundItem = (refund.items || []).find((ri: any) => ri.variantId === item.returnedId);
+                            return sum + (refundItem?.quantity || 0);
+                        }, 0);
+                        // Also count quantities already returned via previous exchanges
+                        const previouslyExchangedQty = (originalSale.exchanges || []).reduce((sum: number, ex: any) => {
+                            return sum + (ex.items || [])
+                                .filter((ei: any) => ei.returnedItemId === item.returnedId)
+                                .reduce((s: number, ei: any) => s + (ei.returnedQty || 0), 0);
+                        }, 0);
+                        const availableQty = Math.max(0, saleItem.quantity - refundedQty - previouslyExchangedQty);
+                        if (availableQty < item.returnedQty) {
+                            throw new Error(`Returned qty exceeds available qty for ${saleItem.productName}`);
+                        }
+                        // Original SaleItem rows are NOT modified — bill remains immutable
+                    }
+
+                    const returnStockRoutes = await resolveReturnStockRoutes(tx, returnedItems.map((item: any) => ({
+                        sourceVariantId: item.returnedId, quantity: item.returnedQty, choice: item.stockChoice,
+                    })), user);
+                    await assertTrackedStockAvailable(tx, [
+                        ...newItems.map((item: any) => ({ variantId: item.newId, quantity: item.newQty })),
+                        ...Array.from(returnStockRoutes.values()).filter(route => route.targetVariantId).map(route => ({
+                            variantId: route.targetVariantId!, quantity: -route.quantity,
+                        })),
+                    ]);
+
+                    // 3. Create Exchange Entry
+                    const exchange = await tx.exchange.create({
+                        data: {
+                            originalInvoiceId: exchangeData.originalInvoiceId,
+                            exchangeDate: now,
+                            differenceAmount: normalizedDifferenceAmount,
+                            notes: sanitizedNotes,
+                            createdBy: exchangeData.userId,
+                            items: {
+                                create: exchangeData.items.map((item: any) => ({
+                                    returnedItemId: item.returnedId,
+                                    returnedQty: item.returnedQty,
+                                    newItemId: item.newId,
+                                    newQty: item.newQty,
+                                    priceDiff: item.priceDiff
+                                }))
+                            },
+                            payments: {
+                                create: exchangePayments
+                            }
+                        }
+                    });
+
+                    // 4. Create replacement sale on exchange date
+                    const replacementPaymentMethod = ['CASH', 'CARD', 'UPI', 'SPLIT'].includes(exchangeData.replacementPaymentMethod)
+                        ? exchangeData.replacementPaymentMethod
+                        : (['CASH', 'CARD', 'UPI', 'SPLIT'].includes(originalSale.paymentMethod) ? originalSale.paymentMethod : 'CASH');
+
+                    let replacementSale: any = null;
+                    if (newItems.length > 0) {
+                        const nextBillNo = await getNextBillNoForDate(new Date(), tx);
+
+                        const replacementSaleItems = newItems.map((item: any) => {
+                            const variant = replacementVariantById.get(item.newId);
+                            const taxRate = variant?.product?.taxRate || 0;
+                            const lineBase = (item.newQty || 0) * (variant?.sellingPrice || 0);
+                            const lineTax = taxRate > 0 ? (lineBase * taxRate) / (100 + taxRate) : 0;
+
+                            return {
+                                variantId: item.newId,
+                                productName: formatVariantDescription(variant?.product?.name || 'Unknown Item', variant),
+                                variantInfo: '',
+                                quantity: item.newQty || 0,
+                                mrp: variant?.mrp || variant?.sellingPrice || 0,
+                                sellingPrice: variant?.sellingPrice || 0,
+                                discount: 0,
+                                taxRate,
+                                taxAmount: lineTax,
+                                total: lineBase
+                            };
+                        });
+
+                        const subtotal = replacementSaleItems.reduce((sum: number, line: any) => sum + (line.sellingPrice * line.quantity), 0);
+                        const grossTotal = replacementSaleItems.reduce((sum: number, line: any) => sum + line.total, 0);
+                        // Apply discount: grandTotal = gross - discount, then recalculate tax on discounted amount
+                        const discountedGrandTotal = roundCurrency(grossTotal - exchangeItemDiscount);
+                        // Recalculate GST on the discounted grand total (GST-inclusive back-calculation)
+                        const GST_INCLUSIVE_FACTOR = 1.05;
+                        const discountedTaxable = roundCurrency(discountedGrandTotal / GST_INCLUSIVE_FACTOR);
+                        const discountedTaxAmount = roundCurrency(discountedGrandTotal - discountedTaxable);
+
+                        const replacementSalePayments = [
+                            ...(exchangeCreditApplied > 0 ? [{
+                                paymentMode: 'EXCHANGE_CREDIT',
+                                amount: roundCurrency(exchangeCreditApplied)
+                            }] : []),
+                            ...exchangePayments
+                        ];
+
+                        const discountNote = exchangeItemDiscount > 0 ? `, Discount: Rs.${exchangeItemDiscount.toFixed(2)}` : '';
+                        replacementSale = await tx.sale.create({
+                            data: {
+                                billNo: nextBillNo,
+                                userId: exchangeData.userId,
+                                customerName: originalSale.customerName,
+                                customerPhone: originalSale.customerPhone,
+                                subtotal,
+                                discount: exchangeItemDiscount,
+                                discountPercent: subtotal > 0 ? roundCurrency((exchangeItemDiscount / subtotal) * 100) : 0,
+                                taxAmount: discountedTaxAmount,
+                                cgst: roundCurrency(discountedTaxAmount / 2),
+                                sgst: roundCurrency(discountedTaxAmount / 2),
+                                grandTotal: discountedGrandTotal,
+                                paymentMethod: netPayable > 0 ? replacementPaymentMethod : 'EXCHANGE',
+                                paidAmount: netPayable, // Only the fresh money collected today
+                                changeAmount: 0,
+                                remarks: `Replacement sale for Invoice #${originalSale.billNo}. Exchange Ref: ${exchange.id}. New: Rs.${grossTotal.toFixed(2)}${discountNote}, Credit: Rs.${exchangeCreditApplied.toFixed(2)}, Payable: Rs.${netPayable.toFixed(2)}${storeCreditBalance > 0 ? `. STORE CREDIT NOTE: Rs.${storeCreditBalance.toFixed(2)} issued to customer for future use.` : ''}`,
+                                createdAt: now,
+                                items: {
+                                    create: replacementSaleItems
+                                },
+                                payments: {
+                                    create: replacementSalePayments
+                                }
+                            }
+                        });
+                    }
+
+                    // Save the agreed exchange values in the same transaction as both stock legs.
+                    // Surplus credit is a customer obligation, never extra sale revenue.
+                    await tx.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS ExchangeRevenue (
                 exchangeId TEXT PRIMARY KEY REFERENCES Exchange(id),originalSaleId TEXT NOT NULL,
                 replacementSaleId TEXT NOT NULL UNIQUE,returnedCreditPaise INTEGER NOT NULL,
                 replacementValuePaise INTEGER NOT NULL,appliedCreditPaise INTEGER NOT NULL,
                 surplusCreditPaise INTEGER NOT NULL,freshPaymentPaise INTEGER NOT NULL,createdAt TEXT NOT NULL)`);
-            await tx.$executeRawUnsafe('INSERT INTO ExchangeRevenue VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                exchange.id,originalSale.id,replacementSale.id,Math.round(totalReturnedValue*100),
-                Math.round(discountedNewValue*100),Math.round(exchangeCreditApplied*100),
-                Math.round(storeCreditBalance*100),Math.round(netPayable*100),now.toISOString());
+                    await tx.$executeRawUnsafe('INSERT INTO ExchangeRevenue VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        exchange.id, originalSale.id, replacementSale.id, Math.round(totalReturnedValue * 100),
+                        Math.round(discountedNewValue * 100), Math.round(exchangeCreditApplied * 100),
+                        Math.round(storeCreditBalance * 100), Math.round(netPayable * 100), now.toISOString());
 
-            // 5. Flag original invoice with clear exchange note
-            const returnedSummary = returnedItems
-                .map((item: any) => {
-                    const saleItem = originalSale.items.find((si: any) => si.variantId === item.returnedId);
-                    return `${saleItem?.productName || 'Item'} x${item.returnedQty || 0}`;
-                })
-                .join(', ');
+                    // 5. Flag original invoice with clear exchange note
+                    const returnedSummary = returnedItems
+                        .map((item: any) => {
+                            const saleItem = originalSale.items.find((si: any) => si.variantId === item.returnedId);
+                            return `${saleItem?.productName || 'Item'} x${item.returnedQty || 0}`;
+                        })
+                        .join(', ');
 
-            const replacementSummary = replacementSale
-                ? `Replacement Bill #${replacementSale.billNo}`
-                : 'No replacement bill';
+                    const replacementSummary = replacementSale
+                        ? `Replacement Bill #${replacementSale.billNo}`
+                        : 'No replacement bill';
 
-            const storeCreditNote = storeCreditBalance > 0 ? ` STORE CREDIT: Rs.${storeCreditBalance.toFixed(2)} balance issued to customer.` : '';
-            const replacementTag = `[EXCHANGE ${now.toISOString()}] Returned: ${returnedSummary || 'N/A'}. ${replacementSummary}. Ref: ${exchange.id}${storeCreditNote}`;
-            // IMMUTABLE BILL: Only append exchange note to remarks — DO NOT modify financial fields
-            await tx.sale.update({
-                where: { id: originalSale.id },
-                data: {
-                    remarks: originalSale.remarks ? `${originalSale.remarks}\n${replacementTag}` : replacementTag,
-                    isSynced: false
-                }
-            });
-
-            const exchangeCostVariants=[...returnStockRoutes.values()].map(route=>route.targetVariantId).filter(Boolean) as string[];
-            const exchangeCostQuantities=new Map<string,number>();
-            for(const item of newItems)exchangeCostQuantities.set(item.newId,(exchangeCostQuantities.get(item.newId)||0)+item.newQty);
-            await prepareStockCosts(tx,[...exchangeCostVariants,...exchangeCostQuantities.keys()]);
-            await restoreSaleCosts(tx,originalSale,returnStockRoutes,exchange.id,'EXCHANGE',true);
-            if(replacementSale)await syncSaleCosts(tx,replacementSale.id,exchangeCostQuantities,new Map(),true);
-            // 6. Adjust Stock for each exchange item
-            for (const item of exchangeData.items) {
-                // Returned Item -> Increase Stock
-                const returnRoute = returnStockRoutes.get(item.returnedId);
-                if (returnRoute?.targetVariantId) {
-                    await tx.productVariant.update({
-                        where: { id: returnRoute.targetVariantId },
-                        data: { stock: { increment: returnRoute.quantity }, isSynced: false }
-                    });
-                    await tx.inventoryMovement.create({
+                    const storeCreditNote = storeCreditBalance > 0 ? ` STORE CREDIT: Rs.${storeCreditBalance.toFixed(2)} balance issued to customer.` : '';
+                    const replacementTag = `[EXCHANGE ${now.toISOString()}] Returned: ${returnedSummary || 'N/A'}. ${replacementSummary}. Ref: ${exchange.id}${storeCreditNote}`;
+                    // IMMUTABLE BILL: Only append exchange note to remarks — DO NOT modify financial fields
+                    await tx.sale.update({
+                        where: { id: originalSale.id },
                         data: {
-                            variantId: returnRoute.targetVariantId,
-                            type: 'EXCHANGE_RETURN',
-                            quantity: returnRoute.quantity,
-                            reason: 'Exchange Return',
-                            reference: exchange.id,
-                            createdBy: exchangeData.userId,
-                            createdAt: now
+                            remarks: originalSale.remarks ? `${originalSale.remarks}\n${replacementTag}` : replacementTag,
+                            isSynced: false
                         }
                     });
-                }
 
-                // New Item -> Decrease Stock
-                if (item.newId) {
-                    await tx.productVariant.update({
-                        where: { id: item.newId },
-                        data: { stock: { decrement: item.newQty || 0 }, isSynced: false }
+                    const exchangeCostVariants = [...returnStockRoutes.values()].map(route => route.targetVariantId).filter(Boolean) as string[];
+                    const exchangeCostQuantities = new Map<string, number>();
+                    for (const item of newItems) exchangeCostQuantities.set(item.newId, (exchangeCostQuantities.get(item.newId) || 0) + item.newQty);
+                    await prepareStockCosts(tx, [...exchangeCostVariants, ...exchangeCostQuantities.keys()]);
+                    await restoreSaleCosts(tx, originalSale, returnStockRoutes, exchange.id, 'EXCHANGE', true);
+                    if (replacementSale) await syncSaleCosts(tx, replacementSale.id, exchangeCostQuantities, new Map(), true);
+                    // 6. Adjust Stock for each exchange item
+                    for (const item of exchangeData.items) {
+                        // Returned Item -> Increase Stock
+                        const returnRoute = returnStockRoutes.get(item.returnedId);
+                        if (returnRoute?.targetVariantId) {
+                            await tx.productVariant.update({
+                                where: { id: returnRoute.targetVariantId },
+                                data: { stock: { increment: returnRoute.quantity }, isSynced: false }
+                            });
+                            await tx.inventoryMovement.create({
+                                data: {
+                                    variantId: returnRoute.targetVariantId,
+                                    type: 'EXCHANGE_RETURN',
+                                    quantity: returnRoute.quantity,
+                                    reason: 'Exchange Return',
+                                    reference: exchange.id,
+                                    createdBy: exchangeData.userId,
+                                    createdAt: now
+                                }
+                            });
+                        }
+
+                        // New Item -> Decrease Stock
+                        if (item.newId) {
+                            await tx.productVariant.update({
+                                where: { id: item.newId },
+                                data: { stock: { decrement: item.newQty || 0 }, isSynced: false }
+                            });
+                            await tx.inventoryMovement.create({
+                                data: {
+                                    variantId: item.newId,
+                                    type: 'EXCHANGE_OUT',
+                                    quantity: -(item.newQty || 0),
+                                    reason: 'Exchange Issue',
+                                    reference: exchange.id,
+                                    createdBy: exchangeData.userId,
+                                    createdAt: now
+                                }
+                            });
+                        }
+                    }
+                    await recordReturnStockRoutes(tx, returnStockRoutes, exchange.id, 'EXCHANGE', user, now);
+
+                    // 7. Log Activity
+                    const structuredReturnedItems = returnedItems.map((item: any) => {
+                        const saleItem = originalSale.items.find((si: any) => si.variantId === item.returnedId);
+                        const unitPrice = saleItem ? Number(saleItem.sellingPrice || saleItem.mrp || 0) : 0;
+                        const total = roundCurrency(unitPrice * (item.returnedQty || 1));
+                        return {
+                            name: saleItem?.productName || 'Item',
+                            variant: saleItem?.variantInfo || '',
+                            qty: item.returnedQty || 1,
+                            rate: roundCurrency(unitPrice),
+                            total,
+                            amount: total
+                        };
                     });
-                    await tx.inventoryMovement.create({
+
+                    const structuredReplacementItems = newItems.map((item: any) => {
+                        const variant = replacementVariantById.get(item.newId);
+                        const rate = variant?.sellingPrice || 0;
+                        const total = roundCurrency(rate * (item.newQty || 1));
+                        return {
+                            name: variant?.product?.name || 'Item',
+                            variant: `${variant?.size || ''} ${variant?.color || ''}`.trim(),
+                            qty: item.newQty || 1,
+                            rate: roundCurrency(rate),
+                            total,
+                            amount: total
+                        };
+                    });
+
+                    const diffDisplay = normalizedDifferenceAmount > 0
+                        ? `+₹${normalizedDifferenceAmount.toFixed(2)} (Paid by Customer)`
+                        : normalizedDifferenceAmount < 0
+                            ? `-₹${Math.abs(normalizedDifferenceAmount).toFixed(2)} (Refunded)`
+                            : '₹0.00 (Equal Value)';
+
+                    const exchangeSummary = `Exchange processed: Returned ${structuredReturnedItems.map((i: any) => `${i.name} x${i.qty}`).join(', ')} (₹${totalReturnedValue.toFixed(2)}) from Bill #${originalSale.billNo} for ${structuredReplacementItems.map((i: any) => `${i.name} x${i.qty}`).join(', ')} (₹${totalNewValue.toFixed(2)})${replacementSale ? ` on Bill #${replacementSale.billNo}` : ''}. Diff: ${diffDisplay}`;
+
+                    const exchangeAuditPayload = {
+                        version: 2,
+                        type: 'EXCHANGE',
+                        originalBillNo: originalSale.billNo,
+                        originalInvoiceId: originalSale.id,
+                        replacementBillNo: replacementSale?.billNo,
+                        replacementSaleId: replacementSale?.id,
+                        returnedItems: structuredReturnedItems,
+                        replacementItems: structuredReplacementItems,
+                        returnedTotal: roundCurrency(totalReturnedValue),
+                        replacementTotal: roundCurrency(totalNewValue),
+                        differenceAmount: normalizedDifferenceAmount,
+                        netPayable,
+                        exchangeCreditApplied,
+                        storeCreditBalance,
+                        paymentMethod: netPayable > 0 ? replacementPaymentMethod : 'EXCHANGE',
+                        customerName: originalSale.customerName,
+                        summary: exchangeSummary
+                    };
+
+                    const createdAuditLog = await tx.auditLog.create({
                         data: {
-                            variantId: item.newId,
-                            type: 'EXCHANGE_OUT',
-                            quantity: -(item.newQty || 0),
-                            reason: 'Exchange Issue',
-                            reference: exchange.id,
-                            createdBy: exchangeData.userId,
+                            action: 'EXCHANGE',
+                            details: JSON.stringify(exchangeAuditPayload),
+                            userId: exchangeData.userId,
                             createdAt: now
+                        },
+                        include: {
+                            user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
                         }
                     });
+
+                    const fullExchange = await tx.exchange.findUnique({
+                        where: { id: exchange.id },
+                        include: { items: true, payments: true }
+                    });
+                    const fullReplacementSale = replacementSale ? await tx.sale.findUnique({
+                        where: { id: replacementSale.id },
+                        include: {
+                            items: true,
+                            payments: true,
+                            user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
+                        }
+                    }) : null;
+
+                    return {
+                        success: true,
+                        data: {
+                            exchange: fullExchange,
+                            replacementSale: fullReplacementSale,
+                            replacementSaleId: replacementSale?.id || null,
+                            auditLog: createdAuditLog,
+                        }
+                    };
+                } catch (error: any) {
+                    console.error('Exchange failed:', error);
+                    throw error;
                 }
-            }
-            await recordReturnStockRoutes(tx, returnStockRoutes, exchange.id, 'EXCHANGE', user, now);
-
-            // 7. Log Activity
-            const structuredReturnedItems = returnedItems.map((item: any) => {
-                const saleItem = originalSale.items.find((si: any) => si.variantId === item.returnedId);
-                const unitPrice = saleItem ? Number(saleItem.sellingPrice || saleItem.mrp || 0) : 0;
-                const total = roundCurrency(unitPrice * (item.returnedQty || 1));
-                return {
-                    name: saleItem?.productName || 'Item',
-                    variant: saleItem?.variantInfo || '',
-                    qty: item.returnedQty || 1,
-                    rate: roundCurrency(unitPrice),
-                    total,
-                    amount: total
-                };
-            });
-
-            const structuredReplacementItems = newItems.map((item: any) => {
-                const variant = replacementVariantById.get(item.newId);
-                const rate = variant?.sellingPrice || 0;
-                const total = roundCurrency(rate * (item.newQty || 1));
-                return {
-                    name: variant?.product?.name || 'Item',
-                    variant: `${variant?.size || ''} ${variant?.color || ''}`.trim(),
-                    qty: item.newQty || 1,
-                    rate: roundCurrency(rate),
-                    total,
-                    amount: total
-                };
-            });
-
-            const diffDisplay = normalizedDifferenceAmount > 0
-                ? `+₹${normalizedDifferenceAmount.toFixed(2)} (Paid by Customer)`
-                : normalizedDifferenceAmount < 0
-                ? `-₹${Math.abs(normalizedDifferenceAmount).toFixed(2)} (Refunded)`
-                : '₹0.00 (Equal Value)';
-
-            const exchangeSummary = `Exchange processed: Returned ${structuredReturnedItems.map((i: any) => `${i.name} x${i.qty}`).join(', ')} (₹${totalReturnedValue.toFixed(2)}) from Bill #${originalSale.billNo} for ${structuredReplacementItems.map((i: any) => `${i.name} x${i.qty}`).join(', ')} (₹${totalNewValue.toFixed(2)})${replacementSale ? ` on Bill #${replacementSale.billNo}` : ''}. Diff: ${diffDisplay}`;
-
-            const exchangeAuditPayload = {
-                version: 2,
-                type: 'EXCHANGE',
-                originalBillNo: originalSale.billNo,
-                originalInvoiceId: originalSale.id,
-                replacementBillNo: replacementSale?.billNo,
-                replacementSaleId: replacementSale?.id,
-                returnedItems: structuredReturnedItems,
-                replacementItems: structuredReplacementItems,
-                returnedTotal: roundCurrency(totalReturnedValue),
-                replacementTotal: roundCurrency(totalNewValue),
-                differenceAmount: normalizedDifferenceAmount,
-                netPayable,
-                exchangeCreditApplied,
-                storeCreditBalance,
-                paymentMethod: netPayable > 0 ? replacementPaymentMethod : 'EXCHANGE',
-                customerName: originalSale.customerName,
-                summary: exchangeSummary
-            };
-
-            await tx.auditLog.create({
-                data: {
-                    action: 'EXCHANGE',
-                    details: JSON.stringify(exchangeAuditPayload),
-                    userId: exchangeData.userId,
-                    createdAt: now
-                }
-            });
-
-            const fullExchange = await tx.exchange.findUnique({
-                where: { id: exchange.id },
-                include: { items: true, payments: true }
-            });
-            const fullReplacementSale = replacementSale ? await tx.sale.findUnique({
-                where: { id: replacementSale.id },
-                include: {
-                    items: true,
-                    payments: true,
-                    user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
-                }
-            }) : null;
-
-            return {
-                success: true,
-                data: {
-                    exchange: fullExchange,
-                    replacementSale: fullReplacementSale,
-                    replacementSaleId: replacementSale?.id || null
-                }
-            };
-        } catch (error: any) {
-            console.error('Exchange failed:', error);
-            throw error;
-        }
             });
         } catch (error: any) {
             console.error('sales:exchange transaction error:', error);
@@ -3754,6 +3968,10 @@ createSecureIpcHandler(
             if (result.data.replacementSale) {
                 cloudSync.queueSale(result.data.replacementSale).catch(err => console.error('Queue replacement sale error:', err));
             }
+            if (result.data.auditLog && typeof cloudSync !== 'undefined' && typeof cloudSync.syncAuditLogs === 'function') {
+                cloudSync.syncAuditLogs([result.data.auditLog]).catch(err => console.warn('Exchange audit sync skipped:', err?.message));
+                delete result.data.auditLog;
+            }
             if (result.data.exchange) {
                 cloudSync.queueExchange(result.data.exchange).catch(err => console.error('Queue exchange error:', err));
                 if (result.data.exchange.originalInvoiceId) {
@@ -3761,14 +3979,14 @@ createSecureIpcHandler(
                         where: { id: result.data.exchange.originalInvoiceId },
                         include: { items: true, payments: true, user: { select: { id: true, username: true, name: true, role: true, isActive: true } } }
                     }).then((origSale: any) => {
-                        if (origSale) cloudSync.queueSale(origSale).catch(() => {});
-                    }).catch(() => {});
+                        if (origSale) cloudSync.queueSale(origSale).catch(() => { });
+                    }).catch(() => { });
                 }
             }
             const hasCashExchange = Array.isArray(exchangeData?.payments) &&
                 exchangeData.payments.some((p: any) => String(p.paymentMode || '').toUpperCase() === 'CASH' && Number(p.amount || 0) > 0);
             if (hasCashExchange) {
-                const reopened = await reopenTodayClosedRegisterIfNeeded().catch(() => false);
+                const reopened = await reopenTodayClosedRegisterIfNeeded(exchangeData?.userId).catch(() => false);
                 if (reopened) {
                     (result as any).registerAutoReopened = true;
                 }
@@ -3992,208 +4210,211 @@ createSecureIpcHandler(
                 throw new Error('A refund request ID is required. Reopen the refund window.');
             }
             result = await prisma.$transaction(async (tx: any) => {
-        try {
-            const auditId = `refund-request-${refundData.requestId}`;
-            const previousRequest = await tx.auditLog.findUnique({ where: { id: auditId } });
-            if (previousRequest) {
-                const details = JSON.parse(previousRequest.details);
-                if (previousRequest.userId !== user.id || details.originalInvoiceId !== refundData.originalInvoiceId) {
-                    throw new Error('Refund request does not match the original operation.');
-                }
-                const previousRefund = await tx.refund.findUnique({ where: { id: details.refundId }, include: { items: true, payments: true } });
-                if (!previousRefund) throw new Error('Previous refund record requires review.');
-                return { success: true, data: previousRefund };
-            }
-            const now = new Date();
-            const sanitizedReason = sanitizeString(refundData.reason, 500);
-            const originalSale = await tx.sale.findUnique({
-                where: { id: refundData.originalInvoiceId },
-                include: {
-                    items: true,
-                    refunds: { include: { items: true } },
-                    exchanges: { include: { items: true } },
-                    payments: true
-                }
-            });
-            if (!originalSale) {
-                throw new Error('Original invoice not found for refund.');
-            }
-            if (originalSale.status === 'VOIDED') {
-                throw new Error('Voided invoices cannot be refunded.');
-            }
-            if (!sanitizedReason) {
-                throw new Error('Reason is mandatory for refunds.');
-            }
-            if (!Array.isArray(refundData.items) || refundData.items.length === 0) {
-                throw new Error('Select at least one item to refund.');
-            }
-
-            const refundQuote = quoteRefund(originalSale, refundData.items.map((item: any) => ({ id: item.id, qty: item.qty })), refundData.originalDiscount);
-            if (refundQuote.requiresDiscount) throw new Error('Confirm the original discount for the returned items.');
-            const normalizedRefundItems = refundQuote.items;
-            const computedRefundAmount = refundQuote.total;
-            if (typeof refundData.totalAmount !== 'number' || toPaise(refundData.totalAmount) !== toPaise(computedRefundAmount)) {
-                throw new Error('Refund amount has changed. Reopen the bill and review the refund.');
-            }
-            for (const item of normalizedRefundItems) {
-                const supplied = refundData.items.find((entry: any) => entry.id === item.id);
-                if (typeof supplied?.amount !== 'number' || toPaise(supplied.amount) !== toPaise(item.amount)) {
-                    throw new Error('Refund item amounts do not match the confirmed discount.');
-                }
-            }
-            const refundPayments = refundData.payments;
-            validateRefundPayments(refundPayments, computedRefundAmount);
-            const stockRoutes = await resolveReturnStockRoutes(tx, normalizedRefundItems.map((item: any) => ({
-                sourceVariantId: item.id, quantity: item.qty,
-                choice: refundData.items.find((entry: any) => entry.id === item.id)?.stockChoice,
-            })), user);
-
-            // 1. Create Refund Record
-            const refund = await tx.refund.create({
-                data: {
-                    originalInvoiceId: refundData.originalInvoiceId,
-                    refundDate: now,
-                    totalRefundAmount: computedRefundAmount,
-                    reason: sanitizedReason,
-                    createdBy: user.id,
-                    items: {
-                        create: normalizedRefundItems.map((item: any) => ({
-                            variantId: item.id,
-                            quantity: item.qty,
-                            amount: item.amount
-                        }))
-                    },
-                    payments: {
-                        create: refundPayments
+                try {
+                    const auditId = `refund-request-${refundData.requestId}`;
+                    const previousRequest = await tx.auditLog.findUnique({ where: { id: auditId } });
+                    if (previousRequest) {
+                        const details = JSON.parse(previousRequest.details);
+                        if (previousRequest.userId !== user.id || details.originalInvoiceId !== refundData.originalInvoiceId) {
+                            throw new Error('Refund request does not match the original operation.');
+                        }
+                        const previousRefund = await tx.refund.findUnique({ where: { id: details.refundId }, include: { items: true, payments: true } });
+                        if (!previousRefund) throw new Error('Previous refund record requires review.');
+                        return { success: true, data: previousRefund };
                     }
-                },
-                include: {
-                    items: true,
-                    payments: true
-                }
-            });
+                    const now = new Date();
+                    const sanitizedReason = sanitizeString(refundData.reason, 500);
+                    const originalSale = await tx.sale.findUnique({
+                        where: { id: refundData.originalInvoiceId },
+                        include: {
+                            items: true,
+                            refunds: { include: { items: true } },
+                            exchanges: { include: { items: true } },
+                            payments: true
+                        }
+                    });
+                    if (!originalSale) {
+                        throw new Error('Original invoice not found for refund.');
+                    }
+                    if (originalSale.status === 'VOIDED') {
+                        throw new Error('Voided invoices cannot be refunded.');
+                    }
+                    if (!sanitizedReason) {
+                        throw new Error('Reason is mandatory for refunds.');
+                    }
+                    if (!Array.isArray(refundData.items) || refundData.items.length === 0) {
+                        throw new Error('Select at least one item to refund.');
+                    }
 
-            await restoreSaleCosts(tx,originalSale,stockRoutes,refund.id,'REFUND');
-            // 2. Adjust Stock
-            for (const item of normalizedRefundItems) {
-                const targetVariantId = stockRoutes.get(item.id)!.targetVariantId;
-                if (!targetVariantId) continue; // Held returns are recorded, never added to saleable stock.
-                await tx.productVariant.update({
-                    where: { id: targetVariantId },
-                    data: { stock: { increment: item.qty }, isSynced: false }
-                });
-                await tx.inventoryMovement.create({
-                    data: {
-                        variantId: targetVariantId,
+                    const refundQuote = quoteRefund(originalSale, refundData.items.map((item: any) => ({ id: item.id, qty: item.qty })), refundData.originalDiscount);
+                    if (refundQuote.requiresDiscount) throw new Error('Confirm the original discount for the returned items.');
+                    const normalizedRefundItems = refundQuote.items;
+                    const computedRefundAmount = refundQuote.total;
+                    if (typeof refundData.totalAmount !== 'number' || toPaise(refundData.totalAmount) !== toPaise(computedRefundAmount)) {
+                        throw new Error('Refund amount has changed. Reopen the bill and review the refund.');
+                    }
+                    for (const item of normalizedRefundItems) {
+                        const supplied = refundData.items.find((entry: any) => entry.id === item.id);
+                        if (typeof supplied?.amount !== 'number' || toPaise(supplied.amount) !== toPaise(item.amount)) {
+                            throw new Error('Refund item amounts do not match the confirmed discount.');
+                        }
+                    }
+                    const refundPayments = refundData.payments;
+                    validateRefundPayments(refundPayments, computedRefundAmount);
+                    const stockRoutes = await resolveReturnStockRoutes(tx, normalizedRefundItems.map((item: any) => ({
+                        sourceVariantId: item.id, quantity: item.qty,
+                        choice: refundData.items.find((entry: any) => entry.id === item.id)?.stockChoice,
+                    })), user);
+
+                    // 1. Create Refund Record
+                    const refund = await tx.refund.create({
+                        data: {
+                            originalInvoiceId: refundData.originalInvoiceId,
+                            refundDate: now,
+                            totalRefundAmount: computedRefundAmount,
+                            reason: sanitizedReason,
+                            createdBy: user.id,
+                            items: {
+                                create: normalizedRefundItems.map((item: any) => ({
+                                    variantId: item.id,
+                                    quantity: item.qty,
+                                    amount: item.amount
+                                }))
+                            },
+                            payments: {
+                                create: refundPayments
+                            }
+                        },
+                        include: {
+                            items: true,
+                            payments: true
+                        }
+                    });
+
+                    await restoreSaleCosts(tx, originalSale, stockRoutes, refund.id, 'REFUND');
+                    // 2. Adjust Stock
+                    for (const item of normalizedRefundItems) {
+                        const targetVariantId = stockRoutes.get(item.id)!.targetVariantId;
+                        if (!targetVariantId) continue; // Held returns are recorded, never added to saleable stock.
+                        await tx.productVariant.update({
+                            where: { id: targetVariantId },
+                            data: { stock: { increment: item.qty }, isSynced: false }
+                        });
+                        await tx.inventoryMovement.create({
+                            data: {
+                                variantId: targetVariantId,
+                                type: 'REFUND',
+                                quantity: item.qty,
+                                reason: `Refund: ${sanitizedReason}`,
+                                reference: refund.id,
+                                createdBy: user.id,
+                                createdAt: now
+                            }
+                        });
+                    }
+                    await recordReturnStockRoutes(tx, stockRoutes, refund.id, 'REFUND', user, now);
+
+                    // 3. Log Activity
+                    const structuredRefundItems = normalizedRefundItems.map((item: any) => {
+                        const saleItem = originalSale.items.find((si: any) => si.variantId === item.id);
+                        return {
+                            name: saleItem?.productName || 'Item',
+                            variant: saleItem?.variantInfo || '',
+                            qty: item.qty || 1,
+                            amount: item.amount || 0,
+                            originalDiscount: item.originalDiscount
+                        };
+                    });
+
+                    const refundSummary = `Refund of ₹${computedRefundAmount.toFixed(2)} processed for Bill #${originalSale.billNo}: ${structuredRefundItems.map((i: any) => `${i.name} x${i.qty}`).join(', ')}. Reason: ${sanitizedReason || 'N/A'}`;
+
+                    const refundAuditPayload = {
+                        version: 2,
                         type: 'REFUND',
-                        quantity: item.qty,
-                        reason: `Refund: ${sanitizedReason}`,
-                        reference: refund.id,
-                        createdBy: user.id,
-                        createdAt: now
-                    }
-                });
-            }
-            await recordReturnStockRoutes(tx, stockRoutes, refund.id, 'REFUND', user, now);
-
-            // 3. Log Activity
-            const structuredRefundItems = normalizedRefundItems.map((item: any) => {
-                const saleItem = originalSale.items.find((si: any) => si.variantId === item.id);
-                return {
-                    name: saleItem?.productName || 'Item',
-                    variant: saleItem?.variantInfo || '',
-                    qty: item.qty || 1,
-                    amount: item.amount || 0,
-                    originalDiscount: item.originalDiscount
-                };
-            });
-
-            const refundSummary = `Refund of ₹${computedRefundAmount.toFixed(2)} processed for Bill #${originalSale.billNo}: ${structuredRefundItems.map((i: any) => `${i.name} x${i.qty}`).join(', ')}. Reason: ${sanitizedReason || 'N/A'}`;
-
-            const refundAuditPayload = {
-                version: 2,
-                type: 'REFUND',
-                billNo: originalSale.billNo,
-                originalInvoiceId: originalSale.id,
-                refundAmount: computedRefundAmount,
-                refundId: refund.id,
-                returnedGross: refundQuote.gross,
-                originalDiscount: refundQuote.discount,
-                discountSource: refundQuote.automatic ? 'REMAINING_PAYMENT' : 'STAFF_CONFIRMED',
-                reason: sanitizedReason,
-                refundPayments,
-                refundedItems: structuredRefundItems,
-                stockRoutes: [...stockRoutes.values()],
-                customerName: refundData.customerName || originalSale.customerName,
-                customerPhone: refundData.customerPhone || originalSale.customerPhone,
-                summary: refundSummary
-            };
-
-            await tx.auditLog.create({
-                data: {
-                    action: 'REFUND',
-                    id: auditId,
-                    details: JSON.stringify(refundAuditPayload),
-                    userId: user.id,
-                    createdAt: now
-                }
-            });
-
-            // Check if refund was issued as Store Credit
-            let issuedCreditNote: any = null;
-            const storeCreditPayment = refundPayments.find((p: any) => p.paymentMode === 'STORE_CREDIT');
-            if (storeCreditPayment && Number(storeCreditPayment.amount) > 0) {
-                let resolvedCustomerName = sanitizeString(refundData.customerName || originalSale.customerName || '', 100);
-                const rawPhone = (refundData.customerPhone || originalSale.customerPhone || '').replace(/\D/g, '');
-                const resolvedCustomerPhone = rawPhone.length >= 10 ? rawPhone.slice(-10) : (rawPhone || null);
-
-                // Upsert customer profile if phone number is provided
-                if (resolvedCustomerPhone && tx.customer) {
-                    try {
-                        let customer = await tx.customer.findFirst({ where: { phone: resolvedCustomerPhone } });
-                        if (!customer) {
-                            customer = await tx.customer.create({
-                                data: {
-                                    id: crypto.randomUUID(),
-                                    name: resolvedCustomerName || `Customer ${resolvedCustomerPhone}`,
-                                    phone: resolvedCustomerPhone,
-                                    createdAt: now,
-                                    updatedAt: now
-                                }
-                            });
-                        } else if (resolvedCustomerName && customer.name.startsWith('Customer ') && resolvedCustomerName !== customer.name) {
-                            customer = await tx.customer.update({
-                                where: { id: customer.id },
-                                data: { name: resolvedCustomerName, updatedAt: now }
-                            });
-                        }
-                        if (customer) {
-                            resolvedCustomerName = customer.name;
-                        }
-                    } catch (custUpsertErr) {
-                        console.warn('Customer upsert inside sales:refund non-fatal:', custUpsertErr);
-                    }
-                }
-
-                issuedCreditNote = await issueCreditNote(
-                    tx,
-                    {
-                        customerName: resolvedCustomerName || originalSale.customerName || null,
-                        customerPhone: resolvedCustomerPhone,
-                        amount: Number(storeCreditPayment.amount),
-                        reason: `Refund for Bill #${originalSale.billNo}: ${sanitizedReason}`,
+                        billNo: originalSale.billNo,
                         originalInvoiceId: originalSale.id,
-                        originalBillNo: originalSale.billNo
-                    },
-                    user
-                );
-            }
+                        refundAmount: computedRefundAmount,
+                        refundId: refund.id,
+                        returnedGross: refundQuote.gross,
+                        originalDiscount: refundQuote.discount,
+                        discountSource: refundQuote.automatic ? 'REMAINING_PAYMENT' : 'STAFF_CONFIRMED',
+                        reason: sanitizedReason,
+                        refundPayments,
+                        refundedItems: structuredRefundItems,
+                        stockRoutes: [...stockRoutes.values()],
+                        customerName: refundData.customerName || originalSale.customerName,
+                        customerPhone: refundData.customerPhone || originalSale.customerPhone,
+                        summary: refundSummary
+                    };
 
-            return { success: true, data: { ...refund, issuedCreditNote } };
-        } catch (error: any) {
-            console.error('Refund failed:', error);
-            throw error;
-        }
+                    const createdAuditLog = await tx.auditLog.create({
+                        data: {
+                            action: 'REFUND',
+                            id: auditId,
+                            details: JSON.stringify(refundAuditPayload),
+                            userId: user.id,
+                            createdAt: now
+                        },
+                        include: {
+                            user: { select: { id: true, username: true, name: true, role: true, isActive: true } }
+                        }
+                    });
+
+                    // Check if refund was issued as Store Credit
+                    let issuedCreditNote: any = null;
+                    const storeCreditPayment = refundPayments.find((p: any) => p.paymentMode === 'STORE_CREDIT');
+                    if (storeCreditPayment && Number(storeCreditPayment.amount) > 0) {
+                        let resolvedCustomerName = sanitizeString(refundData.customerName || originalSale.customerName || '', 100);
+                        const rawPhone = (refundData.customerPhone || originalSale.customerPhone || '').replace(/\D/g, '');
+                        const resolvedCustomerPhone = rawPhone.length >= 10 ? rawPhone.slice(-10) : (rawPhone || null);
+
+                        // Upsert customer profile if phone number is provided
+                        if (resolvedCustomerPhone && tx.customer) {
+                            try {
+                                let customer = await tx.customer.findFirst({ where: { phone: resolvedCustomerPhone } });
+                                if (!customer) {
+                                    customer = await tx.customer.create({
+                                        data: {
+                                            id: crypto.randomUUID(),
+                                            name: resolvedCustomerName || `Customer ${resolvedCustomerPhone}`,
+                                            phone: resolvedCustomerPhone,
+                                            createdAt: now,
+                                            updatedAt: now
+                                        }
+                                    });
+                                } else if (resolvedCustomerName && customer.name.startsWith('Customer ') && resolvedCustomerName !== customer.name) {
+                                    customer = await tx.customer.update({
+                                        where: { id: customer.id },
+                                        data: { name: resolvedCustomerName, updatedAt: now }
+                                    });
+                                }
+                                if (customer) {
+                                    resolvedCustomerName = customer.name;
+                                }
+                            } catch (custUpsertErr) {
+                                console.warn('Customer upsert inside sales:refund non-fatal:', custUpsertErr);
+                            }
+                        }
+
+                        issuedCreditNote = await issueCreditNote(
+                            tx,
+                            {
+                                customerName: resolvedCustomerName || originalSale.customerName || null,
+                                customerPhone: resolvedCustomerPhone,
+                                amount: Number(storeCreditPayment.amount),
+                                reason: `Refund for Bill #${originalSale.billNo}: ${sanitizedReason}`,
+                                originalInvoiceId: originalSale.id,
+                                originalBillNo: originalSale.billNo
+                            },
+                            user
+                        );
+                    }
+
+                    return { success: true, data: { ...refund, issuedCreditNote, auditLog: createdAuditLog } };
+                } catch (error: any) {
+                    console.error('Refund failed:', error);
+                    throw error;
+                }
             });
         } catch (error: any) {
             console.error('sales:refund transaction error:', error);
@@ -4202,6 +4423,13 @@ createSecureIpcHandler(
 
         if (result?.success && result?.data) {
             cloudSync.queueRefund(result.data).catch(err => console.error('Queue refund error:', err));
+            if (result.data.auditLog && typeof cloudSync !== 'undefined' && typeof cloudSync.syncAuditLogs === 'function') {
+                cloudSync.syncAuditLogs([result.data.auditLog]).catch(err => console.warn('Refund audit sync skipped:', err?.message));
+                delete result.data.auditLog;
+            }
+            if (result.data.issuedCreditNote && typeof cloudSync !== 'undefined' && typeof cloudSync.syncAuditDelta === 'function') {
+                cloudSync.syncAuditDelta(20).catch(err => console.warn('Refund credit note audit sync skipped:', err?.message));
+            }
         }
         return result;
     },
@@ -4233,9 +4461,9 @@ createSecureIpcHandler(
                 return { success: false, error: 'Refunded or exchanged sales cannot be voided' };
             }
 
-            const voidCostQuantities=new Map<string,number>();
-            for(const item of sale.items)voidCostQuantities.set(item.variantId,(voidCostQuantities.get(item.variantId)||0)+item.quantity);
-            await syncSaleCosts(tx,saleId,new Map(),voidCostQuantities);
+            const voidCostQuantities = new Map<string, number>();
+            for (const item of sale.items) voidCostQuantities.set(item.variantId, (voidCostQuantities.get(item.variantId) || 0) + item.quantity);
+            await syncSaleCosts(tx, saleId, new Map(), voidCostQuantities);
             // Return stock for every item in the sale
             for (const item of sale.items) {
                 await tx.productVariant.update({
@@ -4283,7 +4511,17 @@ createSecureIpcHandler(
             const createdAuditLog = await tx.auditLog.create({
                 data: {
                     action: 'SALE_VOID',
-                    details: `Sale #${sale.billNo} voided by ${user.role} user. Reason: ${reason || 'N/A'}. Stock for ${sale.items.length} item(s) returned to inventory.`,
+                    details: JSON.stringify({
+                        version: 2,
+                        type: 'SALE_VOID',
+                        billNo: sale.billNo,
+                        saleId: sale.id,
+                        amount: roundCurrency(Number(sale.grandTotal || 0)),
+                        reason: reason || 'N/A',
+                        itemsCount: sale.items.length,
+                        customerName: sale.customerName || 'Walk-in Customer',
+                        summary: `Voided Bill #${sale.billNo} (₹${roundCurrency(Number(sale.grandTotal || 0)).toLocaleString('en-IN', { maximumFractionDigits: 2 })}, ${sale.items.length} items) — ${reason || 'N/A'}`,
+                    }),
                     userId
                 },
                 include: {
@@ -4315,7 +4553,55 @@ createSecureIpcHandler(
 
 // Print handlers
 
-ipcMain.handle('print:receipt', async (_event, data) => sendReceipt(BrowserWindow, data));
+ipcMain.handle('print:receipt', async (event, data) => {
+    const res = await sendReceipt(BrowserWindow, data, checkWindowsPrinterStatus);
+    if (res?.success && data?.auditMeta?.mode && data.auditMeta.mode !== 'CHECKOUT') {
+        const sessionUser = await resolveElectronSessionUser(prisma, event).catch(() => null);
+        const mode = String(data.auditMeta.mode).toUpperCase();
+        if (mode === 'REPRINT') {
+            await recordAndSyncAuditLog(prisma, cloudSync, {
+                action: 'RECEIPT_REPRINT',
+                type: 'RECEIPT_REPRINT',
+                category: 'sales',
+                userId: sessionUser?.id || null,
+                source: data.auditMeta.source || 'Receipt Printer',
+                summary: `Reprinted receipt for Bill #${data.auditMeta.billNo || 'N/A'}${data.auditMeta.source ? ` (from ${data.auditMeta.source})` : ''}`,
+                entity: {
+                    kind: 'sale',
+                    billNo: String(data.auditMeta.billNo || ''),
+                    label: data.auditMeta.customerName || undefined,
+                },
+                metrics: {
+                    grandTotal: Number(data.auditMeta.grandTotal || 0),
+                },
+            });
+        } else if (mode === 'CREDIT_NOTE') {
+            await recordAndSyncAuditLog(prisma, cloudSync, {
+                action: 'RECEIPT_REPRINT',
+                type: 'CREDIT_NOTE_PRINT',
+                category: 'sales',
+                userId: sessionUser?.id || null,
+                source: data.auditMeta.source || 'Store Credit Slip',
+                summary: `Printed store credit voucher ${data.auditMeta.code || ''} (₹${Number(data.auditMeta.amount || 0).toFixed(2)})`,
+                entity: {
+                    kind: 'credit_note',
+                    code: String(data.auditMeta.code || ''),
+                    label: data.auditMeta.customerName || undefined,
+                },
+            });
+        } else if (mode === 'TEST') {
+            await recordAndSyncAuditLog(prisma, cloudSync, {
+                action: 'TEST_PRINT',
+                type: 'TEST_RECEIPT',
+                category: 'system',
+                userId: sessionUser?.id || null,
+                source: data.auditMeta.source || 'Settings → Printing',
+                summary: `Printed test receipt (${data?.options?.deviceName || 'Configured receipt printer'})`,
+            });
+        }
+    }
+    return res;
+});
 
 ipcMain.handle('print:listPrinters', async () => {
     try {
@@ -4327,10 +4613,12 @@ ipcMain.handle('print:listPrinters', async () => {
 });
 
 ipcMain.handle('print:label', async (event, data) => {
+    let cleanupWindow = () => { };
     try {
         const user = await resolveElectronSessionUser(prisma, event);
         const permission = PermissionService.checkPermission(user, 'permPrintSticker');
         if (!permission.allowed) throw new Error(permission.reason || 'Sticker printing is not permitted.');
+        let resolvedVariant: any = null;
         if (data?.variantId) {
             const variant = await prisma.productVariant.findUnique({ where: { id: data.variantId }, include: { product: true } });
             if (!variant || !data.productId || variant.productId !== data.productId
@@ -4338,9 +4626,20 @@ ipcMain.handle('print:label', async (event, data) => {
                 || !data.expectedUpdatedAt || new Date(data.expectedUpdatedAt).getTime() !== new Date(variant.product.updatedAt).getTime()) {
                 throw new Error('Save and reload the variant before printing its labels.');
             }
+            resolvedVariant = variant;
         }
-        const printWindow = new BrowserWindow({ show: false });
-        const htmlContent = data.html || data;
+        const rawHtml = typeof data?.html === 'string' ? data.html : (typeof data === 'string' ? data : '');
+        const trimmedHtml = rawHtml.trim();
+        if (!trimmedHtml) throw new Error('Label content is empty.');
+        const printWindow = new BrowserWindow({
+            show: false,
+            webPreferences: {
+                nodeIntegration: false,
+                contextIsolation: true,
+                sandbox: true,
+                backgroundThrottling: false,
+            },
+        });
         const printOptions = data?.options || {};
         const pageWidthMicrons = printOptions.pageWidthMm ? Math.round(Number(printOptions.pageWidthMm) * 1000) : undefined;
         const pageHeightMicrons = printOptions.pageHeightMm ? Math.round(Number(printOptions.pageHeightMm) * 1000) : undefined;
@@ -4348,50 +4647,312 @@ ipcMain.handle('print:label', async (event, data) => {
         const deviceName = typeof printOptions.deviceName === 'string' && printOptions.deviceName.trim().length > 0
             ? printOptions.deviceName.trim()
             : undefined;
+        const pageCount = Math.max(1, Math.round(Number(printOptions.pageCount || data?.auditMeta?.labelsInBatch || 1)));
+        const printTimeoutMs = Math.max(15000, Math.min(90000, 10000 + pageCount * 600));
 
-        await printWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlContent.trim())}`);
-        await new Promise((r) => setTimeout(r, 600)); // allow barcode script/layout to settle
+        let tempHtmlPath: string | null = null;
+        cleanupWindow = () => {
+            try { if (!printWindow.isDestroyed()) printWindow.close(); } catch { }
+            if (tempHtmlPath) {
+                const fileToDelete = tempHtmlPath;
+                tempHtmlPath = null;
+                void fs.promises.unlink(fileToDelete).catch(() => { });
+            }
+        };
+
+        const loadPromise = (async () => {
+            if (Buffer.byteLength(trimmedHtml, 'utf8') > 256 * 1024) {
+                tempHtmlPath = path.join(app.getPath('temp'), `zain-label-${Date.now()}-${Math.random().toString(36).slice(2)}.html`);
+                await fs.promises.writeFile(tempHtmlPath, trimmedHtml, 'utf8');
+                await printWindow.loadFile(tempHtmlPath);
+            } else {
+                await printWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(trimmedHtml)}`);
+            }
+            await new Promise((r) => setTimeout(r, 350)); // allow barcode SVG/images & layout to settle once per job
+        })();
+
+        const [verifiedPrinter] = await Promise.all([
+            assertPrinterReady(printWindow.webContents, deviceName, 'label'),
+            loadPromise,
+        ]);
+        const targetDeviceName = verifiedPrinter.name;
+
+        const auditMeta = data?.auditMeta && typeof data.auditMeta === 'object' ? data.auditMeta : {};
+        const fallbackLabel = resolvedVariant
+            ? formatVariantDescription(resolvedVariant.product?.name || '', resolvedVariant)
+            : auditMeta.variantLabel;
 
         return new Promise((resolve) => {
             let settled = false;
+            const handleFailure = async (errMsg: string, extra?: { cancelled?: boolean }) => {
+                if (auditMeta?.printJobId) {
+                    await getLabelPrintAudit().flushJob(user.id, String(auditMeta.printJobId), errMsg).catch(() => { });
+                }
+                resolve({ success: false, error: errMsg, ...(extra?.cancelled ? { cancelled: true } : {}) });
+            };
+
             const timeout = setTimeout(() => {
                 if (settled) return;
                 settled = true;
-                try { printWindow.close(); } catch { }
-                resolve({ success: false, error: 'Label print timeout: printer did not respond in time.' });
-            }, 6000);
+                activeLabelPrintHandle = null;
+                cleanupWindow();
+                void handleFailure('Label print timeout: printer did not respond in time.');
+            }, printTimeoutMs);
+
+            activeLabelPrintHandle = {
+                cancel: () => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timeout);
+                    activeLabelPrintHandle = null;
+                    cleanupWindow();
+                    void handleFailure('Print job cancelled by user.', { cancelled: true });
+                },
+            };
 
             const options: any = {
                 silent: true,
                 printBackground: true,
                 landscape: false,
                 margins: { marginType: 'none' },
-                deviceName
+                deviceName: targetDeviceName
             };
             if (customPageSize) options.pageSize = customPageSize as any;
 
-            console.log('[Label Print] Single attempt. Device:', deviceName || '(default)', 'PageSize:', customPageSize ? 'custom' : 'driver-default');
-            printWindow.webContents.print(options, (success, failureReason) => {
+            console.log('[Label Print] Device:', targetDeviceName, 'Status:', verifiedPrinter.statusLabel, 'Pages:', pageCount, 'PageSize:', customPageSize ? `${printOptions.pageWidthMm}x${printOptions.pageHeightMm}mm` : 'driver-default');
+            try {
+                printWindow.webContents.print(options, async (success, failureReason) => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timeout);
+                    activeLabelPrintHandle = null;
+                    cleanupWindow();
+
+                    if (!success) {
+                        console.log('[Label Print] FAIL:', failureReason || '');
+                        await handleFailure(failureReason || 'Label print failed.');
+                        return;
+                    }
+
+                    await getLabelPrintAudit().recordBatchSuccess(user.id, {
+                        printJobId: auditMeta?.printJobId ? String(auditMeta.printJobId) : undefined,
+                        labelsInBatch: auditMeta?.labelsInBatch,
+                        requestedTotal: auditMeta?.requestedTotal,
+                        rowIndex: auditMeta?.rowIndex,
+                        rowCount: auditMeta?.rowCount,
+                        productId: data?.productId || resolvedVariant?.productId,
+                        variantId: data?.variantId || resolvedVariant?.id,
+                        barcode: data?.barcode || resolvedVariant?.barcode || auditMeta?.barcode,
+                        productName: auditMeta?.productName || resolvedVariant?.product?.name,
+                        variantLabel: auditMeta?.variantLabel || fallbackLabel,
+                        source: auditMeta?.source || (resolvedVariant ? 'Products / Labels' : 'Direct Label Print'),
+                    }).catch((e) => console.warn('Label print audit error:', e?.message));
+
+                    console.log('[Label Print] SUCCESS');
+                    resolve({ success: true });
+                });
+            } catch (syncError: any) {
                 if (settled) return;
                 settled = true;
                 clearTimeout(timeout);
-                try { printWindow.close(); } catch { }
-
-                if (!success) {
-                    console.log('[Label Print] FAIL:', failureReason || '');
-                    resolve({ success: false, error: failureReason || 'Label print failed.' });
-                    return;
-                }
-
-                console.log('[Label Print] SUCCESS');
-                resolve({ success: true });
-            });
+                activeLabelPrintHandle = null;
+                cleanupWindow();
+                void handleFailure(syncError?.message || 'Label print failed.');
+            }
         });
     } catch (error: any) {
+        activeLabelPrintHandle = null;
+        cleanupWindow();
         console.error('Print:Label Error:', error);
         return { success: false, error: error.message };
     }
 });
+
+let activeLabelPrintHandle: { cancel: () => void } | null = null;
+
+ipcMain.handle('print:cancelLabelJobs', async (event, data?: { deviceName?: string }) => {
+    try {
+        const user = await resolveElectronSessionUser(prisma, event);
+        const permission = PermissionService.checkPermission(user, 'permPrintSticker');
+        if (!permission.allowed) throw new Error(permission.reason || 'Sticker printing is not permitted.');
+
+        let cancelledInApp = false;
+        if (activeLabelPrintHandle) {
+            activeLabelPrintHandle.cancel();
+            cancelledInApp = true;
+        }
+
+        let targetPrinter = typeof data?.deviceName === 'string' ? data.deviceName.trim() : '';
+        if (!targetPrinter) {
+            try {
+                const printerSetting = await prisma.setting.findUnique({ where: { key: 'PRINTER_CONFIG' } });
+                if (printerSetting?.value) {
+                    const parsed = JSON.parse(printerSetting.value);
+                    if (typeof parsed?.labelPrinter === 'string') {
+                        targetPrinter = parsed.labelPrinter.trim();
+                    }
+                }
+            } catch {
+                // Ignore settings lookup errors when cancelling
+            }
+        }
+
+        let removedSpoolerJobs = 0;
+        let sentTsplCancel = false;
+        let spoolerError: string | undefined;
+        if (targetPrinter && process.platform === 'win32') {
+            try {
+                const { execFile } = await import('child_process');
+                const psScript = [
+                    '$printer = $env:ZAIN_CANCEL_PRINTER',
+                    'if ([string]::IsNullOrWhiteSpace($printer)) { Write-Output "0|0"; exit 0 }',
+                    '$count = 0',
+                    '$tsplSent = 0',
+                    'try {',
+                    '  $jobs = @(Get-PrintJob -PrinterName $printer -ErrorAction Stop)',
+                    '  $count = $jobs.Count',
+                    '  if ($count -gt 0) { $jobs | Remove-PrintJob -ErrorAction SilentlyContinue }',
+                    '} catch {',
+                    '  try {',
+                    '    $wmiJobs = @(Get-CimInstance Win32_PrintJob -ErrorAction Stop | Where-Object { ($_.Name -split ",")[0].Trim() -eq $printer })',
+                    '    $count = $wmiJobs.Count',
+                    '    foreach ($j in $wmiJobs) { try { Remove-CimInstance -InputObject $j -ErrorAction SilentlyContinue } catch {} }',
+                    '  } catch { }',
+                    '}',
+                    '$pObj = Get-Printer -Name $printer -ErrorAction SilentlyContinue',
+                    '$isTsc = ($printer -match "TSC|TTP|TE244|TSPL") -or ($pObj -and $pObj.DriverName -match "TSC|TTP|TE244|TSPL")',
+                    'if ($isTsc) {',
+                    '  try {',
+                    '    Add-Type -TypeDefinition @"',
+                    'using System;',
+                    'using System.Runtime.InteropServices;',
+                    'public class ZainRawPrinterCancel {',
+                    '    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]',
+                    '    public class DOCINFO {',
+                    '        [MarshalAs(UnmanagedType.LPWStr)] public string pDocName;',
+                    '        [MarshalAs(UnmanagedType.LPWStr)] public string pOutputFile;',
+                    '        [MarshalAs(UnmanagedType.LPWStr)] public string pDataType;',
+                    '    }',
+                    '    [DllImport("winspool.drv", EntryPoint = "OpenPrinterW", SetLastError = true, CharSet = CharSet.Unicode)]',
+                    '    public static extern bool OpenPrinter(string src, out IntPtr hPrinter, IntPtr pd);',
+                    '    [DllImport("winspool.drv", SetLastError = true)]',
+                    '    public static extern bool ClosePrinter(IntPtr hPrinter);',
+                    '    [DllImport("winspool.drv", EntryPoint = "StartDocPrinterW", SetLastError = true, CharSet = CharSet.Unicode)]',
+                    '    public static extern int StartDocPrinter(IntPtr hPrinter, int level, [In, MarshalAs(UnmanagedType.LPStruct)] DOCINFO di);',
+                    '    [DllImport("winspool.drv", SetLastError = true)]',
+                    '    public static extern bool EndDocPrinter(IntPtr hPrinter);',
+                    '    [DllImport("winspool.drv", SetLastError = true)]',
+                    '    public static extern bool StartPagePrinter(IntPtr hPrinter);',
+                    '    [DllImport("winspool.drv", SetLastError = true)]',
+                    '    public static extern bool EndPagePrinter(IntPtr hPrinter);',
+                    '    [DllImport("winspool.drv", SetLastError = true)]',
+                    '    public static extern bool WritePrinter(IntPtr hPrinter, IntPtr pBytes, int dwCount, out int dwWritten);',
+                    '    public static bool SendRaw(string printerName, byte[] bytes) {',
+                    '        IntPtr hPrinter;',
+                    '        if (!OpenPrinter(printerName, out hPrinter, IntPtr.Zero)) return false;',
+                    '        try {',
+                    '            var di = new DOCINFO { pDocName = "ZainPOS Cancel", pDataType = "RAW" };',
+                    '            if (StartDocPrinter(hPrinter, 1, di) == 0) return false;',
+                    '            try {',
+                    '                if (!StartPagePrinter(hPrinter)) return false;',
+                    '                try {',
+                    '                    IntPtr ptr = Marshal.AllocCoTaskMem(bytes.Length);',
+                    '                    try {',
+                    '                        Marshal.Copy(bytes, 0, ptr, bytes.Length);',
+                    '                        int written;',
+                    '                        return WritePrinter(hPrinter, ptr, bytes.Length, out written) && written == bytes.Length;',
+                    '                    } finally { Marshal.FreeCoTaskMem(ptr); }',
+                    '                } finally { EndPagePrinter(hPrinter); }',
+                    '            } finally { EndDocPrinter(hPrinter); }',
+                    '        } finally { ClosePrinter(hPrinter); }',
+                    '    }',
+                    '}',
+                    '"@ -ErrorAction Stop',
+                    '    if ([ZainRawPrinterCancel]::SendRaw($printer, [byte[]](0x1B, 0x21, 0x2E))) { $tsplSent = 1 }',
+                    '  } catch { }',
+                    '}',
+                    'Write-Output "$count|$tsplSent"',
+                ].join('\n');
+
+                const cancelResult = await new Promise<{ removed: number; tspl: boolean }>((resolve) => {
+                    execFile(
+                        'powershell.exe',
+                        ['-NoProfile', '-NonInteractive', '-Command', psScript],
+                        {
+                            env: { ...process.env, ZAIN_CANCEL_PRINTER: targetPrinter },
+                            timeout: 12000,
+                            windowsHide: true,
+                        },
+                        (err, stdout) => {
+                            if (err) {
+                                spoolerError = err.message;
+                                resolve({ removed: 0, tspl: false });
+                                return;
+                            }
+                            const lastLine = String(stdout || '').trim().split(/\r?\n/).pop() || '0|0';
+                            const [cntStr, tsplStr] = lastLine.split('|');
+                            const parsedCount = Number(cntStr || 0);
+                            resolve({
+                                removed: Number.isFinite(parsedCount) && parsedCount > 0 ? Math.round(parsedCount) : 0,
+                                tspl: tsplStr === '1',
+                            });
+                        }
+                    );
+                });
+                removedSpoolerJobs = cancelResult.removed;
+                sentTsplCancel = cancelResult.tspl;
+            } catch (err: any) {
+                spoolerError = err?.message || 'Could not query Windows print queue.';
+            }
+        }
+
+        return {
+            success: true,
+            printerName: targetPrinter || undefined,
+            cancelledInApp,
+            removedSpoolerJobs,
+            sentTsplCancel,
+            ...(spoolerError ? { spoolerError } : {}),
+        };
+    } catch (error: any) {
+        return { success: false, error: error?.message || 'Failed to cancel print job.' };
+    }
+});
+
+ipcMain.handle('print:finalizeLabelJob', async (event, args: { printJobId: string; abortedReason?: string }) => {
+    try {
+        const user = await resolveElectronSessionUser(prisma, event);
+        if (!args?.printJobId) return { success: false };
+        const flushed = await getLabelPrintAudit().flushJob(user.id, String(args.printJobId), args.abortedReason);
+        return { success: true, flushed };
+    } catch {
+        return { success: false };
+    }
+});
+
+createSecureIpcHandler(
+    'audit:logExport',
+    PermissionMiddleware.authenticated,
+    async (_event, args: { source: string; recordCount?: number; format?: string }, user) => {
+        const src = String(args?.source || 'POS').slice(0, 80);
+        const fmt = String(args?.format || 'CSV').slice(0, 20);
+        const countText = typeof args?.recordCount === 'number' ? ` (${args.recordCount} rows)` : '';
+        await recordAndSyncAuditLog(prisma, cloudSync, {
+            action: 'REPORT_GENERATED',
+            type: 'REPORT_EXPORT',
+            category: 'system',
+            userId: user.id,
+            source: src,
+            summary: `Exported ${fmt} report from ${src}${countText}`,
+            metrics: {
+                format: fmt,
+                ...(typeof args?.recordCount === 'number' ? { recordCount: args.recordCount } : {}),
+            },
+        });
+        return { success: true };
+    },
+    { trustedSession: true }
+);
 
 // Global error handling was moved to the top
 
@@ -4484,7 +5045,7 @@ ipcMain.handle('products:importTemplate', async () => {
     }
 });
 
-ipcMain.handle('data:exportAll', async () => {
+ipcMain.handle('data:exportAll', async (event) => {
     try {
         const { canceled, filePath } = await dialog.showSaveDialog({
             title: 'Export All Data',
@@ -4567,13 +5128,25 @@ ipcMain.handle('data:exportAll', async () => {
         const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
         fs.writeFileSync(filePath, buffer);
 
+        const sessionUser = await resolveElectronSessionUser(prisma, event).catch(() => null);
+        await recordAndSyncAuditLog(prisma, cloudSync, {
+            action: 'REPORT_GENERATED',
+            type: 'FULL_EXPORT',
+            category: 'system',
+            userId: sessionUser?.id || null,
+            source: 'Full Data Export',
+            summary: `Exported full POS workbook "${path.basename(filePath)}"`,
+            entity: { kind: 'Export', label: path.basename(filePath) },
+            metrics: { format: 'XLSX', fileName: path.basename(filePath) },
+        }).catch(() => { });
+
         return { success: true, path: filePath };
     } catch (error: any) {
         return { success: false, error: error.message };
     }
 });
 
-ipcMain.handle('products:import', async () => {
+ipcMain.handle('products:import', async (event) => {
     try {
         const { canceled, filePaths } = await dialog.showOpenDialog({
             title: 'Select Excel File',
@@ -4691,6 +5264,18 @@ ipcMain.handle('products:import', async () => {
             message: `Products imported.\n\nSuccess: ${stats.success} \nSkipped: ${stats.skipped} \nErrors: ${stats.errors} `
         });
 
+        const sessionUser = await resolveElectronSessionUser(prisma, event).catch(() => null);
+        await recordAndSyncAuditLog(prisma, cloudSync, {
+            action: 'DATA_IMPORT',
+            type: 'PRODUCTS_IMPORT',
+            category: 'inventory',
+            userId: sessionUser?.id || null,
+            source: 'Products Excel Import',
+            summary: `Imported products from "${path.basename(filePaths[0])}" (${stats.success} added, ${stats.skipped} skipped, ${stats.errors} errors)`,
+            entity: { kind: 'Import', label: path.basename(filePaths[0]) },
+            metrics: { fileName: path.basename(filePaths[0]), success: stats.success, skipped: stats.skipped, errors: stats.errors },
+        }).catch(() => { });
+
         return { success: true, stats };
     } catch (error: any) {
         console.error(error);
@@ -4698,7 +5283,7 @@ ipcMain.handle('products:import', async () => {
     }
 });
 
-ipcMain.handle('data:importAll', async () => {
+ipcMain.handle('data:importAll', async (event) => {
     try {
         const { canceled, filePaths } = await dialog.showOpenDialog({
             title: 'Select Excel File',
@@ -4921,6 +5506,18 @@ ipcMain.handle('data:importAll', async () => {
             message: `Import finished.\n\nProducts: ${summary.products} \nCustomers: ${summary.customers} \nSales: ${summary.sales} \nSkipped: ${summary.skipped} \nErrors: ${summary.errors} `
         });
 
+        const sessionUser = await resolveElectronSessionUser(prisma, event).catch(() => null);
+        await recordAndSyncAuditLog(prisma, cloudSync, {
+            action: 'DATA_IMPORT',
+            type: 'WORKBOOK_IMPORT',
+            category: 'system',
+            userId: sessionUser?.id || null,
+            source: 'Workbook Bulk Import',
+            summary: `Imported workbook "${path.basename(filePaths[0])}" (${summary.products} products, ${summary.customers} customers, ${summary.sales} sales)`,
+            entity: { kind: 'Import', label: path.basename(filePaths[0]) },
+            metrics: { fileName: path.basename(filePaths[0]), ...summary },
+        }).catch(() => { });
+
         return { success: true };
     } catch (error: any) {
         console.error(error);
@@ -4928,7 +5525,7 @@ ipcMain.handle('data:importAll', async () => {
     }
 });
 
-ipcMain.handle('data:restoreFromExcelBackup', async () => {
+ipcMain.handle('data:restoreFromExcelBackup', async (event) => {
     try {
         const { canceled, filePaths } = await dialog.showOpenDialog({
             title: 'Select Excel Backup File',
@@ -5105,6 +5702,18 @@ ipcMain.handle('data:restoreFromExcelBackup', async () => {
             message: `Excel backup restore finished.\n\nRestored: ${restored}\nSkipped (already exist): ${skipped}\nErrors: ${errors}`,
         });
 
+        const sessionUser = await resolveElectronSessionUser(prisma, event).catch(() => null);
+        await recordAndSyncAuditLog(prisma, cloudSync, {
+            action: 'DATA_IMPORT',
+            type: 'EXCEL_BACKUP_RESTORE',
+            category: 'system',
+            userId: sessionUser?.id || null,
+            source: 'Excel Backup Restore',
+            summary: `Restored Excel backup "${path.basename(filePaths[0])}" (${restored} restored, ${skipped} skipped, ${errors} errors)`,
+            entity: { kind: 'Import', label: path.basename(filePaths[0]) },
+            metrics: { fileName: path.basename(filePaths[0]), restored, skipped, errors },
+        }).catch(() => { });
+
         return { success: true, restored, skipped, errors };
     } catch (error: any) {
         console.error(error);
@@ -5113,7 +5722,7 @@ ipcMain.handle('data:restoreFromExcelBackup', async () => {
 });
 
 // Database Management Handlers
-ipcMain.handle('db:backup', async () => {
+ipcMain.handle('db:backup', async (event) => {
     try {
         const { canceled, filePath } = await dialog.showSaveDialog({
             title: 'Backup Database',
@@ -5151,13 +5760,23 @@ ipcMain.handle('db:backup', async () => {
             });
         }
 
+        const sessionUser = await resolveElectronSessionUser(prisma, event).catch(() => null);
+        await recordAndSyncAuditLog(prisma, cloudSync, {
+            action: 'BACKUP_CREATED',
+            category: 'system',
+            userId: sessionUser?.id || null,
+            summary: `Created database backup "${path.basename(filePath)}" (${isValid ? 'verified' : 'integrity warning'})`,
+            entity: { kind: 'Backup', label: path.basename(filePath) },
+            metrics: { fileName: path.basename(filePath), verified: isValid },
+        }).catch(() => { });
+
         return { success: true, path: filePath, verified: isValid };
     } catch (error: any) {
         return { success: false, error: error.message };
     }
 });
 
-ipcMain.handle('db:restore', async () => {
+ipcMain.handle('db:restore', async (event) => {
     try {
         const { canceled, filePaths } = await dialog.showOpenDialog({
             title: 'Select Backup File',
@@ -5268,6 +5887,16 @@ ipcMain.handle('db:restore', async () => {
         const productCount = await prisma.product.count();
         const saleCount = await prisma.sale.count();
 
+        const sessionUser = await resolveElectronSessionUser(prisma, event).catch(() => null);
+        await writeAuditLog(prisma, {
+            action: 'BACKUP_RESTORED',
+            category: 'system',
+            userId: sessionUser?.id || null,
+            summary: `Restored database from "${path.basename(backupPath)}" (${userCount} users, ${productCount} products, ${saleCount} sales)`,
+            entity: { kind: 'Backup', label: path.basename(backupPath) },
+            metrics: { fileName: path.basename(backupPath), userCount, productCount, saleCount },
+        }).catch(() => { });
+
         if (productCount === 0 && saleCount === 0) {
             dialog.showMessageBoxSync({
                 type: 'warning',
@@ -5370,10 +5999,25 @@ ipcMain.handle('auth:login', async (event, { username, password }) => {
         });
 
         if (!user) {
+            await recordAndSyncAuditLog(prisma, cloudSync, {
+                action: 'LOGIN_FAILED',
+                category: 'auth',
+                userId: null,
+                summary: `Failed login attempt for unknown username "${String(username || '').slice(0, 80)}"`,
+                metadata: { attemptedUsername: String(username || '').slice(0, 80), reason: 'Unknown username' },
+            }).catch(() => { });
             return { success: false, error: 'Invalid username or password' };
         }
 
         if (!user.isActive) {
+            await recordAndSyncAuditLog(prisma, cloudSync, {
+                action: 'LOGIN_FAILED',
+                category: 'auth',
+                userId: user.id,
+                summary: `Blocked login attempt for disabled user "${user.username}"`,
+                entity: { kind: 'User', id: user.id, label: user.username },
+                metadata: { attemptedUsername: user.username, reason: 'Account disabled' },
+            }).catch(() => { });
             return { success: false, error: 'User account is disabled' };
         }
 
@@ -5395,16 +6039,25 @@ ipcMain.handle('auth:login', async (event, { username, password }) => {
         }
 
         if (!isValidPassword) {
+            await recordAndSyncAuditLog(prisma, cloudSync, {
+                action: 'LOGIN_FAILED',
+                category: 'auth',
+                userId: user.id,
+                summary: `Failed login attempt (wrong password) for user "${user.username}"`,
+                entity: { kind: 'User', id: user.id, label: user.username },
+                metadata: { attemptedUsername: user.username, reason: 'Invalid password' },
+            }).catch(() => { });
             return { success: false, error: 'Invalid username or password' };
         }
 
-        await prisma.auditLog.create({
-            data: {
-                action: 'USER_LOGIN',
-                details: `User "${user.username}" logged in`,
-                userId: user.id
-            }
-        });
+        await recordAndSyncAuditLog(prisma, cloudSync, {
+            action: 'USER_LOGIN',
+            category: 'auth',
+            userId: user.id,
+            summary: `User "${user.username}" logged in`,
+            entity: { kind: 'User', id: user.id, label: user.username },
+            metadata: { username: user.username, role: user.role },
+        }).catch(() => { });
 
         bindElectronSession(event.sender, user.id);
         return { success: true, data: stripPasswords(user) };
@@ -5415,7 +6068,18 @@ ipcMain.handle('auth:login', async (event, { username, password }) => {
 });
 
 ipcMain.handle('auth:logout', async (event) => {
+    const sessionUser = await resolveElectronSessionUser(prisma, event).catch(() => null);
     clearElectronSession(event.sender.id);
+    if (sessionUser?.id) {
+        await recordAndSyncAuditLog(prisma, cloudSync, {
+            action: 'USER_LOGOUT',
+            category: 'auth',
+            userId: sessionUser.id,
+            summary: `User "${sessionUser.username}" logged out`,
+            entity: { kind: 'User', id: sessionUser.id, label: sessionUser.username },
+            metadata: { username: sessionUser.username, role: sessionUser.role },
+        }).catch(() => { });
+    }
     return { success: true };
 });
 
@@ -5496,13 +6160,14 @@ createSecureIpcHandler(
             }
         });
 
-        await prisma.auditLog.create({
-            data: {
-                action: 'USER_CREATE',
-                details: `User "${newUser.username}" created by ${user.role} user`,
-                userId: createdBy
-            }
-        });
+        await recordAndSyncAuditLog(prisma, cloudSync, {
+            action: 'USER_CREATE',
+            category: 'auth',
+            userId: createdBy || user?.id || null,
+            summary: `Created staff account "${newUser.username}" (${newUser.role})`,
+            entity: { kind: 'User', id: newUser.id, label: newUser.username },
+            metadata: { targetUserId: newUser.id, targetUsername: newUser.username, targetRole: newUser.role },
+        }).catch(() => { });
 
         logger.info('User', `User "${newUser.username}" created by user ${createdBy} (${user.role})`);
         return { success: true, data: newUser };
@@ -5593,13 +6258,19 @@ createSecureIpcHandler(
             ? `User "${updatedUser.name || updatedUser.username}" updated (${user.role}): ${changesList.join('; ')}`
             : `User "${updatedUser.username}" updated by ${user.role} user${user.id === id ? ' (self-update)' : ''}`;
 
-        await prisma.auditLog.create({
-            data: {
-                action: 'USER_UPDATE',
-                details: detailsText,
-                userId: updatedBy
-            }
-        });
+        await recordAndSyncAuditLog(prisma, cloudSync, {
+            action: 'USER_UPDATE',
+            category: 'auth',
+            userId: updatedBy || user.id,
+            summary: detailsText,
+            entity: { kind: 'User', id: updatedUser.id, label: updatedUser.username },
+            metadata: {
+                targetUserId: updatedUser.id,
+                targetUsername: updatedUser.username,
+                changes: changesList,
+                selfUpdate: user.id === id,
+            },
+        }).catch(() => { });
 
         logger.info('User', `User "${updatedUser.username}" updated by user ${updatedBy} (${user.role})`);
         return { success: true, data: updatedUser };
@@ -5643,13 +6314,14 @@ createSecureIpcHandler(
 
         const targetUser = await prisma.user.findUnique({ where: { id } });
 
-        await prisma.auditLog.create({
-            data: {
-                action: 'PASSWORD_CHANGE',
-                details: `Password changed for user "${targetUser?.username}" by ${user.role} user${user.id === id ? ' (self-change)' : ''}`,
-                userId: changedBy
-            }
-        });
+        await recordAndSyncAuditLog(prisma, cloudSync, {
+            action: 'PASSWORD_CHANGE',
+            category: 'auth',
+            userId: changedBy || user.id,
+            summary: `Password changed for user "${targetUser?.username}"${user.id === id ? ' (self-change)' : ''}`,
+            entity: { kind: 'User', id, label: targetUser?.username || id },
+            metadata: { targetUserId: id, targetUsername: targetUser?.username, selfChange: user.id === id },
+        }).catch(() => { });
 
         logger.info('User', `Password changed for user ${id} by user ${changedBy} (${user.role})`);
         return { success: true };
@@ -5679,13 +6351,14 @@ createSecureIpcHandler(
             data: { isActive: false }
         });
 
-        await prisma.auditLog.create({
-            data: {
-                action: 'USER_DELETE',
-                details: `User "${targetUser.username}" deactivated by ${user.role} user`,
-                userId: deletedBy
-            }
-        });
+        await recordAndSyncAuditLog(prisma, cloudSync, {
+            action: 'USER_DELETE',
+            category: 'auth',
+            userId: deletedBy || user.id,
+            summary: `Deactivated user account "${targetUser.username}"`,
+            entity: { kind: 'User', id, label: targetUser.username },
+            metadata: { targetUserId: id, targetUsername: targetUser.username },
+        }).catch(() => { });
 
         logger.info('User', `User "${targetUser.username}" deactivated by user ${deletedBy} (${user.role})`);
         return { success: true };
@@ -5816,7 +6489,21 @@ ipcMain.handle('network:subscribe', (event) => {
 // ========================================
 
 // Test receipt print
-ipcMain.handle('print:testReceipt', async (_event, data) => sendReceipt(BrowserWindow, data));
+ipcMain.handle('print:testReceipt', async (event, data) => {
+    const res = await sendReceipt(BrowserWindow, data, checkWindowsPrinterStatus);
+    if (res?.success) {
+        const sessionUser = await resolveElectronSessionUser(prisma, event).catch(() => null);
+        await recordAndSyncAuditLog(prisma, cloudSync, {
+            action: 'TEST_PRINT',
+            type: 'TEST_RECEIPT',
+            category: 'system',
+            userId: sessionUser?.id || null,
+            source: 'Settings → Printing',
+            summary: `Printed test receipt (${data?.options?.deviceName || 'Configured receipt printer'})`,
+        });
+    }
+    return res;
+});
 
 // Test label print
 ipcMain.handle('print:testLabel', async (event, { data, printer }) => {
@@ -5867,34 +6554,56 @@ ipcMain.handle('print:testLabel', async (event, { data, printer }) => {
 </body>
 </html>`;
 
-        // Use existing print:label handler
+        // Verify printer readiness before dispatching the test label
         return await new Promise((resolve) => {
             const printWindow = new BrowserWindow({ show: false });
-            
-            printWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(testLabelHtml.trim())}`);
-            
-            // Wait for content and barcode to load then print
+            let settled = false;
+            const finish = (payload: any) => {
+                if (settled) return;
+                settled = true;
+                try { if (!printWindow.isDestroyed()) printWindow.close(); } catch { }
+                resolve(payload);
+            };
+
             printWindow.webContents.once('did-finish-load', () => {
-                setTimeout(() => {
-                    const options: any = {
-                        silent: true,
-                        margins: { marginType: 'none' },
-                        pageSize: { width: 40000, height: 20000 } // 40mm x 20mm in microns
-                    };
+                setTimeout(async () => {
+                    try {
+                        const verifiedPrinter = await assertPrinterReady(printWindow.webContents, printer, 'label');
+                        const options: any = {
+                            silent: true,
+                            margins: { marginType: 'none' },
+                            pageSize: { width: 40000, height: 20000 }, // 40mm x 20mm in microns
+                            deviceName: verifiedPrinter.name,
+                        };
 
-                    if (printer && printer.trim().length > 0) {
-                        options.deviceName = printer.trim();
+                        printWindow.webContents.print(options, async (success, failureReason) => {
+                            if (success) {
+                                await recordAndSyncAuditLog(prisma, cloudSync, {
+                                    action: 'TEST_PRINT',
+                                    type: 'TEST_LABEL',
+                                    category: 'system',
+                                    userId: user.id,
+                                    source: 'Settings → Printing',
+                                    summary: `Printed test barcode label (${verifiedPrinter.name})`,
+                                    entity: {
+                                        kind: 'product_variant',
+                                        code: String(data?.barcode || ''),
+                                        label: String(data?.productName || 'Test Label'),
+                                    },
+                                });
+                                finish({ success: true });
+                            } else {
+                                finish({ success: false, error: failureReason || 'Print failed' });
+                            }
+                        });
+                    } catch (err: any) {
+                        finish({ success: false, error: err?.message || 'Label printer is not ready.' });
                     }
-
-                    printWindow.webContents.print(options, (success) => {
-                        printWindow.close();
-                        if (success) {
-                            resolve({ success: true });
-                        } else {
-                            resolve({ success: false, error: 'Print failed' });
-                        }
-                    });
                 }, 1500); // Wait longer for barcode script to load
+            });
+
+            printWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(testLabelHtml.trim())}`).catch((err: any) => {
+                finish({ success: false, error: err?.message || 'Failed to load test label.' });
             });
         });
     } catch (error: any) {
@@ -5926,7 +6635,7 @@ async function getTodaySalesData(todayStr: string): Promise<{ totalCash: number;
     try {
         const [year, month, day] = todayStr.split('-').map(Number);
         const startLocal = new Date(year, month - 1, day, 0, 0, 0, 0);
-        const endLocal   = new Date(year, month - 1, day, 23, 59, 59, 999);
+        const endLocal = new Date(year, month - 1, day, 23, 59, 59, 999);
 
         // Fetch completed sales for today using Prisma Client ORM
         // which properly handles SQLite timestamp integer conversion
@@ -6079,7 +6788,7 @@ let registerLock: Promise<any> = Promise.resolve();
 
 function withRegisterLock<T>(fn: () => Promise<T>): Promise<T> {
     const next = registerLock.then(fn, fn);
-    registerLock = next.catch(() => {});
+    registerLock = next.catch(() => { });
     return next;
 }
 
@@ -6101,7 +6810,7 @@ async function checkCashDrawerPermission(userId?: string): Promise<{ allowed: bo
 
 // register:get-current
 // Returns (or auto-creates) the open register for today, plus computed totals
-ipcMain.handle('register:get-current', async (_event) => {
+ipcMain.handle('register:get-current', async (event) => {
     return withRegisterLock(async () => {
         try {
             const todayStr = getLocalDateString();
@@ -6143,7 +6852,7 @@ ipcMain.handle('register:get-current', async (_event) => {
                     : 0;
 
                 const newId = require('crypto').randomUUID ? require('crypto').randomUUID() :
-                              `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+                    `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
                 await prisma.$executeRawUnsafe(
                     `INSERT INTO "CashRegister" ("id", "date", "openedAt", "openingFloat", "status")
@@ -6153,6 +6862,21 @@ ipcMain.handle('register:get-current', async (_event) => {
 
                 register = { id: newId, date: todayStr, openingFloat, status: 'OPEN', openedAt: new Date().toISOString() };
                 cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer open sync skipped:', err?.message));
+
+                if (typeof recordAndSyncAuditLog === 'function') {
+                    const sessionUser = typeof resolveElectronSessionUser === 'function'
+                        ? await resolveElectronSessionUser(prisma, event).catch(() => null)
+                        : null;
+                    await recordAndSyncAuditLog(prisma, typeof cloudSync !== 'undefined' ? cloudSync : null, {
+                        action: 'CASH_REGISTER_OPEN',
+                        type: 'CASH_REGISTER_OPEN',
+                        category: 'financial',
+                        userId: sessionUser?.id || null,
+                        summary: `Opened cash drawer for ${todayStr} with float ₹${openingFloat.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`,
+                        entity: { kind: 'CashRegister', id: newId, label: todayStr },
+                        metrics: { openingFloat, registerDate: todayStr, registerId: newId },
+                    }).catch(() => { });
+                }
             }
 
             // 4. Get manual transactions for this register
@@ -6208,7 +6932,7 @@ ipcMain.handle('register:get-current', async (_event) => {
 
 // register:add-tx
 // Add a new CashDrawerTx to the current open register
-ipcMain.handle('register:add-tx', async (_event, { type, category, amount, note, userId }) => {
+ipcMain.handle('register:add-tx', async (event, { type, category, amount, note, userId }) => {
     return withRegisterLock(async () => {
         try {
             const perm = await checkCashDrawerPermission(userId);
@@ -6244,15 +6968,31 @@ ipcMain.handle('register:add-tx', async (_event, { type, category, amount, note,
                 ? require('crypto').randomUUID()
                 : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
+            const entryCategory = category || (type === 'CASH_IN' ? 'TOP_UP' : 'EXPENSE');
             await prisma.$executeRawUnsafe(
                 `INSERT INTO "CashDrawerTx" ("id", "registerId", "type", "category", "amount", "note", "createdAt")
                  VALUES (?, ?, ?, ?, ?, ?, ?)`,
-                newId, register.id, type, category || (type === 'CASH_IN' ? 'TOP_UP' : 'EXPENSE'), Number(amount), note || '', new Date().toISOString()
+                newId, register.id, type, entryCategory, Number(amount), note || '', new Date().toISOString()
             );
 
             const tx: any[] = await prisma.$queryRawUnsafe(
                 `SELECT * FROM "CashDrawerTx" WHERE id = ?`, newId
             );
+
+            if (typeof recordAndSyncAuditLog === 'function') {
+                const sessionUser = !userId && typeof resolveElectronSessionUser === 'function'
+                    ? await resolveElectronSessionUser(prisma, event).catch(() => null)
+                    : null;
+                await recordAndSyncAuditLog(prisma, typeof cloudSync !== 'undefined' ? cloudSync : null, {
+                    action: 'CASH_REGISTER_ENTRY',
+                    type: 'CASH_REGISTER_ENTRY',
+                    category: 'financial',
+                    userId: userId || sessionUser?.id || null,
+                    summary: `Cash drawer ${type === 'CASH_IN' ? 'in' : 'out'}: ₹${Number(amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })} (${entryCategory})${note ? ` — ${note}` : ''}`,
+                    entity: { kind: 'CashRegister', id: register.id, label: register.date || todayStr },
+                    metrics: { action: 'entry', txId: newId, txType: type, entryCategory, amount: Number(amount), notes: note || '', registerId: register.id, registerDate: register.date },
+                }).catch(() => { });
+            }
 
             cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer tx sync skipped:', err?.message));
             return { success: true, data: tx[0] };
@@ -6265,7 +7005,7 @@ ipcMain.handle('register:add-tx', async (_event, { type, category, amount, note,
 
 // register:delete-tx
 // Delete an unclosed-register transaction
-ipcMain.handle('register:delete-tx', async (_event, { txId, userId }) => {
+ipcMain.handle('register:delete-tx', async (event, { txId, userId }) => {
     return withRegisterLock(async () => {
         try {
             const perm = await checkCashDrawerPermission(userId);
@@ -6286,16 +7026,47 @@ ipcMain.handle('register:delete-tx', async (_event, { txId, userId }) => {
                 const linked: any[] = await prisma.$queryRawUnsafe('SELECT id FROM PurchasePayment WHERE drawerTxId=? LIMIT 1', txId);
                 if (linked.length) return { success: false, error: 'This is a recorded supplier payment and cannot be deleted from the cash register.' };
             }
-            const expenseTables:any[]=await prisma.$queryRawUnsafe("SELECT name FROM sqlite_master WHERE type='table' AND name='ShopExpense'");
-            if(expenseTables.length){
-                const linked:any[]=await prisma.$queryRawUnsafe('SELECT id FROM ShopExpense WHERE drawerTxId=? OR reversalDrawerTxId=? LIMIT 1',txId,txId);
-                if(linked.length)return {success:false,error:'This cash entry is linked to an expense. Manage it from Expenses so the cash and expense records stay consistent.'};
+            const expenseTables: any[] = await prisma.$queryRawUnsafe("SELECT name FROM sqlite_master WHERE type='table' AND name='ShopExpense'");
+            if (expenseTables.length) {
+                const linked: any[] = await prisma.$queryRawUnsafe('SELECT id FROM ShopExpense WHERE drawerTxId=? OR reversalDrawerTxId=? LIMIT 1', txId, txId);
+                if (linked.length) return { success: false, error: 'This cash entry is linked to an expense. Manage it from Expenses so the cash and expense records stay consistent.' };
             }
             if (txRows[0].registerStatus === 'CLOSED') {
                 return { success: false, error: 'Cannot delete transactions from a closed register' };
             }
 
             await prisma.$executeRawUnsafe(`DELETE FROM "CashDrawerTx" WHERE id = ?`, txId);
+            if (typeof recordAndSyncAuditLog === 'function') {
+                const deletedEntry = txRows[0];
+                const sessionUser = !userId && typeof resolveElectronSessionUser === 'function'
+                    ? await resolveElectronSessionUser(prisma, event).catch(() => null)
+                    : null;
+                await recordAndSyncAuditLog(prisma, typeof cloudSync !== 'undefined' ? cloudSync : null, {
+                    action: 'CASH_REGISTER_CANCEL',
+                    type: 'CASH_REGISTER_CANCEL',
+                    category: 'financial',
+                    userId: userId || sessionUser?.id || null,
+                    summary: `Removed ${deletedEntry.type === 'CASH_IN' ? 'cash-in' : 'cash-out'} entry ₹${Number(deletedEntry.amount || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })} (${deletedEntry.category || 'Entry'})`,
+                    entity: { kind: 'CashRegister', id: deletedEntry.registerId, label: deletedEntry.category || 'Drawer Entry' },
+                    metrics: {
+                        txId,
+                        txType: deletedEntry.type,
+                        entryCategory: deletedEntry.category,
+                        amount: Number(deletedEntry.amount || 0),
+                        notes: deletedEntry.note || '',
+                        registerId: deletedEntry.registerId,
+                    },
+                    details: {
+                        originalEntry: deletedEntry,
+                        txType: deletedEntry.type,
+                        entryCategory: deletedEntry.category,
+                        amount: Number(deletedEntry.amount || 0),
+                        notes: deletedEntry.note || '',
+                        reason: 'Removed from open cash register',
+                        registerId: deletedEntry.registerId,
+                    },
+                }).catch(() => { });
+            }
             cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer tx delete sync skipped:', err?.message));
             return { success: true };
         } catch (error: any) {
@@ -6307,7 +7078,7 @@ ipcMain.handle('register:delete-tx', async (_event, { txId, userId }) => {
 
 // register:adjust-opening-float
 // Allow manual override of openingFloat for the current open register
-ipcMain.handle('register:adjust-opening-float', async (_event, { openingFloat, userId }) => {
+ipcMain.handle('register:adjust-opening-float', async (event, { openingFloat, userId }) => {
     return withRegisterLock(async () => {
         try {
             const perm = await checkCashDrawerPermission(userId);
@@ -6325,10 +7096,27 @@ ipcMain.handle('register:adjust-opening-float', async (_event, { openingFloat, u
             if (!registers.length) {
                 return { success: false, error: 'No open register found' };
             }
+            const previousFloat = Number(registers[0].openingFloat || 0);
             await prisma.$executeRawUnsafe(
                 `UPDATE "CashRegister" SET "openingFloat" = ? WHERE id = ?`,
                 float, registers[0].id
             );
+            if (typeof recordAndSyncAuditLog === 'function') {
+                const sessionUser = !userId && typeof resolveElectronSessionUser === 'function'
+                    ? await resolveElectronSessionUser(prisma, event).catch(() => null)
+                    : null;
+                await recordAndSyncAuditLog(prisma, typeof cloudSync !== 'undefined' ? cloudSync : null, {
+                    action: 'REGISTER_ADJUST_FLOAT',
+                    type: 'REGISTER_ADJUST_FLOAT',
+                    category: 'financial',
+                    userId: userId || sessionUser?.id || null,
+                    summary: `Adjusted opening float from ₹${previousFloat.toLocaleString('en-IN', { maximumFractionDigits: 2 })} to ₹${float.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`,
+                    entity: { kind: 'CashRegister', id: registers[0].id, label: registers[0].date || 'Open Drawer' },
+                    before: { openingFloat: previousFloat },
+                    after: { openingFloat: float },
+                    metrics: { previousFloat, openingFloat: float, registerId: registers[0].id, registerDate: registers[0].date },
+                }).catch(() => { });
+            }
             cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer float sync skipped:', err?.message));
             return { success: true };
         } catch (error: any) {
@@ -6340,7 +7128,7 @@ ipcMain.handle('register:adjust-opening-float', async (_event, { openingFloat, u
 
 // register:close
 // Close the current register with actual cash count
-ipcMain.handle('register:close', async (_event, { actualCashCounted, notes, registerId, userId }) => {
+ipcMain.handle('register:close', async (event, { actualCashCounted, notes, registerId, userId }) => {
     return withRegisterLock(async () => {
         try {
             const perm = await checkCashDrawerPermission(userId);
@@ -6376,7 +7164,7 @@ ipcMain.handle('register:close', async (_event, { actualCashCounted, notes, regi
                 `SELECT * FROM "CashDrawerTx" WHERE "registerId" = ?`, register.id
             );
             const cashOut = txList.filter((t: any) => t.type === 'CASH_OUT').reduce((s: number, t: any) => s + Number(t.amount), 0);
-            const cashIn  = txList.filter((t: any) => t.type === 'CASH_IN').reduce((s: number, t: any) => s + Number(t.amount), 0);
+            const cashIn = txList.filter((t: any) => t.type === 'CASH_IN').reduce((s: number, t: any) => s + Number(t.amount), 0);
             const cashSales = await getTodayCashSales(register.date || getLocalDateString());
             const openingFloat = Number(register.openingFloat || 0);
             const expected = openingFloat + cashSales + cashIn - cashOut;
@@ -6392,6 +7180,42 @@ ipcMain.handle('register:close', async (_event, { actualCashCounted, notes, regi
             const updated: any[] = await prisma.$queryRawUnsafe(
                 `SELECT * FROM "CashRegister" WHERE id = ?`, register.id
             );
+            if (typeof recordAndSyncAuditLog === 'function') {
+                const sessionUser = !userId && typeof resolveElectronSessionUser === 'function'
+                    ? await resolveElectronSessionUser(prisma, event).catch(() => null)
+                    : null;
+                await recordAndSyncAuditLog(prisma, typeof cloudSync !== 'undefined' ? cloudSync : null, {
+                    action: 'CASH_REGISTER_CLOSE',
+                    type: 'CASH_REGISTER_CLOSE',
+                    category: 'financial',
+                    userId: userId || sessionUser?.id || null,
+                    summary: `Closed register for ${register.date || getLocalDateString()}: counted ₹${actual.toLocaleString('en-IN', { maximumFractionDigits: 2 })} vs expected ₹${expected.toLocaleString('en-IN', { maximumFractionDigits: 2 })} (diff ${difference >= 0 ? '+' : ''}₹${difference.toLocaleString('en-IN', { maximumFractionDigits: 2 })})`,
+                    entity: { kind: 'CashRegister', id: register.id, label: register.date || getLocalDateString() },
+                    metrics: {
+                        actualCashCounted: actual,
+                        expectedCash: expected,
+                        difference,
+                        openingFloat,
+                        cashSales,
+                        cashIn,
+                        cashOut,
+                        registerId: register.id,
+                        registerDate: register.date || getLocalDateString(),
+                    },
+                    details: {
+                        actualCashCounted: actual,
+                        expectedCash: expected,
+                        difference,
+                        openingFloat,
+                        cashSales,
+                        cashIn,
+                        cashOut,
+                        notes: notes || null,
+                        registerId: register.id,
+                        registerDate: register.date || getLocalDateString(),
+                    },
+                }).catch(() => { });
+            }
             cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer close sync skipped:', err?.message));
             return { success: true, data: { register: updated[0], expected, difference } };
         } catch (error: any) {
@@ -6401,7 +7225,7 @@ ipcMain.handle('register:close', async (_event, { actualCashCounted, notes, regi
     });
 });
 
-async function reopenTodayClosedRegisterIfNeeded(): Promise<boolean> {
+async function reopenTodayClosedRegisterIfNeeded(actorUserId?: string | null): Promise<boolean> {
     return withRegisterLock(async () => {
         const todayStr = getLocalDateString();
         const openReg: any[] = await prisma.$queryRawUnsafe(
@@ -6410,7 +7234,7 @@ async function reopenTodayClosedRegisterIfNeeded(): Promise<boolean> {
         if (openReg.length > 0) return false;
 
         const closed: any[] = await prisma.$queryRawUnsafe(
-            `SELECT id FROM "CashRegister" WHERE date = ? AND status = 'CLOSED' ORDER BY closedAt DESC LIMIT 1`,
+            `SELECT id, "openingFloat" FROM "CashRegister" WHERE date = ? AND status = 'CLOSED' ORDER BY closedAt DESC LIMIT 1`,
             todayStr
         );
         if (closed.length === 0) return false;
@@ -6421,6 +7245,19 @@ async function reopenTodayClosedRegisterIfNeeded(): Promise<boolean> {
              WHERE id = ?`,
             closed[0].id
         );
+        if (typeof recordAndSyncAuditLog === 'function') {
+            await recordAndSyncAuditLog(prisma, typeof cloudSync !== 'undefined' ? cloudSync : null, {
+                action: 'CASH_REGISTER_REOPEN',
+                type: 'CASH_REGISTER_REOPEN',
+                category: 'financial',
+                userId: actorUserId || null,
+                summary: `Auto-reopened closed cash register (${todayStr}) for incoming cash transaction`,
+                entity: { kind: 'CashRegister', id: closed[0].id, label: todayStr },
+                metrics: { openingFloat: Number(closed[0].openingFloat || 0), registerId: closed[0].id, registerDate: todayStr, autoReopenedOnCashSale: true },
+                details: { openingFloat: Number(closed[0].openingFloat || 0), registerId: closed[0].id, registerDate: todayStr, autoReopenedOnCashSale: true },
+                reason: 'Auto-reopened automatically for a cash sale or exchange after closing',
+            }).catch(() => { });
+        }
         cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer auto-reopen sync skipped:', err?.message));
         return true;
     });
@@ -6428,7 +7265,7 @@ async function reopenTodayClosedRegisterIfNeeded(): Promise<boolean> {
 
 // register:reopen
 // Reopens today's closed register (for last-minute customers)
-ipcMain.handle('register:reopen', async (_event, { registerId, userId } = {}) => {
+ipcMain.handle('register:reopen', async (event, { registerId, userId } = {}) => {
     return withRegisterLock(async () => {
         try {
             const perm = await checkCashDrawerPermission(userId);
@@ -6459,6 +7296,23 @@ ipcMain.handle('register:reopen', async (_event, { registerId, userId } = {}) =>
             const updated: any[] = await prisma.$queryRawUnsafe(
                 `SELECT * FROM "CashRegister" WHERE id = ?`, targetId
             );
+
+            if (typeof recordAndSyncAuditLog === 'function') {
+                const sessionUser = !userId && typeof resolveElectronSessionUser === 'function'
+                    ? await resolveElectronSessionUser(prisma, event).catch(() => null)
+                    : null;
+                await recordAndSyncAuditLog(prisma, typeof cloudSync !== 'undefined' ? cloudSync : null, {
+                    action: 'CASH_REGISTER_REOPEN',
+                    type: 'CASH_REGISTER_REOPEN',
+                    category: 'financial',
+                    userId: userId || sessionUser?.id || null,
+                    summary: `Reopened closed cash register (${updated[0]?.date || getLocalDateString()})`,
+                    entity: { kind: 'CashRegister', id: targetId, label: updated[0]?.date || getLocalDateString() },
+                    metrics: { openingFloat: Number(updated[0]?.openingFloat || 0), registerId: targetId, registerDate: updated[0]?.date || getLocalDateString(), autoReopenedOnCashSale: false },
+                    details: { openingFloat: Number(updated[0]?.openingFloat || 0), registerId: targetId, registerDate: updated[0]?.date || getLocalDateString(), autoReopenedOnCashSale: false },
+                    reason: 'Manually reopened closed cash register',
+                }).catch(() => { });
+            }
 
             cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer reopen sync skipped:', err?.message));
             return { success: true, data: updated[0] };
@@ -6514,34 +7368,25 @@ ipcMain.handle('register:get-history', async (_event, { limit = 365 } = {}) => {
 // Test printer connection
 ipcMain.handle('print:testConnection', async (_event, { printer, type }) => {
     try {
-        // Get list of available printers
-        const printers = await BrowserWindow.getAllWindows()[0]?.webContents.getPrintersAsync() || [];
-        
+        const contents = BrowserWindow.getAllWindows().find((win) => !win.isDestroyed())?.webContents;
+        if (!contents) {
+            return { success: false, error: 'Printer status check unavailable. Restart the app.' };
+        }
         if (!printer || printer.trim().length === 0) {
             return { success: false, error: 'No printer specified' };
         }
 
-        // Check if printer exists in the system
-        const printerExists = printers.some(p => p.name === printer.trim());
-        
-        if (!printerExists) {
-            return { 
-                success: false, 
-                error: `Printer "${printer}" not found. Available printers: ${printers.map(p => p.name).join(', ') || 'None'}` 
-            };
-        }
+        const kind = type === 'receipt' ? 'receipt' : 'label';
+        const verified = await assertPrinterReady(contents, printer, kind);
 
-        // Find the printer details
-        const printerInfo = printers.find(p => p.name === printer.trim());
-        
         return {
             success: true,
             data: {
-                name: printerInfo?.name || printer,
-                status: printerInfo?.status || 'Unknown',
-                isDefault: printerInfo?.isDefault || false,
-                type: type || 'Unknown'
-            }
+                name: verified.name,
+                status: verified.statusLabel,
+                isDefault: verified.isDefault,
+                type: type || 'Unknown',
+            },
         };
     } catch (error: any) {
         return { success: false, error: error.message };
@@ -6549,24 +7394,25 @@ ipcMain.handle('print:testConnection', async (_event, { printer, type }) => {
 });
 
 // --- Expense Handlers: trusted session, one cash movement per entry ---
-for(const [channel,handler] of [
-    ['expenses:create',createExpense],['expenses:act',actOnExpense],['expenses:list',listExpenses],['expenses:detail',expenseDetail],['expenses:export',exportExpenses],
-] as const)createSecureIpcHandler(channel,PermissionMiddleware.manageCashDrawer,async(_event,args:any,user)=>{
-    try{
-        const data=channel==='expenses:create'||channel==='expenses:act'
-            ?await withRegisterLock(()=>handler(prisma,args,user)):await handler(prisma,args,user);
-        if (channel==='expenses:create'||channel==='expenses:act') {
+for (const [channel, handler] of [
+    ['expenses:create', createExpense], ['expenses:act', actOnExpense], ['expenses:list', listExpenses], ['expenses:detail', expenseDetail], ['expenses:export', exportExpenses],
+] as const) createSecureIpcHandler(channel, PermissionMiddleware.manageCashDrawer, async (_event, args: any, user) => {
+    try {
+        const data = channel === 'expenses:create' || channel === 'expenses:act'
+            ? await withRegisterLock(() => handler(prisma, args, user)) : await handler(prisma, args, user);
+        if (channel === 'expenses:create' || channel === 'expenses:act') {
             cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer expense sync skipped:', err?.message));
+            cloudSync.syncAuditDelta(20).catch(err => console.warn('Expense audit sync skipped:', err?.message));
         }
-        return {success:true,data};
-    }catch(error){return {success:false,error:error instanceof Error?error.message:'Expense request failed.'};}
-},{trustedSession:true});
+        return { success: true, data };
+    } catch (error) { return { success: false, error: error instanceof Error ? error.message : 'Expense request failed.' }; }
+}, { trustedSession: true });
 // --- End Expense Handlers ---
 
 // --- Business Insights Read Handler ---
-createSecureIpcHandler('insights:get',PermissionMiddleware.authenticated,async(_event,_args:any,user)=>{
-    try{return {success:true,data:await getBusinessInsights(prisma,user)};}catch(error){return {success:false,error:error instanceof Error?error.message:'Could not load business insights.'};}
-},{trustedSession:true});
+createSecureIpcHandler('insights:get', PermissionMiddleware.authenticated, async (_event, _args: any, user) => {
+    try { return { success: true, data: await getBusinessInsights(prisma, user) }; } catch (error) { return { success: false, error: error instanceof Error ? error.message : 'Could not load business insights.' }; }
+}, { trustedSession: true });
 // --- End Business Insights Read Handler ---
 
 // --- AI Store Manager Handlers ---
@@ -6654,15 +7500,15 @@ createSecureIpcHandler('manager:syncMobileDirectives', PermissionMiddleware.auth
 }, { trustedSession: true });
 // --- End AI Store Manager Handlers ---
 
-createSecureIpcHandler('profit:get',PermissionMiddleware.authenticated,async(_event,args:any,user)=>{
-    try{return {success:true,data:await getProfitReport(prisma,args,user)};}catch(error){return {success:false,error:error instanceof Error?error.message:'Could not load profit.'};}
-},{trustedSession:true});
+createSecureIpcHandler('profit:get', PermissionMiddleware.authenticated, async (_event, args: any, user) => {
+    try { return { success: true, data: await getProfitReport(prisma, args, user) }; } catch (error) { return { success: false, error: error instanceof Error ? error.message : 'Could not load profit.' }; }
+}, { trustedSession: true });
 
 // --- Sale Cost Read Handler ---
-createSecureIpcHandler('sales:getCosts',PermissionMiddleware.authenticated,async(_event,args:any,user)=>{
-    try{return {success:true,data:await getSaleCosts(prisma,args,user)};}
-    catch(error){return {success:false,error:error instanceof Error?error.message:'Could not read sale costs.'};}
-},{trustedSession:true});
+createSecureIpcHandler('sales:getCosts', PermissionMiddleware.authenticated, async (_event, args: any, user) => {
+    try { return { success: true, data: await getSaleCosts(prisma, args, user) }; }
+    catch (error) { return { success: false, error: error instanceof Error ? error.message : 'Could not read sale costs.' }; }
+}, { trustedSession: true });
 
 // --- Credit Note Handlers ---
 createSecureIpcHandler('creditNotes:list', PermissionMiddleware.authenticated, async (_event, query: any, _user) => {
@@ -6725,17 +7571,20 @@ for (const [channel, handler] of [
 ] as const) {
     createSecureIpcHandler(channel, PermissionMiddleware.manageInventory, async (_event, args: any, user) => {
         try {
-            const data = ['purchases:receive','purchases:pay','purchases:adjust','purchases:refund'].includes(channel)
+            const data = ['purchases:receive', 'purchases:pay', 'purchases:adjust', 'purchases:refund'].includes(channel)
                 ? await withRegisterLock(() => handler(prisma, args, user))
                 : await handler(prisma, args, user);
-            if (['purchases:receive','purchases:pay','purchases:refund'].includes(channel)) {
+            if (['purchases:receive', 'purchases:pay', 'purchases:refund'].includes(channel)) {
                 cloudSync.syncCashDrawer(60).catch(err => console.warn('Cash drawer purchase sync skipped:', err?.message));
                 cloudSync.syncOperationsToCloud().catch(err => console.warn('Purchase operations sync skipped:', err?.message));
             }
             if (channel === 'purchases:suppliers:upsert') {
                 cloudSync.syncOperationsToCloud().catch(err => console.warn('Supplier operations sync skipped:', err?.message));
             }
-            if (['purchases:receive','purchases:adjust','purchases:refund'].includes(channel)) {
+            if (['purchases:receive', 'purchases:pay', 'purchases:adjust', 'purchases:refund', 'purchases:suppliers:upsert'].includes(channel)) {
+                cloudSync.syncAuditDelta(20).catch(err => console.warn('Purchase audit sync skipped:', err?.message));
+            }
+            if (['purchases:receive', 'purchases:adjust', 'purchases:refund'].includes(channel)) {
                 debouncedProductSync();
             }
             return { success: true, data };
@@ -6790,7 +7639,13 @@ for (const [channel, operation] of [
     ['stockAuditSetup:get', (_args: any, user: any) => getStockAuditSetup(prisma, user)],
     ['stockAuditSetup:save', (args: any, user: any) => saveStockAuditSetup(prisma, args, user)],
 ] as const) createSecureIpcHandler(channel, PermissionMiddleware.manageInventory, async (_event, args: any, user) => {
-    try { return { success: true, data: await operation(args, user) }; }
+    try {
+        const data = await operation(args, user);
+        if (channel === 'stockAuditSetup:save') {
+            cloudSync.syncAuditDelta(20).catch(err => console.warn('Stock audit setup sync skipped:', err?.message));
+        }
+        return { success: true, data };
+    }
     catch (error) { return { success: false, error: error instanceof Error ? error.message : 'Could not load or save stock audit setup.' }; }
 }, { trustedSession: true });
 
@@ -6808,7 +7663,9 @@ createSecureIpcHandler(
                     for (const row of saved.rows) if (row.barcode) sourceBarcodes.push(row.barcode);
                 }
             }
-            return { success: true, data: await saveStockEntry(prisma, args, user, sourceBarcodes) };
+            const res = await saveStockEntry(prisma, args, user, sourceBarcodes);
+            if (typeof cloudSync !== 'undefined') cloudSync.syncAuditDelta(20).catch(err => console.warn('Stock entry audit sync skipped:', err?.message));
+            return { success: true, data: res };
         } catch (error) { return { success: false, error: error instanceof Error ? error.message : 'Could not save stock.' }; }
     }, { trustedSession: true }
 );
@@ -6821,6 +7678,7 @@ createSecureIpcHandler(
             // Resolve IDs against the reviewed main-process snapshot. Never trust renderer counts.
             const saved = excelAuditService.resolveRows(args?.fileHash, args?.rowIds);
             const data = await prepareAuditStyle(prisma, { ...args, ...saved }, user);
+            if (typeof cloudSync !== 'undefined') cloudSync.syncAuditDelta(20).catch(err => console.warn('Stock prepare audit sync skipped:', err?.message));
             return { success: true, data };
         } catch (error) {
             return { success: false, error: error instanceof Error ? error.message : 'Could not prepare the reviewed audit items.' };
@@ -6833,7 +7691,9 @@ createSecureIpcHandler(
     PermissionMiddleware.manageInventory,
     async (_event, args: any, user) => {
         try {
-            return { success: true, data: await postStockBatch(prisma, args, user) };
+            const data = await postStockBatch(prisma, args, user);
+            if (typeof cloudSync !== 'undefined') cloudSync.syncAuditDelta(20).catch(err => console.warn('Stock batch audit sync skipped:', err?.message));
+            return { success: true, data };
         } catch (error) {
             return { success: false, error: error instanceof Error ? error.message : 'Could not post this stock batch.' };
         }
@@ -6845,7 +7705,9 @@ createSecureIpcHandler(
     PermissionMiddleware.manageInventory,
     async (_event, args: any, user) => {
         try {
-            return { success: true, data: await adjustTrackedStock(prisma, args, user) };
+            const data = await adjustTrackedStock(prisma, args, user);
+            if (typeof cloudSync !== 'undefined') cloudSync.syncAuditDelta(20).catch(err => console.warn('Stock adjust audit sync skipped:', err?.message));
+            return { success: true, data };
         } catch (error) {
             return { success: false, error: error instanceof Error ? error.message : 'Could not save this stock correction.' };
         }
@@ -6872,13 +7734,38 @@ registerExcelAuditHandler('excelAudit:status', service => service.status());
 registerExcelAuditHandler('excelAudit:list', async (service, args, _owner, user) => {
     const result = await service.list(args);
     const statuses = await getAuditRowStatuses(prisma, result.items.map(row => row.id), user);
-    return { ...result, items: result.items.map(row => {
-        const progress = statuses[row.id];
-        return progress ? { ...row, stockStatus: progress.state, stockDraftId: progress.draftId, stockVariantId: progress.variantId } : row;
-    }) };
+    return {
+        ...result, items: result.items.map(row => {
+            const progress = statuses[row.id];
+            return progress ? { ...row, stockStatus: progress.state, stockDraftId: progress.draftId, stockVariantId: progress.variantId } : row;
+        })
+    };
 });
 registerExcelAuditHandler('excelAudit:preview', (service, args, owner) => service.preview(args, owner));
-registerExcelAuditHandler('excelAudit:commit', (service, args, owner) => service.commit(args.token, owner));
+registerExcelAuditHandler('excelAudit:commit', async (service, args, owner, user) => {
+    const prevStatus = await service.status();
+    const committed = await service.commit(args.token, owner);
+    if (committed && (committed.importedAt !== prevStatus?.importedAt || committed.fileHash !== prevStatus?.fileHash) && typeof recordAndSyncAuditLog === 'function') {
+        await recordAndSyncAuditLog(prisma, typeof cloudSync !== 'undefined' ? cloudSync : null, {
+            action: 'EXCEL_AUDIT_COMMIT',
+            userId: user.id,
+            summary: `Imported Excel audit workbook "${committed.fileName || 'workbook'}" (${committed.rowCount || 0} rows)`,
+            entity: {
+                kind: 'ExcelAudit',
+                label: committed.fileName || 'Excel Audit',
+                code: committed.fileHash ? committed.fileHash.slice(0, 12) : undefined,
+            },
+            metrics: {
+                fileName: committed.fileName,
+                sheetName: committed.sheetName,
+                rowCount: committed.rowCount,
+                importedAt: committed.importedAt,
+                fileHash: committed.fileHash,
+            },
+        }).catch(err => console.warn('Excel audit commit log skipped:', err?.message));
+    }
+    return committed;
+});
 
 // --- Stock Count Drafts Handlers (ST-03A) ---
 createSecureIpcHandler(
@@ -6929,6 +7816,21 @@ createSecureIpcHandler(
     async (_event, args: any, user) => {
         try {
             const data = await stockDraftCreate(prisma, args, user);
+            if (data?.draftId && typeof recordAndSyncAuditLog === 'function') {
+                const existingLog = await prisma.auditLog?.findFirst?.({
+                    where: { action: 'STOCK_DRAFT_CREATE', details: { contains: data.draftId } },
+                    select: { id: true },
+                }).catch(() => null);
+                if (!existingLog) {
+                    await recordAndSyncAuditLog(prisma, typeof cloudSync !== 'undefined' ? cloudSync : null, {
+                        action: 'STOCK_DRAFT_CREATE',
+                        userId: user.id,
+                        summary: `Created stock draft "${args?.batchDescription || data.draftId.slice(0, 8)}"`,
+                        entity: { kind: 'StockDraft', id: data.draftId, label: args?.batchDescription || data.draftId.slice(0, 8) },
+                        metrics: { draftId: data.draftId, lineCount: Array.isArray(args?.lines) ? args.lines.length : 0, revision: data.revision },
+                    }).catch(err => console.warn('Stock draft create audit skipped:', err?.message));
+                }
+            }
             return { success: true, data };
         } catch (error: any) {
             return { success: false, error: error.message };
@@ -6943,6 +7845,7 @@ createSecureIpcHandler(
     async (_event, args: any, user) => {
         try {
             const data = await stockDraftSave(prisma, args, user);
+            if (typeof cloudSync !== 'undefined') cloudSync.syncAuditDelta(20).catch(err => console.warn('Stock draft save audit sync skipped:', err?.message));
             return { success: true, data };
         } catch (error: any) {
             return { success: false, error: error.message };
@@ -6957,6 +7860,22 @@ createSecureIpcHandler(
     async (_event, args: any, user) => {
         try {
             const data = await stockDraftCancel(prisma, args, user);
+            if (data?.draftId && typeof recordAndSyncAuditLog === 'function') {
+                const existingLog = await prisma.auditLog?.findFirst?.({
+                    where: { action: 'STOCK_DRAFT_CANCEL', details: { contains: data.draftId } },
+                    select: { id: true },
+                }).catch(() => null);
+                if (!existingLog) {
+                    await recordAndSyncAuditLog(prisma, typeof cloudSync !== 'undefined' ? cloudSync : null, {
+                        action: 'STOCK_DRAFT_CANCEL',
+                        userId: user.id,
+                        summary: `Cancelled stock draft ${data.draftId.slice(0, 8)}`,
+                        entity: { kind: 'StockDraft', id: data.draftId, label: data.draftId.slice(0, 8) },
+                        metrics: { draftId: data.draftId, revision: data.revision },
+                        reason: args?.reason || args?.cancellationReason || undefined,
+                    }).catch(err => console.warn('Stock draft cancel audit skipped:', err?.message));
+                }
+            }
             return { success: true, data };
         } catch (error: any) {
             return { success: false, error: error.message };
@@ -6972,6 +7891,7 @@ createSecureIpcHandler(
     async (_event, data: any, user) => {
         try {
             const saved = await catalogueSaveProduct(prisma, data, user);
+            if (typeof cloudSync !== 'undefined') cloudSync.syncAuditDelta(20).catch(err => console.warn('Catalogue audit sync skipped:', err?.message));
             return { success: true, data: saved };
         } catch (error: any) {
             return { success: false, error: error.message };
@@ -7058,7 +7978,7 @@ ipcMain.handle('app:openExternal', async (_event, url: string) => {
 createSecureIpcHandler(
     'messaging:sendInvoice',
     PermissionMiddleware.authenticated,
-    async (_event, payload: any, _user) => {
+    async (_event, payload: any, user) => {
         try {
             let config: MessagingConfig = DEFAULT_MESSAGING_CONFIG;
             try {
@@ -7136,14 +8056,14 @@ createSecureIpcHandler(
                         const dbItems = Array.isArray(saleRecord.items) ? saleRecord.items : [];
                         const mergedItems = Array.isArray(enrichedPayload.items)
                             ? enrichedPayload.items.map((it: any, i: number) => {
-                                  const dbIt = dbItems[i];
-                                  return {
-                                      ...it,
-                                      hsn: it.hsn || dbIt?.variant?.product?.hsn || undefined,
-                                      taxRate: it.taxRate ?? dbIt?.taxRate ?? dbIt?.variant?.product?.taxRate ?? 5,
-                                      taxAmount: it.taxAmount ?? dbIt?.taxAmount,
-                                  };
-                              })
+                                const dbIt = dbItems[i];
+                                return {
+                                    ...it,
+                                    hsn: it.hsn || dbIt?.variant?.product?.hsn || undefined,
+                                    taxRate: it.taxRate ?? dbIt?.taxRate ?? dbIt?.variant?.product?.taxRate ?? 5,
+                                    taxAmount: it.taxAmount ?? dbIt?.taxAmount,
+                                };
+                            })
                             : enrichedPayload.items;
                         enrichedPayload = {
                             ...enrichedPayload,
@@ -7167,6 +8087,23 @@ createSecureIpcHandler(
                 generatePdf: async (invoiceData) =>
                     renderInvoicePdfBuffer(BrowserWindow, buildInvoicePdfHtml(invoiceData, { shopLogo })),
             });
+            if (result.success) {
+                await recordAndSyncAuditLog(prisma, cloudSync, {
+                    action: 'INVOICE_MESSAGE_SENT',
+                    category: 'messaging',
+                    userId: user?.id || null,
+                    summary: `Sent Bill #${enrichedPayload.billNo || 'N/A'} via ${result.channel}${enrichedPayload.customerName ? ` to ${enrichedPayload.customerName}` : ''} (${enrichedPayload.customerPhone || ''})`,
+                    entity: { kind: 'Sale', id: enrichedPayload.saleId, label: `Bill #${enrichedPayload.billNo || ''}`, billNo: String(enrichedPayload.billNo || '') },
+                    metrics: {
+                        billNo: String(enrichedPayload.billNo || ''),
+                        channel: result.channel,
+                        recipientPhone: enrichedPayload.customerPhone,
+                        customerName: enrichedPayload.customerName,
+                        provider: result.provider,
+                        fallback: Boolean(result.fallback),
+                    },
+                }).catch(() => { });
+            }
             return { success: result.success, data: result, error: result.error };
         } catch (error: any) {
             console.error('messaging:sendInvoice error:', error);
@@ -7179,7 +8116,7 @@ createSecureIpcHandler(
 createSecureIpcHandler(
     'messaging:sendStoreCredit',
     PermissionMiddleware.authenticated,
-    async (_event, payload: any, _user) => {
+    async (_event, payload: any, user) => {
         try {
             let config: MessagingConfig = DEFAULT_MESSAGING_CONFIG;
             try {
@@ -7192,6 +8129,23 @@ createSecureIpcHandler(
             }
 
             const result = await sendStoreCreditMessage(prisma, payload, config);
+            if (result.success) {
+                await recordAndSyncAuditLog(prisma, cloudSync, {
+                    action: 'STORE_CREDIT_MESSAGE_SENT',
+                    category: 'messaging',
+                    userId: user?.id || null,
+                    summary: `Sent store credit voucher ${payload.code || ''} via ${result.channel} to ${payload.customerName || payload.customerPhone || 'customer'}`,
+                    entity: { kind: 'CreditNote', code: payload.code, label: payload.customerName || payload.code },
+                    metrics: {
+                        code: payload.code,
+                        channel: result.channel,
+                        recipientPhone: payload.customerPhone,
+                        customerName: payload.customerName,
+                        amount: payload.amount,
+                        provider: result.provider,
+                    },
+                }).catch(() => { });
+            }
             return { success: result.success, data: result, error: result.error };
         } catch (error: any) {
             console.error('messaging:sendStoreCredit error:', error);
@@ -7301,22 +8255,13 @@ createSecureIpcHandler(
 
             if (user?.id) {
                 for (const item of items) {
-                    try {
-                        await prisma.auditLog.create({
-                            data: {
-                                action: 'CUSTOMER_DELETE',
-                                userId: user.id,
-                                details: JSON.stringify({
-                                    customerId: item.id,
-                                    customerName: item.name,
-                                    customerPhone: item.phone,
-                                    summary: `Customer profile removed: "${item.name || 'Customer'}" (${item.phone || 'No phone'})`,
-                                }),
-                            },
-                        });
-                    } catch {
-                        // Non-fatal audit log failure
-                    }
+                    await recordAndSyncAuditLog(prisma, cloudSync, {
+                        action: 'CUSTOMER_DELETE',
+                        userId: user.id,
+                        summary: `Customer profile removed: "${item.name || 'Customer'}" (${item.phone || 'No phone'})`,
+                        entity: { kind: 'Customer', id: item.id || undefined, label: item.name || 'Customer', code: item.phone || undefined },
+                        metadata: { customerId: item.id, customerName: item.name, customerPhone: item.phone },
+                    }).catch(() => { });
                 }
             }
 
@@ -7332,7 +8277,7 @@ createSecureIpcHandler(
 createSecureIpcHandler(
     'customers:restoreDirectoryEntries',
     PermissionMiddleware.authenticated,
-    async (_event, args: { name?: string | null; phone?: string | null }) => {
+    async (_event, args: { name?: string | null; phone?: string | null }, user) => {
         try {
             const keys = buildCustomerDismissalKeys({ name: args?.name, phone: args?.phone });
             if (keys.length === 0) return { success: true };
@@ -7352,6 +8297,13 @@ createSecureIpcHandler(
                     create: { key: DISMISSED_SALE_CUSTOMERS_KEY, value: JSON.stringify(dismissedMap) },
                     update: { value: JSON.stringify(dismissedMap) },
                 });
+                await recordAndSyncAuditLog(prisma, cloudSync, {
+                    action: 'CUSTOMER_RESTORE',
+                    userId: user?.id || null,
+                    summary: `Restored customer "${args?.name || args?.phone || 'Customer'}" to directory`,
+                    entity: { kind: 'Customer', label: args?.name || args?.phone || 'Customer', code: args?.phone || undefined },
+                    metadata: { customerName: args?.name || null, customerPhone: args?.phone || null },
+                }).catch(() => { });
             }
             return { success: true };
         } catch (error: any) {
@@ -7434,10 +8386,26 @@ createSecureIpcHandler(
 createSecureIpcHandler(
     'messaging:sendCampaign',
     PermissionMiddleware.authenticated,
-    async (_event, payload: any, _user) => {
+    async (_event, payload: any, user) => {
         try {
             const config = await loadMessagingConfig();
             const result = await sendCampaignMessages(prisma, payload, config);
+            if (result && result.total > 0) {
+                await recordAndSyncAuditLog(prisma, cloudSync, {
+                    action: 'CAMPAIGN_SENT',
+                    category: 'messaging',
+                    userId: user?.id || null,
+                    summary: `Sent broadcast campaign "${payload?.campaignName || payload?.templateName || 'WhatsApp Campaign'}" (${result.sent}/${result.total} delivered${result.failed ? `, ${result.failed} failed` : ''})`,
+                    entity: { kind: 'Campaign', label: payload?.campaignName || payload?.templateName || 'Campaign' },
+                    metrics: {
+                        campaignName: payload?.campaignName || null,
+                        templateName: payload?.templateName || null,
+                        recipientCount: result.total,
+                        sentCount: result.sent,
+                        failedCount: result.failed,
+                    },
+                }).catch(() => { });
+            }
             return { success: true, data: result };
         } catch (error: any) {
             console.error('messaging:sendCampaign error:', error);

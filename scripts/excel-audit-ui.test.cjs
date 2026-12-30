@@ -86,6 +86,7 @@ function fixture({ desktop = true, user = owner, prepare = false, openSaved = fa
             if (name === 'react') return { __esModule: true, default: react, ...react };
             if (name === 'lucide-react') return new Proxy({}, { get: (_, key) => `Icon:${String(key)}` });
             if (name.endsWith('/authStore')) return { useAuthStore };
+            if (name.endsWith('/pageState')) return { usePersistedState: (_p, _k, init) => react.useState(init), useRestoreScroll: () => {}, useDidMountEffect: (fn, deps) => react.useEffect(fn, deps) };
             if (name.endsWith('/excel-audit.service')) return service.exports;
             if (name.endsWith('/Toast')) return { showToast: (...args) => notices.push(args) };
             const component = ['Button', 'Input', 'Modal', 'ConfirmDialog'].find(key => name.endsWith(`/${key}`));

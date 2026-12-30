@@ -1,1932 +1,1231 @@
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
-import { auditService } from '../services/audit.service';
-import { useAuthStore } from '../store/authStore';
-import { 
-    format, 
-    subDays, 
-    startOfDay, 
-    endOfDay, 
-    startOfMonth, 
-    endOfMonth, 
-    isWithinInterval, 
-    formatDistanceToNow 
-} from 'date-fns';
-import { 
-    Activity, 
-    Search, 
-    RefreshCw, 
-    User, 
-    ShieldAlert, 
-    ArrowRight, 
-    DollarSign, 
-    Clock, 
-    Tag, 
-    Undo2, 
-    Download, 
-    Calendar, 
-    Filter, 
-    X, 
-    ChevronLeft, 
-    ChevronRight, 
-    AlertTriangle, 
-    ShieldCheck, 
-    Percent, 
-    Layers, 
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+    Activity,
+    AlertTriangle,
+    ArrowRightLeft,
+    Banknote,
+    Ban,
+    Boxes,
+    Calendar,
+    CheckCircle2,
+    ChevronLeft,
+    ChevronRight,
+    Clock,
+    Code,
+    Database,
+    Download,
+    Edit3,
     Eye,
-    EyeOff,
+    FileText,
+    Filter,
+    Lock,
+    LogIn,
+    LogOut,
+    MessageCircle,
+    Package,
+    Percent,
+    PlusCircle,
+    Printer,
     Receipt,
-    CalendarDays,
-    UserCheck,
-    Info,
+    RefreshCw,
+    RotateCcw,
+    Search,
+    Send,
+    Settings,
+    Shield,
+    ShieldAlert,
     ShoppingCart,
-    ArrowDownRight,
-    ArrowUpRight,
-    Repeat
+    Tag,
+    Trash2,
+    User,
+    Wallet,
+    X,
 } from 'lucide-react';
+import { format, startOfDay, endOfDay, subDays } from 'date-fns';
+import { auditService } from '../services/audit.service';
+import { usePersistedState, useRestoreScroll } from '../lib/pageState';
+import {
+    CATEGORY_MAP,
+    fmtIn,
+    formatActionTitle,
+    getActionCategory,
+    getActionSeverity,
+    isRoutineLoginAction,
+    isSyncNoiseAction,
+    parseAuditLog,
+    type AuditCategory,
+    type AuditLogRecord,
+    type CategoryFilter,
+    type ParsedLogInfo,
+    type SeverityLevel,
+} from '../lib/auditContract';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
+import { showToast } from '../components/ui/Toast';
 
-interface AuditLog {
-    id: string;
-    action: string;
-    details: string;
-    userId: string | null;
-    user?: {
-        id?: string;
-        name: string;
-        role: string;
-    };
-    createdAt: string;
-}
+type DatePreset = 'ALL' | 'TODAY' | 'YESTERDAY' | '7D' | '30D' | 'CUSTOM';
 
-export type DatePreset = 'ALL_TIME' | 'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS' | 'LAST_30_DAYS' | 'THIS_MONTH' | 'CUSTOM';
-export type CategoryFilter = 'ALL' | 'sales' | 'inventory' | 'auth' | 'financial' | 'system';
-export type SeverityLevel = 'ALL' | 'CRITICAL' | 'WARNING' | 'FINANCIAL' | 'INFO';
+const PAGE_SIZE = 50;
 
-const CATEGORY_MAP: Record<string, string[]> = {
-    sales: [
-        'SALE_CREATE', 'SALE_COMPLETED', 'SALE_REFUND', 'REFUND', 'SALE_RETURN',
-        'SALE_VOID', 'SALE_DELETE', 'SALE_UPDATE', 'DISCOUNT_APPLIED',
-        'PRICE_OVERRIDE', 'EXCHANGE', 'PAYMENT_UPDATE',
-        'CUSTOMER_CREATE', 'CUSTOMER_UPDATE', 'CUSTOMER_DELETE'
-    ],
-    inventory: [
-        'STOCK_ADD', 'STOCK_ADJUST', 'INVENTORY_ADJUSTMENT', 'PRODUCT_DELETE',
-        'PRODUCT_UPDATE', 'INVENTORY_ALERT', 'LOW_STOCK'
-    ],
-    auth: [
-        'USER_LOGIN', 'USER_LOGOUT', 'LOGIN_FAILED', 'PASSWORD_CHANGE',
-        'PERMISSION_CHANGE', 'USER_CREATED', 'USER_UPDATED', 'USER_DELETED',
-        'USER_UPDATE', 'REMOTE_USER_UPDATED'
-    ],
-    financial: [
-        'CASH_DRAWER_OPEN', 'CASH_DRAWER_CLOSE', 'SHIFT_START', 'SHIFT_END',
-        'CASH_RECONCILIATION', 'CASH_REGISTER_ENTRY', 'CASH_REGISTER_CANCEL',
-        'CASH_REGISTER_CLOSE', 'CASH_DRAWER_REOPEN', 'CASH_REGISTER_REOPEN',
-        'CASH_DRAWER_ENTRY', 'REGISTER_ADJUST_FLOAT'
-    ],
-    system: [
-        'DATA_SYNC', 'REPORT_GENERATED', 'SETTINGS_CHANGE', 'BACKUP_CREATED',
-        'BACKUP_RESTORED'
-    ]
+const CATEGORY_TABS: Array<{ id: CategoryFilter; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'ALL', label: 'All Events', icon: Activity },
+    { id: 'sales', label: 'Sales & Bills', icon: ShoppingCart },
+    { id: 'inventory', label: 'Inventory & Labels', icon: Package },
+    { id: 'financial', label: 'Cash & Expenses', icon: Wallet },
+    { id: 'messaging', label: 'Messaging', icon: MessageCircle },
+    { id: 'auth', label: 'Staff & Security', icon: Shield },
+    { id: 'system', label: 'System & Sync', icon: Settings },
+];
+
+const SEVERITY_STYLES: Record<Exclude<SeverityLevel, 'ALL'>, { pill: string; border: string; iconBg: string }> = {
+    CRITICAL: {
+        pill: 'bg-rose-100 text-rose-800 border-rose-200',
+        border: 'border-l-4 border-l-rose-500',
+        iconBg: 'bg-rose-50 text-rose-600 border-rose-200',
+    },
+    WARNING: {
+        pill: 'bg-amber-100 text-amber-800 border-amber-200',
+        border: 'border-l-4 border-l-amber-500',
+        iconBg: 'bg-amber-50 text-amber-600 border-amber-200',
+    },
+    FINANCIAL: {
+        pill: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+        border: 'border-l-4 border-l-emerald-500',
+        iconBg: 'bg-emerald-50 text-emerald-600 border-emerald-200',
+    },
+    INFO: {
+        pill: 'bg-slate-100 text-slate-700 border-slate-200',
+        border: 'border-l-4 border-l-slate-300',
+        iconBg: 'bg-slate-50 text-slate-600 border-slate-200',
+    },
 };
 
-function getActionCategory(action: string): string {
-    const act = action.toUpperCase();
-    if (act.includes('CASH') || act.includes('REGISTER') || act.includes('DRAWER') || act.includes('SHIFT')) {
-        return 'financial';
-    }
-    for (const [cat, list] of Object.entries(CATEGORY_MAP)) {
-        if (list.some(a => act.includes(a) || a.includes(act))) {
-            return cat;
-        }
-    }
-    return 'system';
-}
+function getActionVisual(action: string, category: AuditCategory, severity: Exclude<SeverityLevel, 'ALL'>) {
+    const act = String(action || '').toUpperCase();
+    let Icon: React.ComponentType<{ className?: string }> = Activity;
 
-function getActionSeverity(action: string): 'CRITICAL' | 'WARNING' | 'FINANCIAL' | 'INFO' {
-    const act = action.toUpperCase();
-    if (
-        act.includes('VOID') || 
-        act.includes('DELETE') || 
-        act.includes('FAILED') || 
-        act.includes('REFUND') ||
-        act.includes('RETURN') ||
-        act.includes('PERMISSION')
-    ) {
-        return 'CRITICAL';
-    }
-    if (
-        act.includes('DISCOUNT') || 
-        act.includes('OVERRIDE') || 
-        act.includes('ADJUST') || 
-        act.includes('ALERT') ||
-        act.includes('CANCEL')
-    ) {
-        return 'WARNING';
-    }
-    if (
-        act.includes('SHIFT') || 
-        act.includes('RECONCIL') || 
-        act.includes('EXCHANGE') || 
-        act.includes('PAYMENT') ||
-        act.includes('DRAWER') ||
-        act.includes('REGISTER') ||
-        act.includes('CASH')
-    ) {
-        return 'FINANCIAL';
-    }
-    return 'INFO';
-}
-
-function formatActionTitle(action: string): string {
-    const customTitles: Record<string, string> = {
-        'SALE_VOID': 'Sale Voided',
-        'SALE_REFUND': 'Sale Refunded',
-        'REFUND': 'Sale Refunded',
-        'SALE_RETURN': 'Return Processed',
-        'SALE_UPDATE': 'Sale Modified',
-        'DISCOUNT_APPLIED': 'Discount Applied',
-        'PRICE_OVERRIDE': 'Price Override',
-        'CUSTOMER_CREATE': 'Customer Added',
-        'CUSTOMER_UPDATE': 'Customer Profile Modified',
-        'CUSTOMER_DELETE': 'Customer Deleted',
-        'EXCHANGE': 'Item Exchange',
-        'PAYMENT_UPDATE': 'Payment Updated',
-        'INVENTORY_ADJUSTMENT': 'Stock Recount / Adjustment',
-        'STOCK_ADJUST': 'Stock Adjustment',
-        'STOCK_ADD': 'Stock Added',
-        'PRODUCT_DELETE': 'Product Deleted',
-        'PRODUCT_UPDATE': 'Product Modified',
-        'INVENTORY_ALERT': 'Low Stock Alert',
-        'USER_LOGIN': 'User Login',
-        'USER_LOGOUT': 'User Logout',
-        'LOGIN_FAILED': 'Failed Login Attempt',
-        'PASSWORD_CHANGE': 'Password Changed',
-        'PERMISSION_CHANGE': 'Permissions Modified',
-        'USER_CREATED': 'User Created',
-        'USER_UPDATED': 'User Account Updated',
-        'USER_UPDATE': 'User Account Updated',
-        'REMOTE_USER_UPDATED': 'User Account Updated',
-        'USER_DELETED': 'User Deleted',
-        'CASH_REGISTER_REOPEN': 'Register Reopened',
-        'CASH_DRAWER_REOPEN': 'Drawer Reopened',
-        'CASH_REGISTER_CLOSE': 'Register Closed',
-        'CASH_REGISTER_CANCEL': 'Cash Entry Cancelled',
-        'CASH_REGISTER_ENTRY': 'Cash Drawer Entry',
-        'CASH_DRAWER_ENTRY': 'Cash Drawer Entry',
-        'CASH_DRAWER_OPEN': 'Cash Drawer Opened',
-        'CASH_DRAWER_CLOSE': 'Cash Drawer Closed',
-        'SHIFT_START': 'Shift Started',
-        'SHIFT_END': 'Shift Ended',
-        'CASH_RECONCILIATION': 'Cash Reconciled',
-        'DATA_SYNC': 'Cloud Sync',
-        'REPORT_GENERATED': 'Report Exported',
-        'SETTINGS_CHANGE': 'Settings Updated',
-        'BACKUP_CREATED': 'Database Backup',
-        'BACKUP_RESTORED': 'Database Restored'
-    };
-
-    if (customTitles[action]) return customTitles[action];
-    return action
-        .split('_')
-        .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-        .join(' ');
-}
-
-export interface ItemChangeDetail {
-    type: 'ADDED' | 'REMOVED' | 'QTY_CHANGED' | 'RATE_CHANGED';
-    name: string;
-    variant?: string;
-    oldQty?: number;
-    newQty?: number;
-    oldRate?: number;
-    newRate?: number;
-    rate?: number;
-}
-
-export interface ExchangeItemDetail {
-    name: string;
-    variant?: string;
-    qty: number;
-    rate?: number;
-    total?: number;
-}
-
-export interface RefundItemDetail {
-    name: string;
-    variant?: string;
-    qty: number;
-    amount: number;
-}
-
-export interface SaleDiffDetails {
-    version?: number;
-    type?: 'SALE_UPDATE' | 'PAYMENT_UPDATE' | 'EXCHANGE' | 'REFUND' | string;
-    invoiceNo?: string;
-    summary?: string;
-    // For SALE_UPDATE
-    totals?: {
-        before: {
-            grandTotal?: number;
-            subtotal?: number;
-            discount?: number;
-            discountPercent?: number;
-            taxAmount?: number;
-            itemCount?: number;
-            paymentMethod?: string;
-            customerName?: string;
-            customerPhone?: string;
-        };
-        after: {
-            grandTotal?: number;
-            subtotal?: number;
-            discount?: number;
-            discountPercent?: number;
-            taxAmount?: number;
-            itemCount?: number;
-            paymentMethod?: string;
-            customerName?: string;
-            customerPhone?: string;
-        };
-    };
-    itemChanges?: ItemChangeDetail[];
-    // For PAYMENT_UPDATE
-    payment?: {
-        before: {
-            method: string;
-            paidAmount?: number;
-            payments?: Array<{ paymentMode: string; amount: number }>;
-        };
-        after: {
-            method: string;
-            paidAmount?: number;
-            payments?: Array<{ paymentMode: string; amount: number }>;
-        };
-    };
-    // For EXCHANGE
-    originalBillNo?: string;
-    replacementBillNo?: string;
-    returnedItems?: ExchangeItemDetail[];
-    replacementItems?: ExchangeItemDetail[];
-    returnedTotal?: number;
-    replacementTotal?: number;
-    differenceAmount?: number;
-    netPayable?: number;
-    exchangeCreditApplied?: number;
-    paymentMethod?: string;
-    customerName?: string;
-    // For REFUND
-    billNo?: string;
-    refundAmount?: number;
-    reason?: string;
-    refundPayments?: Array<{ paymentMode: string; amount: number }>;
-    refundedItems?: RefundItemDetail[];
-    remarks?: string;
-}
-
-export interface CashRegisterDiffDetails {
-    actionType: 'REOPEN' | 'CLOSE' | 'CANCEL' | 'ENTRY' | 'OPEN' | 'OTHER';
-    openingFloat?: number;
-    expectedCash?: number;
-    actualCashCounted?: number;
-    difference?: number;
-    notes?: string;
-    cancelReason?: string;
-    originalEntry?: {
-        type?: string;
-        category?: string;
-        amount?: number;
-        note?: string;
-        createdAt?: string;
-    };
-    rawPayload?: any;
-}
-
-interface ParsedLogInfo {
-    narrative: string;
-    invoiceNo?: string;
-    amount?: string;
-    percentage?: string;
-    reason?: string;
-    targetUser?: string;
-    diff?: SaleDiffDetails;
-    cashDetails?: CashRegisterDiffDetails;
-    rawJson?: any;
-}
-
-function parseLogExplanation(log: AuditLog): ParsedLogInfo {
-    const act = (log.action || '').toUpperCase();
-    const det = log.details || '';
-    const operator = log.user?.name || 'Staff Member';
-
-    let diff: SaleDiffDetails | undefined = undefined;
-    let cashDetails: CashRegisterDiffDetails | undefined = undefined;
-    let invoiceNo: string | undefined = undefined;
-    let amount: string | undefined = undefined;
-    let percentage: string | undefined = undefined;
-    let reason: string | undefined = undefined;
-    let targetUser: string | undefined = undefined;
-    let narrative = det;
-    let rawJson: any = undefined;
-
-    // Check if details is JSON payload (v2 format)
-    if (det.trim().startsWith('{') && det.trim().endsWith('}')) {
-        try {
-            const parsedJson = JSON.parse(det);
-            rawJson = parsedJson;
-
-            // 1. Sale Modifications
-            if (parsedJson.type === 'SALE_UPDATE' || parsedJson.totals) {
-                diff = parsedJson;
-                invoiceNo = parsedJson.invoiceNo;
-                const beforeTotal = parsedJson.totals?.before?.grandTotal;
-                const afterTotal = parsedJson.totals?.after?.grandTotal;
-                amount = afterTotal !== undefined ? String(afterTotal) : undefined;
-                
-                const delta = (afterTotal !== undefined && beforeTotal !== undefined) ? afterTotal - beforeTotal : 0;
-                const deltaStr = delta !== 0 ? ` (${delta > 0 ? '+' : '-'}₹${fmtIn(Math.abs(delta))})` : '';
-                const itemsDeltaStr = parsedJson.itemChanges?.length
-                    ? ` • ${parsedJson.itemChanges.map((c: any) => {
-                        if (c.type === 'ADDED') return `+${c.name}${c.variant ? ` (${c.variant})` : ''} x${c.newQty || 1}`;
-                        if (c.type === 'REMOVED') return `-${c.name}${c.variant ? ` (${c.variant})` : ''} x${c.oldQty || 1}`;
-                        if (c.type === 'QTY_CHANGED') return `${c.name} qty ${c.oldQty}→${c.newQty}`;
-                        if (c.type === 'RATE_CHANGED') return `${c.name} rate ₹${c.oldRate}→₹${c.newRate}`;
-                        return c.name;
-                    }).join(', ')}`
-                    : '';
-
-                const beforeCustName = parsedJson.totals?.before?.customerName;
-                const afterCustName = parsedJson.totals?.after?.customerName;
-                const beforeCustPhone = parsedJson.totals?.before?.customerPhone;
-                const afterCustPhone = parsedJson.totals?.after?.customerPhone;
-
-                const beforeCust = [beforeCustName, beforeCustPhone].filter(Boolean).join(' • ') || 'Walk-in Customer';
-                const afterCust = [afterCustName, afterCustPhone].filter(Boolean).join(' • ') || 'Walk-in Customer';
-                const custChanged = (beforeCustName || '') !== (afterCustName || '') || (beforeCustPhone || '') !== (afterCustPhone || '');
-                const custDeltaStr = custChanged ? ` • Customer: "${beforeCust}" → "${afterCust}"` : '';
-
-                narrative = `Bill #${invoiceNo || ''} was modified by ${operator}: Total ₹${beforeTotal?.toFixed(2) || '?'} → ₹${afterTotal?.toFixed(2) || '?'}${deltaStr}${custDeltaStr}${itemsDeltaStr}`;
-            } else if (parsedJson.type === 'PAYMENT_UPDATE' || parsedJson.payment) {
-                diff = parsedJson;
-                invoiceNo = parsedJson.invoiceNo;
-                amount = parsedJson.payment?.after?.paidAmount !== undefined ? String(parsedJson.payment.after.paidAmount) : undefined;
-                narrative = `Payment method for Bill #${invoiceNo || ''} was updated by ${operator}: ${parsedJson.payment?.before?.method || 'N/A'} → ${parsedJson.payment?.after?.method || 'N/A'}`;
-            } else if (parsedJson.type === 'EXCHANGE' || parsedJson.returnedItems || parsedJson.replacementItems) {
-                diff = parsedJson;
-                invoiceNo = parsedJson.originalBillNo || parsedJson.replacementBillNo;
-                amount = parsedJson.replacementTotal !== undefined 
-                    ? String(parsedJson.replacementTotal) 
-                    : (parsedJson.returnedTotal !== undefined ? String(parsedJson.returnedTotal) : undefined);
-                
-                const returnedSummary = (parsedJson.returnedItems || []).map((i: any) => `${i.name} x${i.qty}`).join(', ');
-                const replacementSummary = (parsedJson.replacementItems || []).map((i: any) => `${i.name} x${i.qty}`).join(', ');
-                const diffAmt = parsedJson.differenceAmount || 0;
-                const diffStr = diffAmt > 0 ? ` (+₹${fmtIn(diffAmt)} paid)` : diffAmt < 0 ? ` (-₹${fmtIn(Math.abs(diffAmt))} refunded)` : ' (Equal Value: ₹0.00)';
-
-                narrative = `Item exchange processed by ${operator}: Returned ${returnedSummary || 'items'} (Bill #${parsedJson.originalBillNo || '?'}) for ${replacementSummary || 'items'}${parsedJson.replacementBillNo ? ` (Replacement Bill #${parsedJson.replacementBillNo})` : ''}${diffStr}.`;
-            } else if (parsedJson.type === 'REFUND' || parsedJson.refundedItems) {
-                diff = parsedJson;
-                invoiceNo = parsedJson.billNo;
-                amount = parsedJson.refundAmount !== undefined ? String(parsedJson.refundAmount) : undefined;
-                reason = parsedJson.reason;
-                const refundedSummary = (parsedJson.refundedItems || []).map((i: any) => `${i.name} x${i.qty}`).join(', ');
-                narrative = `Refund of ₹${parsedJson.refundAmount?.toFixed(2) || '0.00'} processed by ${operator} for Bill #${invoiceNo || ''}${refundedSummary ? `: ${refundedSummary}` : ''}${reason ? ` · Reason: ${reason}` : ''}.`;
-            }
-            // 2. Cash Register & Cash Drawer Operations
-            else if (
-                act.includes('REGISTER') || 
-                act.includes('DRAWER') || 
-                parsedJson.action === 'reopen' || 
-                parsedJson.action === 'close' || 
-                parsedJson.action === 'cancel' || 
-                parsedJson.action === 'entry' ||
-                parsedJson.reopenedFromId !== undefined ||
-                parsedJson.openingFloat !== undefined
-            ) {
-                // Parse potential nested input payload if it was encoded as a JSON string
-                let inputData = parsedJson.input;
-                if (typeof inputData === 'string') {
-                    try { inputData = JSON.parse(inputData); } catch {}
-                }
-
-                // A. Reopen Register / Drawer
-                if (act.includes('REOPEN') || parsedJson.action === 'reopen' || parsedJson.reopenedFromId !== undefined) {
-                    const floatVal = parsedJson.result?.register?.openingFloat ?? parsedJson.openingFloat ?? inputData?.openingFloat;
-                    const floatNum = floatVal !== undefined ? Number(floatVal) : undefined;
-                    amount = floatNum !== undefined ? floatNum.toFixed(2) : undefined;
-                    cashDetails = {
-                        actionType: 'REOPEN',
-                        openingFloat: floatNum,
-                        rawPayload: parsedJson
-                    };
-                    narrative = `Cash register reopened by ${operator}${floatNum !== undefined ? ` with opening float ₹${floatNum.toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : ''}.`;
-                }
-                // B. Close Register / Drawer
-                else if (act.includes('CLOSE') || parsedJson.action === 'close') {
-                    const actual = parsedJson.result?.actualCashCounted ?? inputData?.actualCashCounted ?? parsedJson.closingActual;
-                    const expected = parsedJson.result?.expected ?? inputData?.expectedCash ?? parsedJson.closingExpected;
-                    const diffVal = parsedJson.result?.difference ?? (actual !== undefined && expected !== undefined ? Number(actual) - Number(expected) : undefined);
-                    const closeNotes = inputData?.notes || parsedJson.notes || '';
-                    
-                    const actualNum = actual !== undefined ? Number(actual) : undefined;
-                    const expectedNum = expected !== undefined ? Number(expected) : undefined;
-                    const diffNum = diffVal !== undefined ? Number(diffVal) : undefined;
-
-                    amount = actualNum !== undefined ? actualNum.toFixed(2) : undefined;
-                    reason = closeNotes || undefined;
-
-                    let diffStr = '';
-                    if (diffNum !== undefined) {
-                        if (diffNum === 0) diffStr = ' (Exact match: ₹0.00 difference)';
-                        else if (diffNum > 0) diffStr = ` (+₹${fmtIn(diffNum)} surplus)`;
-                        else diffStr = ` (-₹${fmtIn(Math.abs(diffNum))} shortage)`;
-                    }
-
-                    cashDetails = {
-                        actionType: 'CLOSE',
-                        actualCashCounted: actualNum,
-                        expectedCash: expectedNum,
-                        difference: diffNum,
-                        notes: closeNotes,
-                        rawPayload: parsedJson
-                    };
-
-                    narrative = `Cash register closed by ${operator}: Counted cash ₹${(actualNum ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}${expectedNum !== undefined ? ` vs. Expected ₹${expectedNum.toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : ''}${diffStr}${closeNotes ? ` · Note: "${closeNotes}"` : ''}.`;
-                }
-                // C. Cancel Cash Transaction
-                else if (act.includes('CANCEL') || parsedJson.action === 'cancel') {
-                    const orig = parsedJson.result?.originalEntry || inputData?.originalEntry || {};
-                    const cancelReason = parsedJson.result?.reason ?? inputData?.reason ?? orig.cancelReason ?? '';
-                    const txAmt = orig.amount ?? inputData?.amount;
-                    const txAmtNum = txAmt !== undefined ? Number(txAmt) : undefined;
-                    const txType = orig.type ?? inputData?.type ?? 'CASH_TRANSACTION';
-                    const txCat = orig.category ?? inputData?.category ?? '';
-                    const txNote = orig.note ?? inputData?.note ?? '';
-
-                    amount = txAmtNum !== undefined ? txAmtNum.toFixed(2) : undefined;
-                    reason = cancelReason || undefined;
-
-                    const typeLabel = txType === 'CASH_IN' ? 'Cash In (Deposit)' : txType === 'CASH_OUT' ? 'Cash Out (Expense)' : 'Cash Transaction';
-                    const catLabel = txCat ? txCat.replace(/_/g, ' ').toLowerCase() : '';
-
-                    cashDetails = {
-                        actionType: 'CANCEL',
-                        cancelReason,
-                        originalEntry: {
-                            type: txType,
-                            category: txCat,
-                            amount: txAmtNum,
-                            note: txNote,
-                            createdAt: orig.createdAt
-                        },
-                        rawPayload: parsedJson
-                    };
-
-                    narrative = `Cancelled ${typeLabel}${catLabel ? ` [${catLabel}]` : ''} of ₹${(txAmtNum ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })} by ${operator}${cancelReason ? ` · Reason: "${cancelReason}"` : ''}${txNote ? ` · Note: "${txNote}"` : ''}.`;
-                }
-                // D. Entry (Cash In / Out)
-                else if (act.includes('ENTRY') || parsedJson.action === 'entry') {
-                    const entryType = parsedJson.type ?? inputData?.type ?? 'CASH_IN';
-                    const entryCat = parsedJson.category ?? inputData?.category ?? '';
-                    const entryAmt = parsedJson.amount ?? inputData?.amount ?? 0;
-                    const entryAmtNum = Number(entryAmt);
-                    const entryNote = parsedJson.notes ?? parsedJson.note ?? inputData?.note ?? inputData?.notes ?? '';
-
-                    amount = entryAmtNum.toFixed(2);
-                    reason = entryNote || undefined;
-
-                    const typeLabel = entryType === 'CASH_IN' ? 'Cash In' : 'Cash Out';
-                    const catLabel = entryCat ? entryCat.replace(/_/g, ' ').toLowerCase() : '';
-
-                    cashDetails = {
-                        actionType: 'ENTRY',
-                        originalEntry: {
-                            type: entryType,
-                            category: entryCat,
-                            amount: entryAmtNum,
-                            note: entryNote
-                        },
-                        rawPayload: parsedJson
-                    };
-
-                    narrative = `Recorded ${typeLabel}${catLabel ? ` [${catLabel}]` : ''} of ₹${entryAmtNum.toLocaleString('en-IN', { minimumFractionDigits: 2 })} by ${operator}${entryNote ? ` · Note: "${entryNote}"` : ''}.`;
-                }
-                // E. Open Drawer
-                else if (act.includes('OPEN') || parsedJson.sessionId !== undefined) {
-                    const floatNum = Number(parsedJson.openingFloat || 0);
-                    amount = floatNum.toFixed(2);
-                    reason = parsedJson.notes || undefined;
-                    cashDetails = {
-                        actionType: 'OPEN',
-                        openingFloat: floatNum,
-                        notes: parsedJson.notes,
-                        rawPayload: parsedJson
-                    };
-                    narrative = `Cash drawer opened by ${operator} with float ₹${floatNum.toLocaleString('en-IN', { minimumFractionDigits: 2 })}${parsedJson.notes ? ` · Note: "${parsedJson.notes}"` : ''}.`;
-                }
-            }
-            // 3. Customer Directory / CRM Activities
-            else if (act.includes('CUSTOMER')) {
-                if (parsedJson.summary) {
-                    narrative = `${parsedJson.summary} (by ${operator})`;
-                } else if (act.includes('UPDATE')) {
-                    narrative = `Customer "${parsedJson.previousName || parsedJson.customerName}" profile was updated by ${operator}`;
-                } else if (act.includes('CREATE')) {
-                    narrative = `New customer "${parsedJson.customerName}" was registered by ${operator}`;
-                } else if (act.includes('DELETE')) {
-                    narrative = `Customer "${parsedJson.customerName}" was removed by ${operator}`;
-                }
-                targetUser = parsedJson.customerName;
-            }
-            // 3. Fail-safe Sanitizer for ANY other unhandled JSON payload
-            else {
-                if (parsedJson.message || parsedJson.description || parsedJson.summary) {
-                    narrative = String(parsedJson.message || parsedJson.description || parsedJson.summary);
-                } else {
-                    const cleanEntries = Object.entries(parsedJson)
-                        .filter(([k]) => !['id', 'requestId', 'userId', 'sessionId', 'isSynced', 'lastSyncedAt'].includes(k))
-                        .map(([k, v]) => {
-                            const cleanKey = k.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ').trim().toLowerCase();
-                            let valStr = typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v);
-                            if (valStr.length > 50) valStr = valStr.slice(0, 47) + '...';
-                            return `${cleanKey}: ${valStr}`;
-                        });
-                    narrative = cleanEntries.length > 0
-                        ? `${formatActionTitle(log.action)}: ${cleanEntries.join(' · ')}`
-                        : `${formatActionTitle(log.action)} recorded by ${operator}.`;
-                }
-            }
-        } catch {
-            // Not valid JSON, proceed to standard parsing
-        }
-    }
-
-    if (!diff) {
-        // Robust invoice extraction: DO NOT extract literal words "ID", "NO", "NUMBER" as invoice number
-        const explicitBillMatch = det.match(/(?:Bill|Sale|Invoice|Receipt)\s*#\s*([A-Za-z0-9-]+)/i);
-        if (explicitBillMatch) {
-            invoiceNo = explicitBillMatch[1];
-        } else {
-            const genericMatch = det.match(/(?:Bill|Sale|Invoice)\s+(?:#\s*)?([A-Za-z0-9-]+)/i);
-            if (genericMatch && !['ID', 'NO', 'NUMBER'].includes(genericMatch[1].toUpperCase())) {
-                invoiceNo = genericMatch[1];
-            }
-        }
-
-        const amtMatch = det.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i) || det.match(/Amount:?\s*₹?\s*([\d,]+(?:\.\d{1,2})?)/i);
-        amount = amtMatch ? amtMatch[1] : undefined;
-
-        const pctMatch = det.match(/(\d+(?:\.\d+)?\s*%)/);
-        percentage = pctMatch ? pctMatch[1] : undefined;
-
-        const reasonMatch = det.match(/Reason:\s*([^.\n]+)/i);
-        reason = reasonMatch ? reasonMatch[1].trim() : undefined;
-
-        const userMatch = det.match(/(?:user|User)\s*["']?([A-Za-z0-9_ -]+)["']?/);
-        targetUser = userMatch ? userMatch[1].trim() : undefined;
-
-        if (act === 'EXCHANGE') {
-            // Check legacy exchange format:
-            // e.g. "Exchange processed for Invoice ID 4b01a7dc-3f8f-4929-9e30-d85fe9587c71. Diff: Rs.0.00, Replacement Sale #1189"
-            const replMatch = det.match(/Replacement\s+Sale\s*#?([A-Za-z0-9-]+)/i);
-            const diffMatch = det.match(/Diff:\s*(?:Rs\.?|₹)?\s*([-\d,.]+)/i);
-            const replBillNo = replMatch ? replMatch[1] : undefined;
-            const diffVal = diffMatch ? parseFloat(diffMatch[1].replace(/,/g, '')) : undefined;
-
-            if (replBillNo) {
-                invoiceNo = replBillNo;
-            }
-
-            const diffStr = diffVal !== undefined
-                ? (diffVal > 0 ? ` (+₹${fmtIn(diffVal)} paid)` : diffVal < 0 ? ` (-₹${fmtIn(Math.abs(diffVal))} refunded)` : ' (Equal Value: ₹0.00)')
-                : '';
-
-            narrative = replBillNo
-                ? `Item exchange processed by ${operator} resulting in Replacement Bill #${replBillNo}${diffStr}.`
-                : `Item exchange processed by ${operator}${diffStr}.`;
-
-            if (diffVal !== undefined) {
-                amount = Math.abs(diffVal).toFixed(2);
-            }
-        } else if (act === 'SALE_UPDATE') {
-            const oldTotalMatch = det.match(/Old Total:\s*(?:Rs\.?|₹)?\s*([\d,.]+)/i);
-            const newTotalMatch = det.match(/New Total:\s*(?:Rs\.?|₹)?\s*([\d,.]+)/i);
-            const oldTotal = oldTotalMatch ? parseFloat(oldTotalMatch[1].replace(/,/g, '')) : undefined;
-            const newTotal = newTotalMatch ? parseFloat(newTotalMatch[1].replace(/,/g, '')) : undefined;
-            const pipeIndex = det.indexOf('|');
-            const changesText = pipeIndex !== -1 ? det.slice(pipeIndex + 1).trim() : '';
-
-            const parsedItemChanges: ItemChangeDetail[] = [];
-            if (changesText) {
-                changesText.split(';').forEach(chunk => {
-                    const c = chunk.trim();
-                    if (!c) return;
-                    if (c.startsWith('added ')) {
-                        parsedItemChanges.push({ type: 'ADDED', name: c.replace('added ', '') });
-                    } else if (c.startsWith('removed ')) {
-                        parsedItemChanges.push({ type: 'REMOVED', name: c.replace('removed ', '') });
-                    } else if (c.includes(' qty ')) {
-                        const m = c.match(/(.+)\s+qty\s+(\d+)\s*->\s*(\d+)/i);
-                        if (m) parsedItemChanges.push({ type: 'QTY_CHANGED', name: m[1].trim(), oldQty: Number(m[2]), newQty: Number(m[3]) });
-                        else parsedItemChanges.push({ type: 'QTY_CHANGED', name: c });
-                    } else if (c.includes(' rate ')) {
-                        const m = c.match(/(.+)\s+rate\s+Rs\.?([\d.]+)\s*->\s*Rs\.?([\d.]+)/i);
-                        if (m) parsedItemChanges.push({ type: 'RATE_CHANGED', name: m[1].trim(), oldRate: Number(m[2]), newRate: Number(m[3]) });
-                        else parsedItemChanges.push({ type: 'RATE_CHANGED', name: c });
-                    }
-                });
-            }
-
-            diff = {
-                type: 'SALE_UPDATE',
-                invoiceNo,
-                totals: (oldTotal !== undefined || newTotal !== undefined) ? {
-                    before: { grandTotal: oldTotal },
-                    after: { grandTotal: newTotal }
-                } : undefined,
-                itemChanges: parsedItemChanges.length > 0 ? parsedItemChanges : undefined
-            };
-
-            const delta = (newTotal !== undefined && oldTotal !== undefined) ? newTotal - oldTotal : 0;
-            const deltaStr = delta !== 0 ? ` (${delta > 0 ? '+' : '-'}₹${fmtIn(Math.abs(delta))})` : '';
-            const itemsStr = changesText ? ` • ${changesText}` : '';
-            narrative = `Bill #${invoiceNo || ''} was modified by ${operator}: Total ₹${oldTotal?.toFixed(2) || '?'} → ₹${newTotal?.toFixed(2) || '?'}${deltaStr}${itemsStr}`;
-        } else if (act === 'PAYMENT_UPDATE') {
-            const oldMethodMatch = det.match(/Old Method:\s*([A-Za-z0-9_-]+)/i);
-            const newMethodMatch = det.match(/New Method:\s*([A-Za-z0-9_-]+)/i);
-            const oldMethod = oldMethodMatch ? oldMethodMatch[1] : 'N/A';
-            const newMethod = newMethodMatch ? newMethodMatch[1] : 'N/A';
-
-            diff = {
-                type: 'PAYMENT_UPDATE',
-                invoiceNo,
-                payment: {
-                    before: { method: oldMethod },
-                    after: { method: newMethod }
-                }
-            };
-            narrative = `Payment method for Bill #${invoiceNo || ''} was updated by ${operator}: ${oldMethod} → ${newMethod}`;
-        } else if (act === 'USER_UPDATE' || act === 'USER_UPDATED' || act === 'REMOTE_USER_UPDATED') {
-            if (det.includes(':')) {
-                narrative = det;
-            } else {
-                narrative = `${operator} modified account permissions, profile details, or discount limits for staff account "${targetUser || 'staff member'}".`;
-            }
-        } else if (act === 'SALE_VOID') {
-            narrative = invoiceNo
-                ? `Bill #${invoiceNo} was voided and cancelled by ${operator}${amount ? ` (Amount: ₹${amount})` : ''}${reason ? `. Reason: ${reason}` : ''}. Items were restored to inventory.`
-                : `A completed sale was cancelled and voided by ${operator}${reason ? `. Reason: ${reason}` : ''}.`;
-        } else if (act === 'SALE_REFUND' || act === 'REFUND') {
-            narrative = invoiceNo
-                ? `A refund of ${amount ? `₹${amount}` : 'goods'} was processed on Bill #${invoiceNo} by ${operator}${reason ? `. Reason: ${reason}` : ''}.`
-                : `A refund was processed by ${operator}${amount ? ` for ₹${amount}` : ''}${reason ? `. Reason: ${reason}` : ''}.`;
-        } else if (act === 'DISCOUNT_APPLIED') {
-            narrative = invoiceNo
-                ? `A discretionary discount of ${amount ? `₹${amount}` : ''}${percentage ? ` (${percentage})` : ''} was applied on Bill #${invoiceNo} by ${operator}.`
-                : `A discount was applied to the checkout bill by ${operator}.`;
-        } else if (act === 'PRICE_OVERRIDE') {
-            narrative = invoiceNo
-                ? `A price override was authorized and applied on Bill #${invoiceNo} by ${operator}.`
-                : `A price override was approved and applied by ${operator}.`;
-        } else if (act === 'INVENTORY_ADJUSTMENT' || act === 'STOCK_ADJUST') {
-            narrative = `Stock inventory counts were manually adjusted by ${operator}. ${det}`;
-        } else if (act === 'CASH_DRAWER_OPEN') {
-            narrative = `Cash drawer was manually opened by ${operator} outside a completed sale transaction.`;
-        } else if (act === 'USER_LOGIN') {
-            narrative = `${operator} logged into the POS terminal.`;
-        } else if (act === 'USER_LOGOUT') {
-            narrative = `${operator} logged out from the terminal session.`;
-        } else if (act === 'LOGIN_FAILED') {
-            narrative = `An unsuccessful login attempt was detected and blocked by the system security layer.`;
-        } else if (act === 'PERMISSION_CHANGE') {
-            narrative = `${operator} updated permission policies or maximum discount limits for user "${targetUser || 'staff member'}".`;
-        }
+    if (act === 'LABEL_PRINT' || act === 'LABEL_TEMPLATE_SAVED' || act === 'RECEIPT_REPRINT' || act === 'TEST_PRINT') {
+        Icon = Printer;
+    } else if (act === 'EXCHANGE') {
+        Icon = ArrowRightLeft;
+    } else if (act === 'REFUND' || act === 'SALE_REFUND' || act === 'SALE_RETURN' || act === 'PURCHASE_REFUND') {
+        Icon = RotateCcw;
+    } else if (act === 'SALE_VOID' || act === 'PURCHASE_CANCEL' || act === 'CREDIT_NOTE_CANCEL' || act === 'CASH_REGISTER_CANCEL') {
+        Icon = Ban;
+    } else if (act === 'DISCOUNT_APPLIED') {
+        Icon = Percent;
+    } else if (act === 'PRICE_OVERRIDE' || act.includes('PRICE')) {
+        Icon = Tag;
+    } else if (act === 'USER_LOGIN') {
+        Icon = LogIn;
+    } else if (act === 'USER_LOGOUT') {
+        Icon = LogOut;
+    } else if (act === 'LOGIN_FAILED') {
+        Icon = ShieldAlert;
+    } else if (act === 'PASSWORD_CHANGE' || act.includes('PASSWORD') || act.includes('PERMISSION')) {
+        Icon = Lock;
+    } else if (act.includes('DELETE')) {
+        Icon = Trash2;
+    } else if (act.includes('CREATE')) {
+        Icon = PlusCircle;
+    } else if (act.includes('UPDATE') || act.includes('ADJUST')) {
+        Icon = Edit3;
+    } else if (act.includes('BACKUP') || act.includes('SYNC') || act === 'DATA_IMPORT' || act === 'EXCEL_AUDIT_COMMIT') {
+        Icon = Database;
+    } else if (act === 'REPORT_GENERATED') {
+        Icon = FileText;
+    } else if (act.includes('CREDIT_NOTE')) {
+        Icon = Receipt;
+    } else if (category === 'messaging') {
+        Icon = Send;
+    } else if (category === 'financial') {
+        Icon = act.includes('EXPENSE') ? Banknote : Wallet;
+    } else if (category === 'inventory') {
+        Icon = Boxes;
+    } else if (category === 'sales') {
+        Icon = ShoppingCart;
+    } else if (category === 'auth') {
+        Icon = Shield;
+    } else if (category === 'system') {
+        Icon = Settings;
     }
 
     return {
-        narrative,
-        invoiceNo,
-        amount,
-        percentage,
-        reason,
-        targetUser,
-        diff
+        Icon,
+        style: SEVERITY_STYLES[severity],
     };
 }
 
-const fmtIn = (n: number | undefined | null): string => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function formatMetricLabel(key: string): string {
+    return key
+        .replace(/([A-Z])/g, ' $1')
+        .replace(/_/g, ' ')
+        .trim()
+        .replace(/^\w/, (c) => c.toUpperCase());
+}
+
+function formatMetricValue(key: string, val: unknown): string {
+    if (val === null || val === undefined || val === '') return '—';
+    if (typeof val === 'boolean') return val ? 'Yes' : 'No';
+    if (typeof val === 'number') {
+        const lower = key.toLowerCase();
+        if (
+            lower.includes('amount') ||
+            lower.includes('price') ||
+            lower.includes('total') && !lower.includes('requestedtotal') && !lower.includes('count') && !lower.includes('line') ||
+            lower.includes('float') ||
+            lower.includes('cash') ||
+            lower.includes('difference') ||
+            lower.includes('discount') && !lower.includes('percent') ||
+            lower.includes('due') ||
+            lower.includes('paid') ||
+            lower.includes('credit') && !lower.includes('code') ||
+            lower.includes('impact')
+        ) {
+            return `₹${fmtIn(val)}`;
+        }
+        return val.toLocaleString('en-IN');
+    }
+    if (typeof val === 'object') {
+        try {
+            return JSON.stringify(val);
+        } catch {
+            return String(val);
+        }
+    }
+    return String(val);
+}
+
+interface EnrichedLog {
+    raw: AuditLogRecord;
+    category: AuditCategory;
+    severity: Exclude<SeverityLevel, 'ALL'>;
+    parsed: ParsedLogInfo;
+    operatorName: string;
+    operatorRole: string;
+    createdMs: number;
+}
 
 export const ActivityPage: React.FC = () => {
-    const [rawLogs, setRawLogs] = useState<AuditLog[]>([]);
+    const [logs, setLogs] = useState<AuditLogRecord[]>([]);
     const [loading, setLoading] = useState(true);
-    const [searchQuery, setSearchQuery] = useState('');
-    const [datePreset, setDatePreset] = useState<DatePreset>('ALL_TIME');
-    const [customStartDate, setCustomStartDate] = useState('');
-    const [customEndDate, setCustomEndDate] = useState('');
-    const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('ALL');
-    const [selectedAction, setSelectedAction] = useState<string>('ALL');
-    const [selectedUser, setSelectedUser] = useState<string>('ALL');
-    const [selectedSeverity, setSelectedSeverity] = useState<SeverityLevel>('ALL');
-    const [pageSize, setPageSize] = useState<number>(25);
-    const [currentPage, setCurrentPage] = useState<number>(1);
-    const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
+    useRestoreScroll(!loading, 'activity');
+    const [refreshing, setRefreshing] = useState(false);
 
-    // Persistent toggle to filter routine logins by default
-    const [hideLogins, setHideLogins] = useState<boolean>(() => {
-        const saved = localStorage.getItem('pos_hide_routine_logins');
-        return saved !== null ? saved === 'true' : true;
-    });
+    const [searchTerm, setSearchTerm] = usePersistedState<string>('activity', 'searchTerm', '');
+    const [category, setCategory] = usePersistedState<CategoryFilter>('activity', 'category', 'ALL');
+    const [selectedAction, setSelectedAction] = usePersistedState<string>('activity', 'action', 'ALL');
+    const [selectedSeverity, setSelectedSeverity] = usePersistedState<SeverityLevel>('activity', 'severity', 'ALL');
+    const [selectedUserId, setSelectedUserId] = usePersistedState<string>('activity', 'userId', 'ALL');
+    const [datePreset, setDatePreset] = usePersistedState<DatePreset>('activity', 'datePreset', 'ALL');
+    const [customStartDate, setCustomStartDate] = usePersistedState<string>('activity', 'customStartDate', '');
+    const [customEndDate, setCustomEndDate] = usePersistedState<string>('activity', 'customEndDate', '');
+    const [hideLogins, setHideLogins] = usePersistedState<boolean>('activity', 'hideLogins', true);
+    const [hideSyncNoise, setHideSyncNoise] = usePersistedState<boolean>('activity', 'hideSyncNoise', true);
+    const [currentPage, setCurrentPage] = usePersistedState<number>('activity', 'currentPage', 1);
 
-    const toggleHideLogins = () => {
-        setHideLogins(prev => {
-            const next = !prev;
-            localStorage.setItem('pos_hide_routine_logins', String(next));
-            return next;
-        });
-        setCurrentPage(1);
-    };
+    const [selectedLog, setSelectedLog] = useState<EnrichedLog | null>(null);
+    const [showRawJson, setShowRawJson] = useState(false);
 
-    const { user } = useAuthStore();
-
-    const loadLogs = useCallback(async () => {
-        setLoading(true);
+    const fetchLogs = async (isManualRefresh = false) => {
+        if (isManualRefresh) setRefreshing(true);
+        else setLoading(true);
         try {
             const data = await auditService.getLogs(1000);
-            setRawLogs(data || []);
-        } catch (error) {
-            console.error('Failed to load logs:', error);
+            setLogs(Array.isArray(data) ? data : []);
+        } catch (err) {
+            console.error('Failed to load audit logs:', err);
+            showToast('Failed to load activity log', 'error');
         } finally {
             setLoading(false);
+            setRefreshing(false);
         }
-    }, []);
+    };
 
     useEffect(() => {
-        loadLogs();
-    }, [loadLogs]);
+        void fetchLogs();
+    }, []);
 
-    const dateInterval = useMemo(() => {
-        const now = new Date();
-        switch (datePreset) {
-            case 'TODAY':
-                return { start: startOfDay(now), end: endOfDay(now) };
-            case 'YESTERDAY': {
-                const yest = subDays(now, 1);
-                return { start: startOfDay(yest), end: endOfDay(yest) };
-            }
-            case 'LAST_7_DAYS':
-                return { start: startOfDay(subDays(now, 6)), end: endOfDay(now) };
-            case 'LAST_30_DAYS':
-                return { start: startOfDay(subDays(now, 29)), end: endOfDay(now) };
-            case 'THIS_MONTH':
-                return { start: startOfMonth(now), end: endOfMonth(now) };
-            case 'CUSTOM':
-                if (customStartDate && customEndDate) {
-                    return {
-                        start: startOfDay(new Date(customStartDate)),
-                        end: endOfDay(new Date(customEndDate))
-                    };
-                }
-                return null;
-            case 'ALL_TIME':
-            default:
-                return null;
-        }
-    }, [datePreset, customStartDate, customEndDate]);
+    const enrichedLogs = useMemo<EnrichedLog[]>(() => {
+        return logs.map((raw) => {
+            const cat = getActionCategory(raw.action, raw.details);
+            const sev = getActionSeverity(raw.action);
+            const parsed = parseAuditLog(raw);
+            return {
+                raw,
+                category: cat,
+                severity: sev,
+                parsed,
+                operatorName: raw.user?.name || raw.user?.username || 'System',
+                operatorRole: raw.user?.role || 'SYSTEM',
+                createdMs: new Date(raw.createdAt).getTime(),
+            };
+        });
+    }, [logs]);
 
-    const { availableActions, availableUsers } = useMemo(() => {
-        const actionsSet = new Set<string>();
-        const usersMap = new Map<string, { id: string; name: string; role: string }>();
-
-        rawLogs.forEach(log => {
-            if (log.action) actionsSet.add(log.action);
-            if (log.user?.name) {
-                const key = log.userId || log.user.name;
-                if (!usersMap.has(key)) {
-                    usersMap.set(key, {
-                        id: key,
-                        name: log.user.name,
-                        role: log.user.role || 'USER'
+    const staffOptions = useMemo(() => {
+        const map = new Map<string, { id: string; name: string; role: string }>();
+        for (const item of enrichedLogs) {
+            if (item.raw.userId) {
+                if (!map.has(item.raw.userId)) {
+                    map.set(item.raw.userId, {
+                        id: item.raw.userId,
+                        name: item.operatorName,
+                        role: item.operatorRole,
                     });
                 }
             }
-        });
+        }
+        return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+    }, [enrichedLogs]);
 
-        return {
-            availableActions: Array.from(actionsSet).sort(),
-            availableUsers: Array.from(usersMap.values()).sort((a, b) => a.name.localeCompare(b.name))
-        };
-    }, [rawLogs]);
+    const dateBounds = useMemo(() => {
+        const now = new Date();
+        if (datePreset === 'TODAY') {
+            return { start: startOfDay(now).getTime(), end: endOfDay(now).getTime() };
+        }
+        if (datePreset === 'YESTERDAY') {
+            const y = subDays(now, 1);
+            return { start: startOfDay(y).getTime(), end: endOfDay(y).getTime() };
+        }
+        if (datePreset === '7D') {
+            return { start: startOfDay(subDays(now, 6)).getTime(), end: endOfDay(now).getTime() };
+        }
+        if (datePreset === '30D') {
+            return { start: startOfDay(subDays(now, 29)).getTime(), end: endOfDay(now).getTime() };
+        }
+        if (datePreset === 'CUSTOM') {
+            const start = customStartDate ? new Date(`${customStartDate}T00:00:00`).getTime() : null;
+            const end = customEndDate ? new Date(`${customEndDate}T23:59:59.999`).getTime() : null;
+            return { start: start && !isNaN(start) ? start : null, end: end && !isNaN(end) ? end : null };
+        }
+        return { start: null, end: null };
+    }, [datePreset, customStartDate, customEndDate]);
 
-    const routineLoginsCount = useMemo(() => {
-        return rawLogs.filter(l => l.action === 'USER_LOGIN' || l.action === 'USER_LOGOUT').length;
-    }, [rawLogs]);
-
-    const filteredLogs = useMemo(() => {
-        return rawLogs.filter(log => {
-            const act = log.action;
-
-            if (hideLogins && (act === 'USER_LOGIN' || act === 'USER_LOGOUT')) {
-                if (selectedAction !== 'USER_LOGIN' && selectedAction !== 'USER_LOGOUT' && selectedCategory !== 'auth') {
+    // Logs matching noise toggles & date/search/staff/severity (used for category & action counts)
+    const baseFilteredLogs = useMemo(() => {
+        const q = searchTerm.trim().toLowerCase();
+        return enrichedLogs.filter((item) => {
+            if (hideLogins && isRoutineLoginAction(item.raw.action)) return false;
+            if (hideSyncNoise && isSyncNoiseAction(item.raw.action)) return false;
+            if (selectedUserId !== 'ALL') {
+                if (selectedUserId === '__SYSTEM__' ? Boolean(item.raw.userId) : item.raw.userId !== selectedUserId) {
                     return false;
                 }
             }
-
-            if (dateInterval) {
-                const logDate = new Date(log.createdAt);
-                if (isNaN(logDate.getTime()) || !isWithinInterval(logDate, dateInterval)) {
-                    return false;
-                }
+            if (selectedSeverity !== 'ALL' && item.severity !== selectedSeverity) return false;
+            if (dateBounds.start !== null && item.createdMs < dateBounds.start) return false;
+            if (dateBounds.end !== null && item.createdMs > dateBounds.end) return false;
+            if (q) {
+                const hay = [
+                    item.raw.action,
+                    formatActionTitle(item.raw.action),
+                    item.parsed.narrative,
+                    item.parsed.invoiceNo || '',
+                    item.parsed.reason || '',
+                    item.parsed.targetUser || '',
+                    item.operatorName,
+                    item.raw.details || '',
+                ]
+                    .join(' ')
+                    .toLowerCase();
+                if (!hay.includes(q)) return false;
             }
-
-            if (selectedCategory !== 'ALL') {
-                const cat = getActionCategory(act);
-                if (cat !== selectedCategory) return false;
-            }
-
-            if (selectedAction !== 'ALL' && act !== selectedAction) {
-                return false;
-            }
-
-            if (selectedUser !== 'ALL') {
-                const matchId = log.userId === selectedUser;
-                const matchName = log.user?.name === selectedUser;
-                if (!matchId && !matchName) return false;
-            }
-
-            if (selectedSeverity !== 'ALL') {
-                const sev = getActionSeverity(act);
-                if (sev !== selectedSeverity) return false;
-            }
-
-            if (searchQuery.trim()) {
-                const term = searchQuery.toLowerCase().trim();
-                const matchDetails = (log.details || '').toLowerCase().includes(term);
-                const matchAction = (act || '').toLowerCase().includes(term);
-                const matchUser = (log.user?.name || '').toLowerCase().includes(term);
-                const matchRole = (log.user?.role || '').toLowerCase().includes(term);
-                if (!matchDetails && !matchAction && !matchUser && !matchRole) {
-                    return false;
-                }
-            }
-
             return true;
         });
-    }, [rawLogs, hideLogins, dateInterval, selectedCategory, selectedAction, selectedUser, selectedSeverity, searchQuery]);
+    }, [enrichedLogs, hideLogins, hideSyncNoise, selectedUserId, selectedSeverity, dateBounds, searchTerm]);
 
-    const kpiSummary = useMemo(() => {
-        let critical = 0;
-        let warning = 0;
-        let financial = 0;
-        const actors = new Set<string>();
-
-        filteredLogs.forEach(l => {
-            const sev = getActionSeverity(l.action);
-            if (sev === 'CRITICAL') critical++;
-            else if (sev === 'WARNING') warning++;
-            else if (sev === 'FINANCIAL') financial++;
-
-            if (l.user?.name) actors.add(l.user.name);
-        });
-
-        return {
-            total: filteredLogs.length,
-            critical,
-            warning,
-            financial,
-            actors: actors.size
+    const categoryCounts = useMemo(() => {
+        const counts: Record<CategoryFilter, number> = {
+            ALL: baseFilteredLogs.length,
+            sales: 0,
+            inventory: 0,
+            financial: 0,
+            messaging: 0,
+            auth: 0,
+            system: 0,
         };
+        for (const item of baseFilteredLogs) {
+            counts[item.category] = (counts[item.category] || 0) + 1;
+        }
+        return counts;
+    }, [baseFilteredLogs]);
+
+    const actionOptions = useMemo(() => {
+        const map = new Map<string, number>();
+        for (const item of baseFilteredLogs) {
+            if (category !== 'ALL' && item.category !== category) continue;
+            const act = String(item.raw.action || '').toUpperCase();
+            map.set(act, (map.get(act) || 0) + 1);
+        }
+        return Array.from(map.entries())
+            .map(([action, count]) => ({ action, label: formatActionTitle(action), count }))
+            .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+    }, [baseFilteredLogs, category]);
+
+    const filteredLogs = useMemo(() => {
+        return baseFilteredLogs.filter((item) => {
+            if (category !== 'ALL' && item.category !== category) return false;
+            if (selectedAction !== 'ALL' && String(item.raw.action || '').toUpperCase() !== selectedAction) return false;
+            return true;
+        });
+    }, [baseFilteredLogs, category, selectedAction]);
+
+    const summaryStats = useMemo(() => {
+        let critical = 0;
+        let warnings = 0;
+        let financial = 0;
+        for (const item of filteredLogs) {
+            if (item.severity === 'CRITICAL') critical++;
+            else if (item.severity === 'WARNING') warnings++;
+            else if (item.severity === 'FINANCIAL') financial++;
+        }
+        return { total: filteredLogs.length, critical, warnings, financial };
     }, [filteredLogs]);
 
-    const totalPages = Math.max(1, Math.ceil(filteredLogs.length / pageSize));
+    const totalPages = Math.max(1, Math.ceil(filteredLogs.length / PAGE_SIZE));
+    const safePage = Math.min(currentPage, totalPages);
     const paginatedLogs = useMemo(() => {
-        if (pageSize >= 9999) return filteredLogs;
-        const start = (currentPage - 1) * pageSize;
-        return filteredLogs.slice(start, start + pageSize);
-    }, [filteredLogs, currentPage, pageSize]);
+        const start = (safePage - 1) * PAGE_SIZE;
+        return filteredLogs.slice(start, start + PAGE_SIZE);
+    }, [filteredLogs, safePage]);
 
-    const handleResetFilters = () => {
-        setSearchQuery('');
-        setDatePreset('ALL_TIME');
+    useEffect(() => {
+        if (currentPage > totalPages) setCurrentPage(1);
+    }, [currentPage, totalPages, setCurrentPage]);
+
+    const resetFilters = () => {
+        setSearchTerm('');
+        setCategory('ALL');
+        setSelectedAction('ALL');
+        setSelectedSeverity('ALL');
+        setSelectedUserId('ALL');
+        setDatePreset('ALL');
         setCustomStartDate('');
         setCustomEndDate('');
-        setSelectedCategory('ALL');
-        setSelectedAction('ALL');
-        setSelectedUser('ALL');
-        setSelectedSeverity('ALL');
         setCurrentPage(1);
     };
 
-    const hasActiveFilters = 
-        datePreset !== 'ALL_TIME' || 
-        selectedCategory !== 'ALL' || 
-        selectedAction !== 'ALL' || 
-        selectedUser !== 'ALL' || 
-        selectedSeverity !== 'ALL' || 
-        searchQuery.trim() !== '';
-
     const handleExportCSV = () => {
-        if (filteredLogs.length === 0) return;
-        const headers = ['ID', 'Date Time', 'Action', 'Category', 'Severity', 'Operator', 'Role', 'Explanation'];
-        const rows = filteredLogs.map(l => {
-            const parsed = parseLogExplanation(l);
-            return [
-                `"${l.id}"`,
-                `"${format(new Date(l.createdAt), 'yyyy-MM-dd HH:mm:ss')}"`,
-                `"${l.action}"`,
-                `"${getActionCategory(l.action)}"`,
-                `"${getActionSeverity(l.action)}"`,
-                `"${(l.user?.name || 'System').replace(/"/g, '""')}"`,
-                `"${(l.user?.role || 'N/A').replace(/"/g, '""')}"`,
-                `"${parsed.narrative.replace(/"/g, '""').replace(/\n/g, ' ')}"`
-            ];
-        });
-
-        const csv = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-        const encodedUri = encodeURI(csv);
+        if (filteredLogs.length === 0) {
+            showToast('No activity entries match current filters', 'warning');
+            return;
+        }
+        const headers = ['Timestamp', 'Category', 'Severity', 'Action', 'Title', 'Operator', 'Role', 'Bill/Ref', 'Summary'];
+        const rows = filteredLogs.map((item) => [
+            format(new Date(item.raw.createdAt), 'yyyy-MM-dd HH:mm:ss'),
+            item.category.toUpperCase(),
+            item.severity,
+            item.raw.action,
+            formatActionTitle(item.raw.action),
+            item.operatorName,
+            item.operatorRole,
+            item.parsed.invoiceNo || item.parsed.structured?.entity?.code || '',
+            item.parsed.narrative,
+        ]);
+        const csv = [headers, ...rows]
+            .map((r) => r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
+            .join('\n');
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
-        link.setAttribute('href', encodedUri);
-        link.setAttribute('download', `pos_activity_log_${format(new Date(), 'yyyy-MM-dd')}.csv`);
-        document.body.appendChild(link);
+        link.href = url;
+        link.download = `Zain_Activity_Log_${format(new Date(), 'yyyy-MM-dd_HHmm')}.csv`;
         link.click();
-        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+        void window.electronAPI?.audit?.logExport?.({
+            source: 'Activity Log',
+            recordCount: filteredLogs.length,
+            format: 'CSV',
+        }).catch(() => {});
+        showToast(`Exported ${filteredLogs.length} activity log entries`, 'success');
     };
 
-    const getActionVisual = (action: string) => {
-        const severity = getActionSeverity(action);
-        const category = getActionCategory(action);
-
-        if (severity === 'CRITICAL') {
-            return {
-                icon: ShieldAlert,
-                bgClass: 'bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-400',
-                borderLeft: 'border-l-rose-500'
-            };
-        }
-        if (severity === 'WARNING') {
-            return {
-                icon: AlertTriangle,
-                bgClass: 'bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-400',
-                borderLeft: 'border-l-amber-500'
-            };
-        }
-        if (category === 'sales' || severity === 'FINANCIAL') {
-            return {
-                icon: ShoppingCart,
-                bgClass: 'bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400',
-                borderLeft: 'border-l-emerald-500'
-            };
-        }
-        if (category === 'inventory') {
-            return {
-                icon: Tag,
-                bgClass: 'bg-purple-100 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-400',
-                borderLeft: 'border-l-purple-500'
-            };
-        }
-        if (category === 'auth') {
-            return {
-                icon: User,
-                bgClass: 'bg-sky-100 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-400',
-                borderLeft: 'border-l-sky-500'
-            };
-        }
-        return {
-            icon: Activity,
-            bgClass: 'bg-gray-100 text-gray-700 border-gray-200 dark:bg-gray-800 dark:text-gray-300',
-            borderLeft: 'border-l-gray-400'
-        };
+    const openDetailModal = (item: EnrichedLog) => {
+        setShowRawJson(false);
+        setSelectedLog(item);
     };
-
-    if (user?.role !== 'ADMIN' && !user?.permDeleteAudit) {
-        return (
-            <div className="flex flex-col items-center justify-center min-h-[60vh] text-center px-4">
-                <div className="bg-red-50 p-6 rounded-full mb-4">
-                    <ShieldAlert className="w-16 h-16 text-red-500" />
-                </div>
-                <h2 className="text-2xl font-bold text-gray-900 mb-2">Access Denied</h2>
-                <p className="text-gray-500 max-w-sm">
-                    Only administrators or authorized staff can view system activity logs.
-                </p>
-            </div>
-        );
-    }
 
     return (
-        <div className="space-y-5 pb-12">
-            {/* Header: Title & Fixed Action Buttons (No wrapping) */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-200 dark:border-gray-800 pb-5">
+        <div className="p-6 max-w-[1440px] mx-auto space-y-5">
+            {/* Header */}
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <div>
-                    <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 dark:text-white tracking-tight flex items-center gap-3">
-                        <div className="bg-primary-600 p-2 rounded-xl text-white shadow-sm">
-                            <Activity className="w-5 h-5 sm:w-6 sm:h-6" />
-                        </div>
-                        Activity Tracker
+                    <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2.5">
+                        <span className="p-2 rounded-xl bg-slate-900 text-white">
+                            <Activity className="w-5 h-5" />
+                        </span>
+                        Activity Log & Audit Trail
                     </h1>
-                    <p className="text-gray-500 text-sm mt-1">Audit trail of discounts, price overrides, refunds, inventory, and staff actions</p>
+                    <p className="text-sm text-gray-500 mt-1">
+                        Immutable operational trail of billing edits, discounts, register movements, inventory, labels, messaging, and security events.
+                    </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2.5">
                     <Button
-                        variant="secondary"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void fetchLogs(true)}
+                        disabled={refreshing}
+                        className="flex items-center gap-1.5"
+                    >
+                        <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+                        Refresh
+                    </Button>
+                    <Button
+                        variant="primary"
+                        size="sm"
                         onClick={handleExportCSV}
-                        className="bg-white hover:bg-gray-50 px-3 py-2 rounded-lg border border-gray-200 shadow-sm text-xs font-semibold flex items-center gap-1.5 h-9"
+                        className="flex items-center gap-1.5"
                     >
-                        <Download className="w-4 h-4 text-gray-600" />
-                        <span>Export CSV</span>
-                    </Button>
-
-                    <Button
-                        variant="secondary"
-                        onClick={loadLogs}
-                        className="bg-white hover:bg-gray-50 w-9 h-9 p-0 rounded-lg border border-gray-200 shadow-sm flex items-center justify-center"
-                        title="Reload logs"
-                    >
-                        <RefreshCw className={`w-4 h-4 text-gray-600 ${loading ? 'animate-spin' : ''}`} />
+                        <Download className="w-4 h-4" />
+                        Export CSV ({filteredLogs.length})
                     </Button>
                 </div>
             </div>
 
-            {/* KPI Stat Cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white dark:bg-dark-card p-4 rounded-xl border border-gray-200 dark:border-dark-border shadow-sm flex items-center justify-between">
-                    <div>
-                        <p className="text-xs font-medium text-gray-500">Filtered Events</p>
-                        <p className="text-2xl font-bold text-gray-900 dark:text-white mt-0.5">
-                            {loading ? '...' : kpiSummary.total.toLocaleString()}
-                        </p>
+            {/* Summary KPIs */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <button
+                    type="button"
+                    onClick={() => { setSelectedSeverity('ALL'); setCurrentPage(1); }}
+                    className={`text-left p-4 rounded-xl border transition-all bg-white hover:shadow-sm ${
+                        selectedSeverity === 'ALL' ? 'border-slate-900 ring-1 ring-slate-900' : 'border-gray-200'
+                    }`}
+                >
+                    <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-gray-500">
+                        <span>Matching Events</span>
+                        <Activity className="w-4 h-4 text-slate-500" />
                     </div>
-                    <div className="w-10 h-10 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 flex items-center justify-center">
-                        <Activity className="w-5 h-5" />
-                    </div>
-                </div>
+                    <div className="text-2xl font-bold text-gray-900 mt-1">{summaryStats.total.toLocaleString('en-IN')}</div>
+                    <div className="text-xs text-gray-400 mt-0.5">Loaded up to latest 1,000 events</div>
+                </button>
 
-                <div className="bg-white dark:bg-dark-card p-4 rounded-xl border border-gray-200 dark:border-dark-border shadow-sm flex items-center justify-between">
-                    <div>
-                        <p className="text-xs font-medium text-gray-500">Critical Actions</p>
-                        <p className="text-2xl font-bold text-rose-600 mt-0.5">
-                            {loading ? '...' : kpiSummary.critical}
-                        </p>
+                <button
+                    type="button"
+                    onClick={() => { setSelectedSeverity(selectedSeverity === 'CRITICAL' ? 'ALL' : 'CRITICAL'); setCurrentPage(1); }}
+                    className={`text-left p-4 rounded-xl border transition-all bg-white hover:shadow-sm ${
+                        selectedSeverity === 'CRITICAL' ? 'border-rose-600 ring-1 ring-rose-600' : 'border-gray-200'
+                    }`}
+                >
+                    <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-rose-600">
+                        <span>Critical & Security</span>
+                        <ShieldAlert className="w-4 h-4 text-rose-500" />
                     </div>
-                    <div className="w-10 h-10 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
-                        <AlertTriangle className="w-5 h-5" />
-                    </div>
-                </div>
+                    <div className="text-2xl font-bold text-rose-700 mt-1">{summaryStats.critical.toLocaleString('en-IN')}</div>
+                    <div className="text-xs text-gray-400 mt-0.5">Voids, refunds, deletes, failed logins</div>
+                </button>
 
-                <div className="bg-white dark:bg-dark-card p-4 rounded-xl border border-gray-200 dark:border-dark-border shadow-sm flex items-center justify-between">
-                    <div>
-                        <p className="text-xs font-medium text-gray-500">Discounts & Overrides</p>
-                        <p className="text-2xl font-bold text-amber-600 mt-0.5">
-                            {loading ? '...' : kpiSummary.warning}
-                        </p>
+                <button
+                    type="button"
+                    onClick={() => { setSelectedSeverity(selectedSeverity === 'WARNING' ? 'ALL' : 'WARNING'); setCurrentPage(1); }}
+                    className={`text-left p-4 rounded-xl border transition-all bg-white hover:shadow-sm ${
+                        selectedSeverity === 'WARNING' ? 'border-amber-600 ring-1 ring-amber-600' : 'border-gray-200'
+                    }`}
+                >
+                    <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-amber-700">
+                        <span>Overrides & Warnings</span>
+                        <AlertTriangle className="w-4 h-4 text-amber-500" />
                     </div>
-                    <div className="w-10 h-10 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
-                        <Percent className="w-5 h-5" />
-                    </div>
-                </div>
+                    <div className="text-2xl font-bold text-amber-700 mt-1">{summaryStats.warnings.toLocaleString('en-IN')}</div>
+                    <div className="text-xs text-gray-400 mt-0.5">Discounts, rate overrides, reopens</div>
+                </button>
 
-                <div className="bg-white dark:bg-dark-card p-4 rounded-xl border border-gray-200 dark:border-dark-border shadow-sm flex items-center justify-between">
-                    <div>
-                        <p className="text-xs font-medium text-gray-500">Active Staff</p>
-                        <p className="text-2xl font-bold text-sky-600 mt-0.5">
-                            {loading ? '...' : kpiSummary.actors}
-                        </p>
+                <button
+                    type="button"
+                    onClick={() => { setSelectedSeverity(selectedSeverity === 'FINANCIAL' ? 'ALL' : 'FINANCIAL'); setCurrentPage(1); }}
+                    className={`text-left p-4 rounded-xl border transition-all bg-white hover:shadow-sm ${
+                        selectedSeverity === 'FINANCIAL' ? 'border-emerald-600 ring-1 ring-emerald-600' : 'border-gray-200'
+                    }`}
+                >
+                    <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-emerald-700">
+                        <span>Cash & Payables</span>
+                        <Wallet className="w-4 h-4 text-emerald-500" />
                     </div>
-                    <div className="w-10 h-10 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center">
-                        <User className="w-5 h-5" />
-                    </div>
-                </div>
+                    <div className="text-2xl font-bold text-emerald-700 mt-1">{summaryStats.financial.toLocaleString('en-IN')}</div>
+                    <div className="text-xs text-gray-400 mt-0.5">Register, expenses, exchanges, suppliers</div>
+                </button>
             </div>
 
-            {/* Filter Controls Bar */}
-            <div className="bg-white dark:bg-dark-card p-4 rounded-xl border border-gray-200 dark:border-dark-border shadow-sm space-y-3">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                    {/* Search Input */}
-                    <div className="relative flex-1 max-w-md">
-                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                        <input
-                            type="text"
-                            value={searchQuery}
-                            onChange={(e) => {
-                                setSearchQuery(e.target.value);
+            {/* Category Tabs */}
+            <div className="flex flex-wrap gap-2">
+                {CATEGORY_TABS.map((tab) => {
+                    const Icon = tab.icon;
+                    const active = category === tab.id;
+                    return (
+                        <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => {
+                                setCategory(tab.id);
+                                setSelectedAction('ALL');
                                 setCurrentPage(1);
                             }}
-                            placeholder="Search by bill, staff, action, or reason..."
-                            className="pl-9 pr-8 h-9 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-lg outline-none w-full text-xs"
+                            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-medium border transition-colors ${
+                                active
+                                    ? 'bg-slate-900 text-white border-slate-900'
+                                    : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+                            }`}
+                        >
+                            <Icon className="w-4 h-4" />
+                            <span>{tab.label}</span>
+                            <span
+                                className={`text-xs px-1.5 py-0.5 rounded-full font-semibold ${
+                                    active ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-600'
+                                }`}
+                            >
+                                {categoryCounts[tab.id] || 0}
+                            </span>
+                        </button>
+                    );
+                })}
+            </div>
+
+            {/* Filter Toolbar */}
+            <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
+                    {/* Search */}
+                    <div className="relative lg:col-span-2">
+                        <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                            type="text"
+                            value={searchTerm}
+                            onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
+                            placeholder="Search summary, bill #, customer, product, or staff..."
+                            className="w-full pl-9 pr-8 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-900"
                         />
-                        {searchQuery && (
+                        {searchTerm && (
                             <button
-                                onClick={() => setSearchQuery('')}
+                                type="button"
+                                onClick={() => { setSearchTerm(''); setCurrentPage(1); }}
                                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
                             >
-                                <X className="w-3.5 h-3.5" />
+                                <X className="w-4 h-4" />
                             </button>
                         )}
                     </div>
 
-                    {/* Filter Dropdowns & Routine Logins Toggle */}
-                    <div className="flex flex-wrap items-center gap-2">
-                        {/* Time Period */}
+                    {/* Staff */}
+                    <div className="relative">
                         <select
-                            value={datePreset}
-                            onChange={(e) => {
-                                setDatePreset(e.target.value as DatePreset);
-                                setCurrentPage(1);
-                            }}
-                            className="h-9 px-2.5 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-lg text-xs font-medium outline-none"
+                            value={selectedUserId}
+                            onChange={(e) => { setSelectedUserId(e.target.value); setCurrentPage(1); }}
+                            className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-900"
+                            aria-label="Filter by staff"
                         >
-                            <option value="ALL_TIME">All Time</option>
-                            <option value="TODAY">Today</option>
-                            <option value="YESTERDAY">Yesterday</option>
-                            <option value="LAST_7_DAYS">Last 7 Days</option>
-                            <option value="LAST_30_DAYS">Last 30 Days</option>
-                            <option value="THIS_MONTH">This Month</option>
-                            <option value="CUSTOM">Custom Range</option>
-                        </select>
-
-                        {/* Category */}
-                        <select
-                            value={selectedCategory}
-                            onChange={(e) => {
-                                setSelectedCategory(e.target.value as CategoryFilter);
-                                setCurrentPage(1);
-                            }}
-                            className="h-9 px-2.5 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-lg text-xs font-medium outline-none"
-                        >
-                            <option value="ALL">All Categories</option>
-                            <option value="sales">Sales & Overrides</option>
-                            <option value="inventory">Inventory & Stock</option>
-                            <option value="auth">Security & Users</option>
-                            <option value="financial">Cash & Shifts</option>
-                            <option value="system">System & Sync</option>
-                        </select>
-
-                        {/* Staff */}
-                        <select
-                            value={selectedUser}
-                            onChange={(e) => {
-                                setSelectedUser(e.target.value);
-                                setCurrentPage(1);
-                            }}
-                            className="h-9 px-2.5 bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border rounded-lg text-xs font-medium outline-none"
-                        >
-                            <option value="ALL">All Staff ({availableUsers.length})</option>
-                            {availableUsers.map(u => (
+                            <option value="ALL">All Staff Operators</option>
+                            <option value="__SYSTEM__">System / Automated</option>
+                            {staffOptions.map((u) => (
                                 <option key={u.id} value={u.id}>
                                     {u.name} ({u.role})
                                 </option>
                             ))}
                         </select>
+                    </div>
 
-                        {/* Hide Routine Logins Toggle Checkbox */}
-                        <label className="flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-300 cursor-pointer select-none px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-card h-9 hover:bg-gray-50">
+                    {/* Action */}
+                    <div>
+                        <select
+                            value={selectedAction}
+                            onChange={(e) => { setSelectedAction(e.target.value); setCurrentPage(1); }}
+                            className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-900"
+                            aria-label="Filter by action"
+                        >
+                            <option value="ALL">All Event Types</option>
+                            {actionOptions.map((opt) => (
+                                <option key={opt.action} value={opt.action}>
+                                    {opt.label} ({opt.count})
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+
+                    {/* Severity */}
+                    <div>
+                        <select
+                            value={selectedSeverity}
+                            onChange={(e) => { setSelectedSeverity(e.target.value as SeverityLevel); setCurrentPage(1); }}
+                            className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-900"
+                            aria-label="Filter by severity"
+                        >
+                            <option value="ALL">All Severities</option>
+                            <option value="CRITICAL">Critical / Security</option>
+                            <option value="WARNING">Warnings & Overrides</option>
+                            <option value="FINANCIAL">Financial & Cash</option>
+                            <option value="INFO">Informational</option>
+                        </select>
+                    </div>
+                </div>
+
+                {/* Second Row: Dates + Noise Toggles */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-gray-100">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 mr-1">
+                            <Calendar className="w-3.5 h-3.5" /> Date:
+                        </span>
+                        {([
+                            ['ALL', 'All Time'],
+                            ['TODAY', 'Today'],
+                            ['YESTERDAY', 'Yesterday'],
+                            ['7D', 'Last 7 Days'],
+                            ['30D', 'Last 30 Days'],
+                            ['CUSTOM', 'Custom'],
+                        ] as const).map(([key, label]) => (
+                            <button
+                                key={key}
+                                type="button"
+                                onClick={() => { setDatePreset(key); setCurrentPage(1); }}
+                                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                                    datePreset === key
+                                        ? 'bg-slate-900 text-white'
+                                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                }`}
+                            >
+                                {label}
+                            </button>
+                        ))}
+                        {datePreset === 'CUSTOM' && (
+                            <div className="flex items-center gap-1.5 ml-2">
+                                <input
+                                    type="date"
+                                    value={customStartDate}
+                                    onChange={(e) => { setCustomStartDate(e.target.value); setCurrentPage(1); }}
+                                    className="px-2 py-1 text-xs border border-gray-300 rounded-md"
+                                />
+                                <span className="text-xs text-gray-400">to</span>
+                                <input
+                                    type="date"
+                                    value={customEndDate}
+                                    onChange={(e) => { setCustomEndDate(e.target.value); setCurrentPage(1); }}
+                                    className="px-2 py-1 text-xs border border-gray-300 rounded-md"
+                                />
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-4 text-xs">
+                        <label className="inline-flex items-center gap-2 cursor-pointer select-none text-gray-700 font-medium">
                             <input
                                 type="checkbox"
                                 checked={hideLogins}
-                                onChange={toggleHideLogins}
-                                className="rounded border-gray-300 text-primary-600 focus:ring-primary-500 h-3.5 w-3.5"
+                                onChange={(e) => { setHideLogins(e.target.checked); setCurrentPage(1); }}
+                                className="rounded border-gray-300 text-slate-900 focus:ring-slate-900"
                             />
-                            <span>Hide Routine Logins</span>
-                            {routineLoginsCount > 0 && (
-                                <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-gray-100 dark:bg-gray-800 text-gray-500 font-semibold">
-                                    {routineLoginsCount}
-                                </span>
-                            )}
+                            Hide Routine Logins
                         </label>
-
-                        {hasActiveFilters && (
+                        <label className="inline-flex items-center gap-2 cursor-pointer select-none text-gray-700 font-medium">
+                            <input
+                                type="checkbox"
+                                checked={hideSyncNoise}
+                                onChange={(e) => { setHideSyncNoise(e.target.checked); setCurrentPage(1); }}
+                                className="rounded border-gray-300 text-slate-900 focus:ring-slate-900"
+                            />
+                            Hide Sync Noise
+                        </label>
+                        {(searchTerm || category !== 'ALL' || selectedAction !== 'ALL' || selectedSeverity !== 'ALL' || selectedUserId !== 'ALL' || datePreset !== 'ALL') && (
                             <button
-                                onClick={handleResetFilters}
-                                className="h-9 px-2 text-xs font-medium text-rose-600 hover:text-rose-700 flex items-center gap-1"
+                                type="button"
+                                onClick={resetFilters}
+                                className="text-xs font-semibold text-blue-600 hover:text-blue-700 inline-flex items-center gap-1"
                             >
-                                <X className="w-3.5 h-3.5" />
-                                Reset
+                                <Filter className="w-3.5 h-3.5" /> Reset Filters
                             </button>
                         )}
                     </div>
                 </div>
-
-                {/* Custom Date Range Row */}
-                {datePreset === 'CUSTOM' && (
-                    <div className="flex items-center gap-3 pt-2 border-t border-gray-100 dark:border-dark-border text-xs text-gray-500">
-                        <span>From:</span>
-                        <input
-                            type="date"
-                            value={customStartDate}
-                            onChange={(e) => {
-                                setCustomStartDate(e.target.value);
-                                setCurrentPage(1);
-                            }}
-                            className="h-8 px-2 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-card"
-                        />
-                        <span>To:</span>
-                        <input
-                            type="date"
-                            value={customEndDate}
-                            onChange={(e) => {
-                                setCustomEndDate(e.target.value);
-                                setCurrentPage(1);
-                            }}
-                            className="h-8 px-2 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-card"
-                        />
-                    </div>
-                )}
             </div>
 
-            {/* Clean Native Audit Table (Replacing AI Cards) */}
-            <div className="bg-white dark:bg-dark-card rounded-xl border border-gray-200 dark:border-dark-border overflow-hidden shadow-sm">
-                <div className="overflow-x-auto">
-                    <table className="table">
-                        <thead>
-                            <tr>
-                                <th className="w-[180px]">Action</th>
-                                <th>Event Summary</th>
-                                <th className="w-[150px]">Staff</th>
-                                <th className="w-[170px]">Date & Time</th>
-                                <th className="w-[80px] text-right">Details</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {loading ? (
-                                Array.from({ length: 6 }).map((_, i) => (
-                                    <tr key={i}>
-                                        <td colSpan={5} className="py-4 text-center">
-                                            <div className="h-4 bg-gray-100 dark:bg-gray-800 animate-pulse rounded w-3/4 mx-auto" />
-                                        </td>
-                                    </tr>
-                                ))
-                            ) : paginatedLogs.length > 0 ? (
-                                paginatedLogs.map((log) => {
-                                    const severity = getActionSeverity(log.action);
-                                    const parsed = parseLogExplanation(log);
-                                    const logDate = new Date(log.createdAt);
-
+            {/* Events Table */}
+            <div className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
+                {loading ? (
+                    <div className="p-12 text-center text-sm text-gray-500 flex flex-col items-center gap-2">
+                        <RefreshCw className="w-6 h-6 animate-spin text-slate-400" />
+                        Loading audit trail...
+                    </div>
+                ) : paginatedLogs.length === 0 ? (
+                    <div className="p-12 text-center space-y-2">
+                        <Activity className="w-10 h-10 text-gray-300 mx-auto" />
+                        <div className="text-sm font-medium text-gray-700">No matching activity events</div>
+                        <div className="text-xs text-gray-400">
+                            Try expanding your date range, resetting filters, or unchecking Hide Routine Logins / Sync Noise.
+                        </div>
+                    </div>
+                ) : (
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-sm text-left">
+                            <thead className="bg-gray-50 border-b border-gray-200 text-xs font-semibold uppercase tracking-wider text-gray-500">
+                                <tr>
+                                    <th className="py-3 px-4 w-40">When</th>
+                                    <th className="py-3 px-4 w-56">Event</th>
+                                    <th className="py-3 px-4 w-44">Operator</th>
+                                    <th className="py-3 px-4">Details</th>
+                                    <th className="py-3 px-4 w-28 text-right">Inspect</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                                {paginatedLogs.map((item) => {
+                                    const { Icon, style } = getActionVisual(item.raw.action, item.category, item.severity);
+                                    const title = formatActionTitle(item.raw.action);
                                     return (
-                                        <tr key={log.id} className="hover:bg-gray-50/70 dark:hover:bg-gray-800/50 transition-colors">
-                                            {/* Action Badge */}
-                                            <td className="align-top py-3">
-                                                <div className="space-y-1">
-                                                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ${
-                                                        severity === 'CRITICAL' ? 'bg-rose-100 text-rose-800 dark:bg-rose-900/30 dark:text-rose-300' :
-                                                        severity === 'WARNING' ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300' :
-                                                        severity === 'FINANCIAL' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300' :
-                                                        'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300'
-                                                    }`}>
-                                                        {formatActionTitle(log.action)}
-                                                    </span>
-                                                    <p className="text-[10px] text-gray-400 uppercase tracking-wider font-mono">
-                                                        {getActionCategory(log.action)}
-                                                    </p>
+                                        <tr
+                                            key={item.raw.id}
+                                            onClick={() => openDetailModal(item)}
+                                            className={`hover:bg-slate-50/80 cursor-pointer transition-colors ${style.border}`}
+                                        >
+                                            <td className="py-3 px-4 align-top whitespace-nowrap">
+                                                <div className="font-medium text-gray-900">
+                                                    {format(new Date(item.raw.createdAt), 'dd MMM yyyy')}
+                                                </div>
+                                                <div className="text-xs text-gray-500 flex items-center gap-1 mt-0.5">
+                                                    <Clock className="w-3 h-3" />
+                                                    {format(new Date(item.raw.createdAt), 'hh:mm a')}
                                                 </div>
                                             </td>
-
-                                            {/* Event Summary */}
-                                            <td className="align-top py-3">
-                                                <div className="space-y-1.5">
-                                                    <p className="text-sm text-gray-800 dark:text-gray-200 font-normal leading-relaxed">
-                                                        {parsed.narrative}
-                                                    </p>
-
-                                                    {/* Key highlights inline */}
-                                                    {(parsed.invoiceNo || parsed.amount || parsed.percentage || parsed.reason) && (
-                                                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                                                            {parsed.invoiceNo && (
-                                                                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
-                                                                    Bill #{parsed.invoiceNo}
-                                                                </span>
-                                                            )}
-                                                            {parsed.amount && (
-                                                                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                                                    ₹{parsed.amount}
-                                                                </span>
-                                                            )}
-                                                            {parsed.percentage && (
-                                                                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                                                                    {parsed.percentage}
-                                                                </span>
-                                                            )}
-                                                            {parsed.reason && (
-                                                                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-normal bg-gray-100 text-gray-600">
-                                                                    Reason: {parsed.reason}
-                                                                </span>
-                                                            )}
+                                            <td className="py-3 px-4 align-top">
+                                                <div className="flex items-start gap-2.5">
+                                                    <div className={`p-1.5 rounded-lg border shrink-0 mt-0.5 ${style.iconBg}`}>
+                                                        <Icon className="w-4 h-4" />
+                                                    </div>
+                                                    <div className="min-w-0">
+                                                        <div className="font-semibold text-gray-900 truncate">{title}</div>
+                                                        <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                                                            <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold border ${style.pill}`}>
+                                                                {item.severity}
+                                                            </span>
+                                                            <span className="text-[11px] text-gray-400 uppercase font-medium">
+                                                                {item.category}
+                                                            </span>
                                                         </div>
-                                                    )}
+                                                    </div>
                                                 </div>
                                             </td>
-
-                                            {/* Staff */}
-                                            <td className="align-top py-3 text-xs text-gray-700 dark:text-gray-300">
-                                                <div className="font-semibold text-gray-900 dark:text-gray-100">
-                                                    {log.user?.name || 'System'}
-                                                </div>
-                                                {log.user?.role && (
-                                                    <span className="text-[10px] text-gray-400 uppercase tracking-wider">
-                                                        {log.user.role}
+                                            <td className="py-3 px-4 align-top">
+                                                <div className="flex items-center gap-2">
+                                                    <span className="w-6 h-6 rounded-full bg-slate-100 text-slate-700 text-xs font-bold flex items-center justify-center shrink-0">
+                                                        {item.operatorName.charAt(0).toUpperCase()}
                                                     </span>
-                                                )}
-                                            </td>
-
-                                            {/* Date & Time */}
-                                            <td className="align-top py-3 text-xs text-gray-500 whitespace-nowrap">
-                                                <div className="font-medium text-gray-800 dark:text-gray-200">
-                                                    {!isNaN(logDate.getTime()) ? format(logDate, 'dd MMM yyyy, hh:mm a') : log.createdAt}
+                                                    <div className="min-w-0">
+                                                        <div className="font-medium text-gray-900 truncate">{item.operatorName}</div>
+                                                        <div className="text-[11px] text-gray-500">{item.operatorRole}</div>
+                                                    </div>
                                                 </div>
-                                                {!isNaN(logDate.getTime()) && (
-                                                    <div className="text-[11px] text-gray-400 mt-0.5">
-                                                        {formatDistanceToNow(logDate, { addSuffix: true })}
+                                            </td>
+                                            <td className="py-3 px-4 align-top">
+                                                <div className="text-gray-800 leading-snug line-clamp-2">
+                                                    {item.parsed.narrative}
+                                                </div>
+                                                {(item.parsed.invoiceNo || item.parsed.reason) && (
+                                                    <div className="flex flex-wrap gap-2 mt-1.5">
+                                                        {item.parsed.invoiceNo && (
+                                                            <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-100">
+                                                                Ref #{item.parsed.invoiceNo}
+                                                            </span>
+                                                        )}
+                                                        {item.parsed.reason && (
+                                                            <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-gray-100 text-gray-600">
+                                                                Reason: {item.parsed.reason}
+                                                            </span>
+                                                        )}
                                                     </div>
                                                 )}
                                             </td>
-
-                                            {/* View Button */}
-                                            <td className="align-top py-3 text-right">
-                                                <Button
-                                                    variant="secondary"
-                                                    size="sm"
-                                                    onClick={() => setSelectedLog(log)}
-                                                    className="h-8 px-2.5 text-xs text-gray-600 hover:text-gray-900"
-                                                    title="View breakdown"
+                                            <td className="py-3 px-4 align-top text-right">
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        openDetailModal(item);
+                                                    }}
+                                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200"
                                                 >
-                                                    <Eye className="w-3.5 h-3.5 mr-1" />
-                                                    View
-                                                </Button>
+                                                    <Eye className="w-3.5 h-3.5" /> View
+                                                </button>
                                             </td>
                                         </tr>
                                     );
-                                })
-                            ) : (
-                                <tr>
-                                    <td colSpan={5} className="py-12 text-center text-gray-400">
-                                        <Activity className="w-8 h-8 mx-auto mb-2 opacity-30" />
-                                        <p className="text-sm font-medium">No activity records found</p>
-                                        <p className="text-xs text-gray-400 mt-1">Try selecting 'All Time' or unchecking 'Hide Routine Logins'</p>
-                                        {hasActiveFilters && (
-                                            <Button
-                                                variant="secondary"
-                                                size="sm"
-                                                onClick={handleResetFilters}
-                                                className="mt-3 text-xs"
-                                            >
-                                                Clear Filters
-                                            </Button>
-                                        )}
-                                    </td>
-                                </tr>
-                            )}
-                        </tbody>
-                    </table>
-                </div>
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
 
                 {/* Pagination */}
-                {totalPages > 1 && (
-                    <div className="flex items-center justify-between px-4 py-3 border-t border-gray-200 dark:border-dark-border bg-gray-50/50 dark:bg-dark-card/50">
-                        <span className="text-xs text-gray-500">
-                            Showing {(currentPage - 1) * pageSize + 1} to {Math.min(currentPage * pageSize, filteredLogs.length)} of {filteredLogs.length} records
-                        </span>
+                {filteredLogs.length > PAGE_SIZE && (
+                    <div className="flex items-center justify-between px-4 py-3 border-t border-gray-200 bg-gray-50 text-xs text-gray-600">
+                        <div>
+                            Showing {((safePage - 1) * PAGE_SIZE + 1).toLocaleString('en-IN')}–
+                            {Math.min(safePage * PAGE_SIZE, filteredLogs.length).toLocaleString('en-IN')} of{' '}
+                            {filteredLogs.length.toLocaleString('en-IN')} events
+                        </div>
                         <div className="flex items-center gap-2">
                             <Button
-                                variant="secondary"
+                                variant="outline"
                                 size="sm"
-                                disabled={currentPage === 1}
-                                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                                className="h-8 px-2.5 text-xs"
+                                disabled={safePage <= 1}
+                                onClick={() => setCurrentPage(Math.max(1, safePage - 1))}
                             >
-                                <ChevronLeft className="w-4 h-4 mr-1" />
-                                Prev
+                                <ChevronLeft className="w-4 h-4" />
                             </Button>
-                            <span className="text-xs font-semibold px-1 text-gray-700 dark:text-gray-300">
-                                Page {currentPage} of {totalPages}
+                            <span className="font-medium">
+                                Page {safePage} of {totalPages}
                             </span>
                             <Button
-                                variant="secondary"
+                                variant="outline"
                                 size="sm"
-                                disabled={currentPage === totalPages}
-                                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                                className="h-8 px-2.5 text-xs"
+                                disabled={safePage >= totalPages}
+                                onClick={() => setCurrentPage(Math.min(totalPages, safePage + 1))}
                             >
-                                Next
-                                <ChevronRight className="w-4 h-4 ml-1" />
+                                <ChevronRight className="w-4 h-4" />
                             </Button>
                         </div>
                     </div>
                 )}
             </div>
 
-            {/* Inspect Modal: Structured What, When, Who breakdown (No Raw JSON) */}
+            {/* Detail Inspection Modal */}
             <Modal
                 isOpen={Boolean(selectedLog)}
                 onClose={() => setSelectedLog(null)}
-                title={selectedLog ? formatActionTitle(selectedLog.action) : 'Activity Event Breakdown'}
-                size="lg"
+                title={selectedLog ? formatActionTitle(selectedLog.raw.action) : 'Event Details'}
+                size="xl"
             >
                 {selectedLog && (() => {
-                    const parsed = parseLogExplanation(selectedLog);
-                    const logDate = new Date(selectedLog.createdAt);
+                    const { parsed, raw, severity, category: cat, operatorName, operatorRole } = selectedLog;
+                    const { Icon, style } = getActionVisual(raw.action, cat, severity);
+                    const metricsEntries = Object.entries(parsed.structured?.metrics || {}).filter(
+                        ([, v]) => v !== undefined && v !== null && v !== ''
+                    );
+                    const metaEntries = Object.entries(parsed.structured?.metadata || {}).filter(
+                        ([, v]) => v !== undefined && v !== null && v !== ''
+                    );
 
                     return (
-                        <div className="space-y-4 text-xs p-1">
-                            {/* What Happened Box */}
-                            <div className="p-4 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900 space-y-1.5">
-                                <div className="flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300 font-bold uppercase tracking-wider text-[11px]">
-                                    <Info className="w-3.5 h-3.5" />
-                                    What Happened:
+                        <div className="space-y-4">
+                            {/* Top Badge Strip */}
+                            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                                <div className="flex items-center gap-3">
+                                    <div className={`p-2 rounded-xl border ${style.iconBg}`}>
+                                        <Icon className="w-5 h-5" />
+                                    </div>
+                                    <div>
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <span className={`text-xs px-2 py-0.5 rounded-full font-bold border ${style.pill}`}>
+                                                {severity}
+                                            </span>
+                                            <span className="text-xs px-2 py-0.5 rounded-full bg-white border border-gray-200 text-gray-700 uppercase font-semibold">
+                                                {cat}
+                                            </span>
+                                            <span className="text-xs font-mono text-gray-400">{raw.action}</span>
+                                        </div>
+                                        <div className="text-xs text-gray-600 mt-1 flex items-center gap-3 flex-wrap">
+                                            <span className="inline-flex items-center gap-1 font-medium">
+                                                <User className="w-3.5 h-3.5" /> {operatorName} ({operatorRole})
+                                            </span>
+                                            <span className="inline-flex items-center gap-1">
+                                                <Clock className="w-3.5 h-3.5" /> {format(new Date(raw.createdAt), 'dd MMM yyyy, hh:mm:ss a')}
+                                            </span>
+                                        </div>
+                                    </div>
                                 </div>
-                                <p className="text-sm font-medium text-gray-800 dark:text-gray-200 leading-relaxed">
-                                    {parsed.narrative}
-                                </p>
+                                <div className="text-[11px] font-mono text-gray-400">ID: {raw.id.slice(0, 12)}</div>
                             </div>
 
-                            {/* Before vs. After Bill Modification Comparison */}
-                            {parsed.diff && (
-                                <div className="p-4 rounded-xl bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border space-y-3">
-                                    <div className="flex items-center justify-between border-b border-gray-200 dark:border-dark-border pb-2.5">
-                                        <span className="font-bold text-gray-800 dark:text-gray-200 text-xs uppercase tracking-wider flex items-center gap-1.5">
-                                            <ArrowRight className="w-3.5 h-3.5 text-primary-600" />
-                                            Before vs. After Modification History
-                                        </span>
-                                        {parsed.diff.invoiceNo && (
-                                            <span className="text-[11px] font-bold text-primary-600 bg-primary-50 dark:bg-primary-950 px-2 py-0.5 rounded">
-                                                Bill #{parsed.diff.invoiceNo}
-                                            </span>
-                                        )}
+                            {/* Narrative Box */}
+                            <div className="p-4 rounded-xl bg-white border border-gray-200 space-y-2">
+                                <div className="text-xs font-semibold uppercase tracking-wider text-gray-400">Summary</div>
+                                <p className="text-sm text-gray-900 font-medium leading-relaxed">{parsed.narrative}</p>
+                                {(parsed.reason || parsed.structured?.reason) && (
+                                    <div className="pt-2 border-t border-gray-100 text-xs text-gray-700">
+                                        <span className="font-semibold text-gray-500">Reason: </span>
+                                        {parsed.reason || parsed.structured?.reason}
                                     </div>
+                                )}
+                                {parsed.structured?.source && (
+                                    <div className="text-xs text-gray-600">
+                                        <span className="font-semibold text-gray-500">Source: </span>
+                                        {parsed.structured.source}
+                                    </div>
+                                )}
+                            </div>
 
-                                    {/* Totals Comparison Table */}
-                                    {parsed.diff.totals && (
-                                        <div className="overflow-x-auto">
-                                            <table className="w-full text-xs text-left">
-                                                <thead>
-                                                    <tr className="text-gray-400 border-b border-gray-200 dark:border-dark-border text-[10px] uppercase">
-                                                        <th className="py-1.5">Attribute</th>
-                                                        <th className="py-1.5">Before Change</th>
-                                                        <th className="py-1.5">After Change</th>
-                                                        <th className="py-1.5 text-right">Net Difference</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-                                                    {parsed.diff.totals.before.grandTotal !== undefined && parsed.diff.totals.after.grandTotal !== undefined && (
-                                                        <tr>
-                                                            <td className="py-2 font-semibold text-gray-700 dark:text-gray-300">Grand Total</td>
-                                                            <td className="py-2 text-gray-500 font-mono">₹{fmtIn(parsed.diff.totals.before.grandTotal)}</td>
-                                                            <td className="py-2 font-bold text-gray-900 dark:text-white font-mono">₹{fmtIn(parsed.diff.totals.after.grandTotal)}</td>
-                                                            <td className="py-2 text-right font-semibold font-mono">
-                                                                {(() => {
-                                                                    const diffVal = (parsed.diff.totals.after.grandTotal || 0) - (parsed.diff.totals.before.grandTotal || 0);
-                                                                    if (diffVal === 0) return <span className="text-gray-400">₹0.00</span>;
-                                                                    return diffVal > 0 ? (
-                                                                        <span className="text-emerald-600 font-bold">+₹{fmtIn(diffVal)}</span>
-                                                                    ) : (
-                                                                        <span className="text-rose-600 font-bold">-₹{fmtIn(Math.abs(diffVal))}</span>
-                                                                    );
-                                                                })()}
-                                                            </td>
-                                                        </tr>
-                                                    )}
-                                                    {parsed.diff.totals.before.itemCount !== undefined && parsed.diff.totals.after.itemCount !== undefined && (
-                                                        <tr>
-                                                            <td className="py-2 text-gray-600 dark:text-gray-400">Total Items Count</td>
-                                                            <td className="py-2 text-gray-500">{parsed.diff.totals.before.itemCount} items</td>
-                                                            <td className="py-2 font-semibold text-gray-800 dark:text-gray-200">{parsed.diff.totals.after.itemCount} items</td>
-                                                            <td className="py-2 text-right">
-                                                                {parsed.diff.totals.after.itemCount - parsed.diff.totals.before.itemCount !== 0 ? (
-                                                                    <span className="font-semibold text-gray-600">
-                                                                        {parsed.diff.totals.after.itemCount - parsed.diff.totals.before.itemCount > 0 ? '+' : ''}
-                                                                        {parsed.diff.totals.after.itemCount - parsed.diff.totals.before.itemCount} items
-                                                                    </span>
-                                                                ) : (
-                                                                    <span className="text-gray-400">No change</span>
-                                                                )}
-                                                            </td>
-                                                        </tr>
-                                                    )}
-                                                    {(parsed.diff.totals.before.discount !== undefined || parsed.diff.totals.after.discount !== undefined) && (
-                                                        (parsed.diff.totals.before.discount || 0) !== (parsed.diff.totals.after.discount || 0)
-                                                    ) && (
-                                                        <tr>
-                                                            <td className="py-2 text-gray-600 dark:text-gray-400">Discount Applied</td>
-                                                            <td className="py-2 text-gray-500 font-mono">₹{fmtIn((parsed.diff.totals.before.discount || 0))}</td>
-                                                            <td className="py-2 font-semibold text-amber-600 font-mono">₹{fmtIn((parsed.diff.totals.after.discount || 0))}</td>
-                                                            <td className="py-2 text-right text-amber-600 font-mono">
-                                                                {(parsed.diff.totals.after.discount || 0) > (parsed.diff.totals.before.discount || 0) ? '+' : ''}
-                                                                ₹{fmtIn(((parsed.diff.totals.after.discount || 0) - (parsed.diff.totals.before.discount || 0)))}
-                                                            </td>
-                                                        </tr>
-                                                    )}
-                                                    {parsed.diff.totals.before.paymentMethod && parsed.diff.totals.after.paymentMethod && (
-                                                        parsed.diff.totals.before.paymentMethod !== parsed.diff.totals.after.paymentMethod
-                                                    ) && (
-                                                        <tr>
-                                                            <td className="py-2 text-gray-600 dark:text-gray-400">Payment Mode</td>
-                                                            <td className="py-2 text-gray-500">{parsed.diff.totals.before.paymentMethod}</td>
-                                                            <td className="py-2 font-semibold text-indigo-600" colSpan={2}>
-                                                                → {parsed.diff.totals.after.paymentMethod}
-                                                            </td>
-                                                        </tr>
-                                                    )}
-                                                    {((parsed.diff.totals.before.customerName || '') !== (parsed.diff.totals.after.customerName || '') ||
-                                                      (parsed.diff.totals.before.customerPhone || '') !== (parsed.diff.totals.after.customerPhone || '')) && (
-                                                        <tr>
-                                                            <td className="py-2 text-gray-600 dark:text-gray-400">Customer</td>
-                                                            <td className="py-2 text-gray-500">
-                                                                {[parsed.diff.totals.before.customerName, parsed.diff.totals.before.customerPhone].filter(Boolean).join(' • ') || 'Walk-in Customer'}
-                                                            </td>
-                                                            <td className="py-2 font-semibold text-indigo-600 dark:text-indigo-400" colSpan={2}>
-                                                                → {[parsed.diff.totals.after.customerName, parsed.diff.totals.after.customerPhone].filter(Boolean).join(' • ') || 'Walk-in Customer'}
-                                                            </td>
-                                                        </tr>
-                                                    )}
-                                                </tbody>
-                                            </table>
-                                        </div>
-                                    )}
-
-                                    {/* Payment Only Diff */}
-                                    {parsed.diff.payment && (
-                                        <div className="flex items-center gap-3 p-3 bg-white dark:bg-dark-card rounded-lg border border-gray-200 dark:border-dark-border">
-                                            <span className="text-gray-500 text-xs">Payment Method:</span>
-                                            <span className="font-semibold text-gray-700 dark:text-gray-300">{parsed.diff.payment.before.method}</span>
-                                            <ArrowRight className="w-3.5 h-3.5 text-gray-400" />
-                                            <span className="font-bold text-indigo-600">{parsed.diff.payment.after.method}</span>
-                                            {parsed.diff.payment.after.paidAmount && (
-                                                <span className="ml-auto font-mono font-semibold text-emerald-600 text-xs">
-                                                    Paid: ₹{fmtIn(parsed.diff.payment.after.paidAmount)}
-                                                </span>
-                                            )}
-                                        </div>
-                                    )}
-
-                                    {/* Item-by-Item Changes List */}
-                                    {parsed.diff.itemChanges && parsed.diff.itemChanges.length > 0 && (
-                                        <div className="space-y-2 pt-1 border-t border-gray-100 dark:border-dark-border">
-                                            <span className="text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider block">
-                                                Line Item Adjustments:
-                                            </span>
-                                            <div className="space-y-1.5">
-                                                {parsed.diff.itemChanges.map((change, idx) => {
-                                                    const isAdded = change.type === 'ADDED';
-                                                    const isRemoved = change.type === 'REMOVED';
-                                                    const isQty = change.type === 'QTY_CHANGED';
-                                                    const isRate = change.type === 'RATE_CHANGED';
-
-                                                    return (
-                                                        <div
-                                                            key={idx}
-                                                            className={`p-2.5 rounded-lg border flex items-center justify-between text-xs ${
-                                                                isAdded ? 'bg-emerald-50 text-emerald-900 border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-800' :
-                                                                isRemoved ? 'bg-rose-50 text-rose-900 border-rose-200 dark:bg-rose-950/30 dark:text-rose-300 dark:border-rose-800' :
-                                                                isQty ? 'bg-blue-50 text-blue-900 border-blue-200 dark:bg-blue-950/30 dark:text-blue-300 dark:border-blue-800' :
-                                                                'bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/30 dark:text-amber-300 dark:border-amber-800'
-                                                            }`}
-                                                        >
-                                                            <div className="flex items-center gap-2">
-                                                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                                                    isAdded ? 'bg-emerald-200 text-emerald-800 dark:bg-emerald-800 dark:text-emerald-100' :
-                                                                    isRemoved ? 'bg-rose-200 text-rose-800 dark:bg-rose-800 dark:text-rose-100' :
-                                                                    isQty ? 'bg-blue-200 text-blue-800 dark:bg-blue-800 dark:text-blue-100' :
-                                                                    'bg-amber-200 text-amber-800 dark:bg-amber-800 dark:text-amber-100'
-                                                                }`}>
-                                                                    {isAdded ? '+ Added' : isRemoved ? '- Removed' : isQty ? 'Qty Changed' : 'Rate Changed'}
-                                                                </span>
-                                                                <span className="font-semibold">{change.name}</span>
-                                                                {change.variant && (
-                                                                    <span className="text-[10px] opacity-75">({change.variant})</span>
-                                                                )}
-                                                            </div>
-                                                            <div className="font-mono text-right text-xs font-semibold">
-                                                                {isAdded && `+${change.newQty || 1} (₹${change.rate || 0})`}
-                                                                {isRemoved && `-${change.oldQty || 1}`}
-                                                                {isQty && `Qty: ${change.oldQty} → ${change.newQty}`}
-                                                                {isRate && `Rate: ₹${change.oldRate} → ₹${change.newRate}`}
-                                                            </div>
-                                                        </div>
-                                                    );
-                                                })}
-                                            </div>
-                                        </div>
-                                    )}
-                                    {/* Exchange Details Section */}
-                                    {(parsed.diff.type === 'EXCHANGE' || parsed.diff.returnedItems || parsed.diff.replacementItems) && (
-                                        <div className="space-y-3 pt-1 border-t border-gray-100 dark:border-dark-border">
-                                            <div className="flex items-center justify-between">
-                                                <span className="text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider block">
-                                                    Item Exchange Breakdown:
-                                                </span>
-                                                <div className="flex items-center gap-1.5 font-mono text-[11px]">
-                                                    {parsed.diff.originalBillNo && (
-                                                        <span className="px-2 py-0.5 rounded bg-gray-100 dark:bg-dark-border text-gray-700 dark:text-gray-300">
-                                                            Original: #{parsed.diff.originalBillNo}
-                                                        </span>
-                                                    )}
-                                                    {parsed.diff.replacementBillNo && (
-                                                        <span className="px-2 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-semibold">
-                                                            Replacement: #{parsed.diff.replacementBillNo}
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            </div>
-
-                                            {/* Returned Items */}
-                                            {parsed.diff.returnedItems && parsed.diff.returnedItems.length > 0 && (
-                                                <div className="space-y-1.5">
-                                                    <div className="flex items-center justify-between text-[11px] font-semibold text-rose-600 dark:text-rose-400">
-                                                        <span className="flex items-center gap-1">
-                                                            <ArrowDownRight className="w-3.5 h-3.5" /> Items Returned by Customer
-                                                        </span>
-                                                        <span className="font-mono">Total: ₹{fmtIn((parsed.diff.returnedTotal || 0))}</span>
-                                                    </div>
-                                                    <div className="space-y-1">
-                                                        {parsed.diff.returnedItems.map((item, idx) => (
-                                                            <div key={idx} className="p-2 rounded-lg bg-rose-50 border border-rose-200 dark:bg-rose-950/30 dark:border-rose-800 text-xs flex justify-between items-center text-rose-900 dark:text-rose-200">
-                                                                <div>
-                                                                    <span className="font-semibold">{item.name}</span>
-                                                                    {item.variant && <span className="text-[10px] opacity-75 ml-1">({item.variant})</span>}
-                                                                    <span className="ml-2 font-mono text-[11px] font-medium">x{item.qty}</span>
-                                                                </div>
-                                                                <span className="font-mono font-semibold">₹{fmtIn((item.total || (item.rate || 0) * item.qty))}</span>
-                                                            </div>
-                                                        ))}
-                                                    </div>
-                                                </div>
-                                            )}
-
-                                            {/* Replacement Items */}
-                                            {parsed.diff.replacementItems && parsed.diff.replacementItems.length > 0 && (
-                                                <div className="space-y-1.5">
-                                                    <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                                                        <span className="flex items-center gap-1">
-                                                            <ArrowUpRight className="w-3.5 h-3.5" /> New Items Given in Exchange
-                                                        </span>
-                                                        <span className="font-mono">Total: ₹{fmtIn((parsed.diff.replacementTotal || 0))}</span>
-                                                    </div>
-                                                    <div className="space-y-1">
-                                                        {parsed.diff.replacementItems.map((item, idx) => (
-                                                            <div key={idx} className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 dark:bg-emerald-950/30 dark:border-emerald-800 text-xs flex justify-between items-center text-emerald-900 dark:text-emerald-200">
-                                                                <div>
-                                                                    <span className="font-semibold">{item.name}</span>
-                                                                    {item.variant && <span className="text-[10px] opacity-75 ml-1">({item.variant})</span>}
-                                                                    <span className="ml-2 font-mono text-[11px] font-medium">x{item.qty}</span>
-                                                                </div>
-                                                                <span className="font-mono font-semibold">₹{fmtIn((item.total || (item.rate || 0) * item.qty))}</span>
-                                                            </div>
-                                                        ))}
-                                                    </div>
-                                                </div>
-                                            )}
-
-                                            {/* Financial Reconciliation Summary */}
-                                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
-                                                <div className="p-2 rounded-lg bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border">
-                                                    <span className="text-[10px] text-gray-500 block">Returned Credit</span>
-                                                    <span className="font-mono font-semibold text-gray-700 dark:text-gray-300 text-xs">
-                                                        ₹{fmtIn((parsed.diff.returnedTotal || 0))}
-                                                    </span>
-                                                </div>
-                                                <div className="p-2 rounded-lg bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border">
-                                                    <span className="text-[10px] text-gray-500 block">New Goods Value</span>
-                                                    <span className="font-mono font-semibold text-gray-700 dark:text-gray-300 text-xs">
-                                                        ₹{fmtIn((parsed.diff.replacementTotal || 0))}
-                                                    </span>
-                                                </div>
-                                                <div className="p-2 rounded-lg bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border">
-                                                    <span className="text-[10px] text-gray-500 block">Difference Settled</span>
-                                                    <span className={`font-mono font-bold text-xs ${(parsed.diff.differenceAmount || 0) > 0 ? 'text-amber-600' : (parsed.diff.differenceAmount || 0) < 0 ? 'text-blue-600' : 'text-emerald-600'}`}>
-                                                        {(parsed.diff.differenceAmount || 0) > 0 ? `+₹${fmtIn(parsed.diff.differenceAmount)} (Customer Paid)` :
-                                                         (parsed.diff.differenceAmount || 0) < 0 ? `-₹${fmtIn(Math.abs(parsed.diff.differenceAmount || 0))} (Refunded)` :
-                                                         '₹0.00 (Equal Value)'}
-                                                    </span>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {/* Refund Details Section */}
-                                    {(parsed.diff.type === 'REFUND' || parsed.diff.refundedItems) && (
-                                        <div className="space-y-3 pt-1 border-t border-gray-100 dark:border-dark-border">
-                                            <div className="flex items-center justify-between">
-                                                <span className="text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider block">
-                                                    Refund Items Breakdown:
-                                                </span>
-                                                {parsed.diff.billNo && (
-                                                    <span className="px-2 py-0.5 rounded bg-gray-100 dark:bg-dark-border font-mono text-[11px] text-gray-700 dark:text-gray-300">
-                                                        Bill #{parsed.diff.billNo}
-                                                    </span>
-                                                )}
-                                            </div>
-
-                                            {parsed.diff.refundedItems && parsed.diff.refundedItems.length > 0 && (
-                                                <div className="space-y-1">
-                                                    {parsed.diff.refundedItems.map((item, idx) => (
-                                                        <div key={idx} className="p-2 rounded-lg bg-rose-50 border border-rose-200 dark:bg-rose-950/30 dark:border-rose-800 text-xs flex justify-between items-center text-rose-900 dark:text-rose-200">
-                                                            <div>
-                                                                <span className="font-semibold">{item.name}</span>
-                                                                {item.variant && <span className="text-[10px] opacity-75 ml-1">({item.variant})</span>}
-                                                                <span className="ml-2 font-mono text-[11px] font-medium">x{item.qty}</span>
-                                                            </div>
-                                                            <span className="font-mono font-semibold">₹{fmtIn((item.amount || 0))}</span>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            )}
-
-                                            <div className="flex items-center justify-between p-2 rounded-lg bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border text-xs">
-                                                <span className="text-gray-500">Total Refund Amount:</span>
-                                                <span className="font-mono font-bold text-rose-600 text-sm">₹{fmtIn((parsed.diff.refundAmount || 0))}</span>
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-
-                            {/* Cash Register / Drawer Event Summary */}
+                            {/* Cash Register Card */}
                             {parsed.cashDetails && (
-                                <div className="p-4 rounded-xl bg-gray-50 dark:bg-dark-card border border-gray-200 dark:border-dark-border space-y-3">
-                                    <div className="flex items-center justify-between border-b border-gray-200 dark:border-dark-border pb-2.5">
-                                        <span className="font-bold text-gray-800 dark:text-gray-200 text-xs uppercase tracking-wider flex items-center gap-1.5">
-                                            <DollarSign className="w-3.5 h-3.5 text-emerald-600" />
-                                            Cash Register / Drawer Event Breakdown
+                                <div className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-3">
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-xs font-bold uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
+                                            <Wallet className="w-4 h-4" /> Cash Drawer & Reconciliation Details
                                         </span>
-                                        <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 dark:bg-emerald-950 px-2 py-0.5 rounded uppercase">
+                                        <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
                                             {parsed.cashDetails.actionType}
                                         </span>
                                     </div>
-
-                                    {/* Close Register Details */}
-                                    {parsed.cashDetails.actionType === 'CLOSE' && (
-                                        <div className="space-y-2">
-                                            <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                                                <div className="p-2.5 rounded-lg bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border">
-                                                    <span className="text-[10px] text-gray-400 block font-medium">Expected Cash</span>
-                                                    <span className="font-mono font-bold text-gray-700 dark:text-gray-300">
-                                                        ₹{(parsed.cashDetails.expectedCash ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                                    </span>
-                                                </div>
-                                                <div className="p-2.5 rounded-lg bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border">
-                                                    <span className="text-[10px] text-gray-400 block font-medium">Actual Counted</span>
-                                                    <span className="font-mono font-bold text-gray-900 dark:text-white">
-                                                        ₹{(parsed.cashDetails.actualCashCounted ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                                    </span>
-                                                </div>
-                                                <div className="p-2.5 rounded-lg bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border">
-                                                    <span className="text-[10px] text-gray-400 block font-medium">Difference</span>
-                                                    <span className={`font-mono font-bold ${(parsed.cashDetails.difference ?? 0) === 0 ? 'text-emerald-600' : (parsed.cashDetails.difference ?? 0) > 0 ? 'text-blue-600' : 'text-rose-600'}`}>
-                                                        {(parsed.cashDetails.difference ?? 0) === 0 ? '₹0.00 (Match)' : (parsed.cashDetails.difference ?? 0) > 0 ? `+₹${fmtIn((parsed.cashDetails.difference ?? 0))}` : `-₹${fmtIn(Math.abs(parsed.cashDetails.difference ?? 0))}`}
-                                                    </span>
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                                        {parsed.cashDetails.previousFloat !== undefined && (
+                                            <div className="p-2.5 bg-white rounded-lg border border-emerald-100">
+                                                <div className="text-gray-500">Previous Float</div>
+                                                <div className="font-bold text-gray-900 mt-0.5">₹{fmtIn(parsed.cashDetails.previousFloat)}</div>
+                                            </div>
+                                        )}
+                                        {parsed.cashDetails.openingFloat !== undefined && (
+                                            <div className="p-2.5 bg-white rounded-lg border border-emerald-100">
+                                                <div className="text-gray-500">Opening Float</div>
+                                                <div className="font-bold text-gray-900 mt-0.5">₹{fmtIn(parsed.cashDetails.openingFloat)}</div>
+                                            </div>
+                                        )}
+                                        {parsed.cashDetails.expectedCash !== undefined && (
+                                            <div className="p-2.5 bg-white rounded-lg border border-emerald-100">
+                                                <div className="text-gray-500">Expected Cash</div>
+                                                <div className="font-bold text-gray-900 mt-0.5">₹{fmtIn(parsed.cashDetails.expectedCash)}</div>
+                                            </div>
+                                        )}
+                                        {parsed.cashDetails.actualCashCounted !== undefined && (
+                                            <div className="p-2.5 bg-white rounded-lg border border-emerald-100">
+                                                <div className="text-gray-500">Counted Cash</div>
+                                                <div className="font-bold text-gray-900 mt-0.5">₹{fmtIn(parsed.cashDetails.actualCashCounted)}</div>
+                                            </div>
+                                        )}
+                                        {parsed.cashDetails.difference !== undefined && (
+                                            <div className="p-2.5 bg-white rounded-lg border border-emerald-100">
+                                                <div className="text-gray-500">Variance</div>
+                                                <div
+                                                    className={`font-bold mt-0.5 ${
+                                                        parsed.cashDetails.difference === 0
+                                                            ? 'text-emerald-700'
+                                                            : parsed.cashDetails.difference > 0
+                                                            ? 'text-blue-700'
+                                                            : 'text-rose-700'
+                                                    }`}
+                                                >
+                                                    {parsed.cashDetails.difference >= 0 ? '+' : '-'}₹{fmtIn(Math.abs(parsed.cashDetails.difference))}
                                                 </div>
                                             </div>
-                                            {parsed.cashDetails.notes && (
-                                                <p className="text-xs text-gray-600 dark:text-gray-400 italic bg-white dark:bg-dark-card p-2 rounded border border-gray-200 dark:border-dark-border">
-                                                    Notes: {parsed.cashDetails.notes}
-                                                </p>
-                                            )}
-                                        </div>
-                                    )}
-
-                                    {/* Reopen / Open Register Details */}
-                                    {(parsed.cashDetails.actionType === 'REOPEN' || parsed.cashDetails.actionType === 'OPEN') && parsed.cashDetails.openingFloat !== undefined && (
-                                        <div className="flex items-center justify-between p-3 rounded-lg bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border">
-                                            <span className="text-xs text-gray-600 dark:text-gray-400 font-medium">Opening Cash Float</span>
-                                            <span className="font-mono font-bold text-emerald-600 text-sm">
-                                                ₹{parsed.cashDetails.openingFloat.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                            </span>
-                                        </div>
-                                    )}
-
-                                    {/* Cancel Cash Transaction Details */}
-                                    {parsed.cashDetails.actionType === 'CANCEL' && parsed.cashDetails.originalEntry && (
-                                        <div className="p-3 rounded-lg bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border space-y-1.5 text-xs">
-                                            <div className="flex justify-between font-medium">
-                                                <span className="text-gray-500">Cancelled Transaction:</span>
-                                                <span className="font-bold text-rose-600">
-                                                    {parsed.cashDetails.originalEntry.type} (₹{(parsed.cashDetails.originalEntry.amount ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })})
-                                                </span>
+                                        )}
+                                    </div>
+                                    {parsed.cashDetails.originalEntry && (
+                                        <div className="p-3 rounded-lg bg-white border border-rose-200 text-xs space-y-1">
+                                            <div className="font-semibold text-rose-700">Removed Drawer Entry</div>
+                                            <div className="text-gray-700">
+                                                {parsed.cashDetails.originalEntry.type} • {parsed.cashDetails.originalEntry.category || 'Entry'} •{' '}
+                                                <span className="font-bold">₹{fmtIn(parsed.cashDetails.originalEntry.amount)}</span>
+                                                {parsed.cashDetails.originalEntry.note ? ` — "${parsed.cashDetails.originalEntry.note}"` : ''}
                                             </div>
-                                            {parsed.cashDetails.originalEntry.category && (
-                                                <div className="flex justify-between">
-                                                    <span className="text-gray-500">Category:</span>
-                                                    <span className="text-gray-700 dark:text-gray-300 font-medium">{parsed.cashDetails.originalEntry.category}</span>
-                                                </div>
-                                            )}
-                                            {parsed.cashDetails.cancelReason && (
-                                                <div className="flex justify-between">
-                                                    <span className="text-gray-500">Cancellation Reason:</span>
-                                                    <span className="text-rose-700 dark:text-rose-400 font-semibold">{parsed.cashDetails.cancelReason}</span>
-                                                </div>
-                                            )}
                                         </div>
                                     )}
-
-                                    {/* Cash Entry Details */}
-                                    {parsed.cashDetails.actionType === 'ENTRY' && parsed.cashDetails.originalEntry && (
-                                        <div className="p-3 rounded-lg bg-white dark:bg-dark-card border border-gray-200 dark:border-dark-border space-y-1.5 text-xs">
-                                            <div className="flex justify-between font-medium">
-                                                <span className="text-gray-500">Recorded Entry:</span>
-                                                <span className="font-bold text-emerald-600">
-                                                    {parsed.cashDetails.originalEntry.type} (₹{(parsed.cashDetails.originalEntry.amount ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })})
-                                                </span>
-                                            </div>
-                                            {parsed.cashDetails.originalEntry.category && (
-                                                <div className="flex justify-between">
-                                                    <span className="text-gray-500">Category:</span>
-                                                    <span className="text-gray-700 dark:text-gray-300 font-medium">{parsed.cashDetails.originalEntry.category}</span>
-                                                </div>
-                                            )}
+                                    {parsed.cashDetails.notes && (
+                                        <div className="text-xs text-gray-700 bg-white/80 p-2.5 rounded-lg border border-emerald-100">
+                                            <span className="font-semibold">Notes: </span>
+                                            {parsed.cashDetails.notes}
                                         </div>
                                     )}
                                 </div>
                             )}
 
-                            {/* When & Who Grid */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-1">
-                                    <div className="flex items-center gap-1.5 text-gray-500 font-semibold text-[11px]">
-                                        <CalendarDays className="w-3.5 h-3.5 text-indigo-500" />
-                                        When It Happened
+                            {/* Exchange Breakdown Card */}
+                            {parsed.diff?.type === 'EXCHANGE' && (
+                                <div className="p-4 rounded-xl bg-blue-50/40 border border-blue-200 space-y-3">
+                                    <div className="text-xs font-bold uppercase tracking-wider text-blue-800 flex items-center gap-1.5">
+                                        <ArrowRightLeft className="w-4 h-4" /> Exchange Breakdown
                                     </div>
-                                    <p className="font-bold text-gray-900 text-xs">
-                                        {!isNaN(logDate.getTime()) 
-                                            ? format(logDate, 'EEEE, dd MMMM yyyy')
-                                            : selectedLog.createdAt}
-                                    </p>
-                                    <p className="font-mono text-gray-600 text-[11px]">
-                                        {!isNaN(logDate.getTime()) 
-                                            ? `${format(logDate, 'hh:mm:ss a')} (${formatDistanceToNow(logDate, { addSuffix: true })})`
-                                            : ''}
-                                    </p>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                                        <div className="p-3 rounded-lg bg-white border border-blue-100 space-y-1.5">
+                                            <div className="font-semibold text-rose-700">
+                                                Returned Items (Bill #{parsed.diff.originalBillNo || 'N/A'})
+                                            </div>
+                                            {(parsed.diff.returnedItems || []).map((it, idx) => (
+                                                <div key={idx} className="flex justify-between text-gray-700">
+                                                    <span>
+                                                        {it.name} {it.variant ? `(${it.variant})` : ''} × {it.qty}
+                                                    </span>
+                                                    <span className="font-medium">₹{fmtIn(it.total ?? (it.rate || 0) * it.qty)}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                        <div className="p-3 rounded-lg bg-white border border-blue-100 space-y-1.5">
+                                            <div className="font-semibold text-emerald-700">
+                                                Replacement Items {parsed.diff.replacementBillNo ? `(Bill #${parsed.diff.replacementBillNo})` : ''}
+                                            </div>
+                                            {(parsed.diff.replacementItems || []).map((it, idx) => (
+                                                <div key={idx} className="flex justify-between text-gray-700">
+                                                    <span>
+                                                        {it.name} {it.variant ? `(${it.variant})` : ''} × {it.qty}
+                                                    </span>
+                                                    <span className="font-medium">₹{fmtIn(it.total ?? (it.rate || 0) * it.qty)}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
                                 </div>
+                            )}
 
-                                <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-1">
-                                    <div className="flex items-center gap-1.5 text-gray-500 font-semibold text-[11px]">
-                                        <UserCheck className="w-3.5 h-3.5 text-emerald-500" />
-                                        Operator / Staff Member
+                            {/* Refund Breakdown Card */}
+                            {parsed.diff?.refundedItems && parsed.diff.refundedItems.length > 0 && (
+                                <div className="p-4 rounded-xl bg-rose-50/40 border border-rose-200 space-y-3">
+                                    <div className="flex items-center justify-between text-xs">
+                                        <span className="font-bold uppercase tracking-wider text-rose-800 flex items-center gap-1.5">
+                                            <RotateCcw className="w-4 h-4" /> Refund Items & Tender
+                                        </span>
+                                        {parsed.diff.refundAmount !== undefined && (
+                                            <span className="font-bold text-rose-800">₹{fmtIn(parsed.diff.refundAmount)}</span>
+                                        )}
                                     </div>
-                                    <p className="font-bold text-gray-900 text-xs">
-                                        {selectedLog.user?.name || 'System'}
-                                    </p>
-                                    <p className="text-gray-600 text-[11px]">
-                                        Role: <span className="font-semibold uppercase">{selectedLog.user?.role || 'N/A'}</span>
-                                    </p>
+                                    <div className="bg-white rounded-lg border border-rose-100 p-3 space-y-1 text-xs">
+                                        {parsed.diff.refundedItems.map((it, idx) => (
+                                            <div key={idx} className="flex justify-between text-gray-700">
+                                                <span>
+                                                    {it.name} {it.variant ? `(${it.variant})` : ''} × {it.qty}
+                                                </span>
+                                                <span className="font-medium">₹{fmtIn(it.amount)}</span>
+                                            </div>
+                                        ))}
+                                    </div>
                                 </div>
+                            )}
+
+                            {/* Sale Modification / Payment Diff */}
+                            {(parsed.diff?.itemChanges?.length || parsed.diff?.totals || parsed.diff?.payment) && (
+                                <div className="p-4 rounded-xl bg-amber-50/40 border border-amber-200 space-y-3 text-xs">
+                                    <div className="font-bold uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
+                                        <Edit3 className="w-4 h-4" /> Invoice Changes
+                                    </div>
+                                    {parsed.diff.totals && (
+                                        <div className="grid grid-cols-2 gap-3">
+                                            <div className="p-3 bg-white rounded-lg border border-amber-100">
+                                                <div className="text-gray-500 font-semibold mb-1">Before</div>
+                                                <div>Grand Total: <span className="font-bold">₹{fmtIn(parsed.diff.totals.before?.grandTotal)}</span></div>
+                                                {parsed.diff.totals.before?.paymentMethod && (
+                                                    <div>Mode: {parsed.diff.totals.before.paymentMethod}</div>
+                                                )}
+                                            </div>
+                                            <div className="p-3 bg-white rounded-lg border border-amber-100">
+                                                <div className="text-gray-500 font-semibold mb-1">After</div>
+                                                <div>Grand Total: <span className="font-bold">₹{fmtIn(parsed.diff.totals.after?.grandTotal)}</span></div>
+                                                {parsed.diff.totals.after?.paymentMethod && (
+                                                    <div>Mode: {parsed.diff.totals.after.paymentMethod}</div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
+                                    {parsed.diff.payment && (
+                                        <div className="p-3 bg-white rounded-lg border border-amber-100 flex items-center justify-between">
+                                            <span>Payment Mode: <strong>{parsed.diff.payment.before.method}</strong></span>
+                                            <span>→</span>
+                                            <span><strong>{parsed.diff.payment.after.method}</strong></span>
+                                        </div>
+                                    )}
+                                    {parsed.diff.itemChanges && parsed.diff.itemChanges.length > 0 && (
+                                        <div className="bg-white rounded-lg border border-amber-100 p-3 space-y-1">
+                                            {parsed.diff.itemChanges.map((ch, idx) => (
+                                                <div key={idx} className="flex justify-between text-gray-700">
+                                                    <span>
+                                                        <span className="font-semibold text-amber-800 mr-1.5">[{ch.type}]</span>
+                                                        {ch.name} {ch.variant ? `(${ch.variant})` : ''}
+                                                    </span>
+                                                    <span className="font-medium">
+                                                        {ch.type === 'QTY_CHANGED'
+                                                            ? `${ch.oldQty} → ${ch.newQty}`
+                                                            : ch.type === 'RATE_CHANGED'
+                                                            ? `₹${ch.oldRate} → ₹${ch.newRate}`
+                                                            : ch.rate !== undefined
+                                                            ? `₹${fmtIn(ch.rate)}`
+                                                            : ''}
+                                                    </span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* Before / After Diff Card */}
+                            {(parsed.structured?.before || parsed.structured?.after) && (
+                                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+                                    <div className="font-bold uppercase tracking-wider text-slate-700">Before vs After</div>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                        {parsed.structured.before && (
+                                            <div className="p-3 bg-white rounded-lg border border-slate-200 space-y-1">
+                                                <div className="font-semibold text-gray-500 uppercase text-[11px]">Before</div>
+                                                {Object.entries(parsed.structured.before).map(([k, v]) => (
+                                                    <div key={k} className="flex justify-between gap-2">
+                                                        <span className="text-gray-500">{formatMetricLabel(k)}</span>
+                                                        <span className="font-medium text-gray-800">{formatMetricValue(k, v)}</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                        {parsed.structured.after && (
+                                            <div className="p-3 bg-white rounded-lg border border-slate-200 space-y-1">
+                                                <div className="font-semibold text-emerald-700 uppercase text-[11px]">After</div>
+                                                {Object.entries(parsed.structured.after).map(([k, v]) => (
+                                                    <div key={k} className="flex justify-between gap-2">
+                                                        <span className="text-gray-500">{formatMetricLabel(k)}</span>
+                                                        <span className="font-medium text-gray-900">{formatMetricValue(k, v)}</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Metrics & Structured Metadata */}
+                            {(parsed.structured?.entity || metricsEntries.length > 0 || metaEntries.length > 0) && (
+                                <div className="p-4 rounded-xl bg-white border border-gray-200 space-y-3 text-xs">
+                                    <div className="font-bold uppercase tracking-wider text-gray-600 flex items-center gap-1.5">
+                                        <CheckCircle2 className="w-4 h-4 text-slate-600" /> Event Attributes & Counts
+                                    </div>
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                        {parsed.structured?.entity?.label && (
+                                            <div className="p-2.5 rounded-lg bg-gray-50 border border-gray-100">
+                                                <div className="text-gray-500">{parsed.structured.entity.kind || 'Target'}</div>
+                                                <div className="font-semibold text-gray-900 mt-0.5 truncate">
+                                                    {parsed.structured.entity.label}
+                                                </div>
+                                            </div>
+                                        )}
+                                        {metricsEntries.map(([k, v]) => (
+                                            <div key={k} className="p-2.5 rounded-lg bg-gray-50 border border-gray-100">
+                                                <div className="text-gray-500">{formatMetricLabel(k)}</div>
+                                                <div className="font-semibold text-gray-900 mt-0.5 break-all">
+                                                    {formatMetricValue(k, v)}
+                                                </div>
+                                            </div>
+                                        ))}
+                                        {metaEntries.map(([k, v]) => (
+                                            <div key={`meta-${k}`} className="p-2.5 rounded-lg bg-gray-50 border border-gray-100">
+                                                <div className="text-gray-500">{formatMetricLabel(k)}</div>
+                                                <div className="font-semibold text-gray-900 mt-0.5 break-all">
+                                                    {formatMetricValue(k, v)}
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Raw JSON Toggle */}
+                            <div className="pt-1">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowRawJson((prev) => !prev)}
+                                    className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-500 hover:text-gray-800"
+                                >
+                                    <Code className="w-3.5 h-3.5" />
+                                    {showRawJson ? 'Hide Raw Payload' : 'Show Raw Payload'}
+                                </button>
+                                {showRawJson && (
+                                    <pre className="mt-2 p-3 rounded-xl bg-slate-900 text-slate-100 text-xs overflow-x-auto max-h-64 font-mono">
+                                        {parsed.rawJson ? JSON.stringify(parsed.rawJson, null, 2) : raw.details || '(empty)'}
+                                    </pre>
+                                )}
                             </div>
 
-                            {/* Key Highlights */}
-                            {(parsed.invoiceNo || parsed.amount || parsed.percentage || parsed.reason || parsed.targetUser) && (
-                                <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-2">
-                                    <span className="font-bold text-gray-700 text-[11px] uppercase tracking-wider">
-                                        Key Event Details
-                                    </span>
-                                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
-                                        {parsed.invoiceNo && (
-                                            <div className="p-2 bg-white rounded-lg border border-gray-200">
-                                                <span className="text-[10px] text-gray-400 block font-medium">Bill Number</span>
-                                                <span className="font-bold text-indigo-600 text-xs">#{parsed.invoiceNo}</span>
-                                            </div>
-                                        )}
-                                        {parsed.amount && (
-                                            <div className="p-2 bg-white rounded-lg border border-gray-200">
-                                                <span className="text-[10px] text-gray-400 block font-medium">Amount</span>
-                                                <span className="font-bold text-emerald-600 text-xs">₹{parsed.amount}</span>
-                                            </div>
-                                        )}
-                                        {parsed.percentage && (
-                                            <div className="p-2 bg-white rounded-lg border border-gray-200">
-                                                <span className="text-[10px] text-gray-400 block font-medium">Discount Percent</span>
-                                                <span className="font-bold text-amber-600 text-xs">{parsed.percentage}</span>
-                                            </div>
-                                        )}
-                                        {parsed.targetUser && (
-                                            <div className="p-2 bg-white rounded-lg border border-gray-200">
-                                                <span className="text-[10px] text-gray-400 block font-medium">Target User</span>
-                                                <span className="font-bold text-gray-800 text-xs">{parsed.targetUser}</span>
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    {parsed.reason && (
-                                        <div className="p-2.5 bg-white rounded-lg border border-gray-200 mt-2">
-                                            <span className="text-[10px] text-gray-400 block font-medium">Stated Reason:</span>
-                                            <span className="font-semibold text-gray-800 text-xs">{parsed.reason}</span>
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-
-                            {/* Optional Raw JSON Inspector */}
-                            {parsed.rawJson && (
-                                <details className="group border border-gray-200 dark:border-dark-border rounded-xl p-3 bg-gray-50/50 dark:bg-dark-card/50">
-                                    <summary className="cursor-pointer text-xs font-semibold text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 select-none flex items-center justify-between">
-                                        <span>Raw Event Payload (JSON)</span>
-                                        <span className="text-[10px] text-gray-400 group-open:hidden">Click to expand</span>
-                                    </summary>
-                                    <pre className="mt-2.5 p-3 bg-gray-900 text-emerald-400 rounded-lg font-mono text-[11px] overflow-x-auto whitespace-pre-wrap max-h-52 leading-relaxed">
-                                        {JSON.stringify(parsed.rawJson, null, 2)}
-                                    </pre>
-                                </details>
-                            )}
-
-                            <div className="p-2.5 rounded-lg bg-gray-50 border border-gray-100 flex items-center justify-between text-[11px] text-gray-400 font-mono">
-                                <span>Event ID: {selectedLog.id}</span>
-                                <span>Category: {getActionCategory(selectedLog.action)}</span>
+                            <div className="flex items-center justify-between pt-2 border-t border-gray-100 text-xs text-gray-400">
+                                <span>Audit entries are immutable and synced to the cloud console.</span>
+                                <Button variant="secondary" size="sm" onClick={() => setSelectedLog(null)}>
+                                    Close
+                                </Button>
                             </div>
                         </div>
                     );

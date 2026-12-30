@@ -126,6 +126,7 @@ export function initBrowserBridge() {
             listPrinters: async () => ({ success: false, error: 'Printer discovery requires the desktop app.' }),
             receipt: async () => ({ success: false, error: 'Hardware printing not available in web browser' }),
             label: (data: any) => callIpc('print:label', data),
+            cancelLabelJobs: (data?: { deviceName?: string }) => callIpc('print:cancelLabelJobs', data || {}),
             testReceipt: async () => ({ success: false }),
             testLabel: (data: any) => callIpc('print:testLabel', data),
             testConnection: async () => ({ success: false }),

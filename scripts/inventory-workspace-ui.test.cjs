@@ -82,6 +82,7 @@ function fixture({ user = owner, scope = 'TRACKED', available = true, callbacks 
             if (name === 'react') return { __esModule: true, default: react, ...react };
             if (name === 'lucide-react') return new Proxy({}, { get: (_, key) => `Icon:${String(key)}` });
             if (name.endsWith('/authStore')) return { useAuthStore };
+            if (name.endsWith('/pageState')) return { usePersistedState: (_p, _k, init) => react.useState(init), useRestoreScroll: () => {}, useDidMountEffect: (fn, deps) => react.useEffect(fn, deps) };
             if (name.endsWith('/inventory-workspace.service')) return service.exports;
             const component = ['Button', 'Input', 'QuickStockCount'].find(key => name.endsWith(`/${key}`));
             if (component) return { [component]: component };

@@ -437,7 +437,11 @@ interface LabelData {
 }
 
 export const printService = {
-  async printReceipt(data: ReceiptData, testConfig?: Partial<ReceiptPrinterConfig> & { receiptPrinter?: string }) {
+  async printReceipt(
+    data: ReceiptData,
+    testConfig?: Partial<ReceiptPrinterConfig> & { receiptPrinter?: string },
+    auditMeta?: { mode?: 'CHECKOUT' | 'REPRINT' | 'TEST'; source?: string }
+  ) {
     try {
       // 1. Fetch Layout JSON using settings API
       const layoutResult = await window.electronAPI.settings.get({ key: 'RECEIPT_LAYOUT' });
@@ -500,7 +504,18 @@ export const printService = {
 
       const result = await window.electronAPI.print.receipt({
         html: finalHtml,
-        options: { deviceName: receiptPrinterName, pageSize: printerConfig.pageSize }
+        options: { deviceName: receiptPrinterName, pageSize: printerConfig.pageSize },
+        auditMeta: auditMeta
+          ? {
+              mode: auditMeta.mode || (testConfig ? 'TEST' : 'CHECKOUT'),
+              source: auditMeta.source,
+              billNo: String(data.billNo || ''),
+              grandTotal: Number(data.grandTotal || 0),
+              customerName: data.customerName,
+            }
+          : testConfig
+          ? { mode: 'TEST', source: 'Settings', billNo: String(data.billNo || '') }
+          : undefined,
       });
 
       if (!result?.success) {
@@ -593,11 +608,36 @@ export const printService = {
         }
       }
 
-      let html = `
+      const safeCopies = Math.max(1, Math.round(Number(copies) || 1));
+      const pagesHtml = Array.from({ length: safeCopies }, (_, idx) =>
+        `<div class="label-page${idx < safeCopies - 1 ? ' has-break' : ''}">${htmlContent}</div>`
+      ).join('');
+      const html = `
+                <!DOCTYPE html>
                 <html>
-                <body style="font-family: Arial, sans-serif; width: 50mm; height: 25mm; margin: 0; padding: 1mm; box-sizing: border-box; overflow: hidden;">
-                    ${htmlContent}
-                </body>
+                <head>
+                <style>
+                    @media print {
+                        @page { size: 50mm 25mm; margin: 0mm; }
+                        html, body { margin: 0; padding: 0; }
+                    }
+                    html, body { width: 50mm; margin: 0; padding: 0; background: #fff; font-family: Arial, sans-serif; }
+                    .label-page {
+                        width: 50mm;
+                        height: 24.75mm;
+                        padding: 1mm;
+                        box-sizing: border-box;
+                        overflow: hidden;
+                        page-break-inside: avoid;
+                        break-inside: avoid;
+                    }
+                    .label-page.has-break {
+                        page-break-after: always;
+                        break-after: page;
+                    }
+                </style>
+                </head>
+                <body>${pagesHtml}</body>
                 </html>`;
       let labelPrinterName: string | undefined;
       if (printerConfigResult?.data) {
@@ -607,15 +647,33 @@ export const printService = {
         }
       }
 
-      for (let i = 0; i < copies; i++) {
-        const labelResult = await window.electronAPI.print.label({
-          html,
-          options: { deviceName: labelPrinterName }
-        });
-        if (!labelResult?.success) {
-          throw new Error(labelResult?.error || 'Label print failed');
-        }
-        if (copies > 1) await new Promise(r => setTimeout(r, 500));
+      const labelPrintJobId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `lbl-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+      const labelResult = await window.electronAPI.print.label({
+        html,
+        barcode: data.barcode || data.productCode,
+        options: {
+          deviceName: labelPrinterName,
+          pageWidthMm: 50,
+          pageHeightMm: 25,
+          pageCount: safeCopies,
+        },
+        auditMeta: {
+          printJobId: labelPrintJobId,
+          labelsInBatch: safeCopies,
+          requestedTotal: safeCopies,
+          rowIndex: 0,
+          rowCount: 1,
+          productName: data.productName,
+          barcode: data.barcode || data.productCode,
+          source: 'Direct Label Print',
+        },
+      });
+      if (!labelResult?.success) {
+        throw new Error(labelResult?.error || 'Label print failed');
       }
     } catch (error) {
       console.error('Print label error:', error);
@@ -671,7 +729,14 @@ export const printService = {
 
       const result = await window.electronAPI.print.receipt({
         html: finalHtml,
-        options: { deviceName: receiptPrinterName, pageSize: printerConfig.pageSize }
+        options: { deviceName: receiptPrinterName, pageSize: printerConfig.pageSize },
+        auditMeta: {
+          mode: 'CREDIT_NOTE',
+          code: cn.code,
+          amount: cn.remainingAmount,
+          customerName: cn.customerName,
+          source: 'Store Credit Slip',
+        },
       });
 
       if (!result?.success) {

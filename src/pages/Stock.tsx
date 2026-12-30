@@ -6,6 +6,7 @@ import { RackAuditView } from '../components/stock/RackAuditView';
 import { MovementHistoryModal } from '../components/stock/MovementHistoryModal';
 import { TrackedStockAdjustmentModal } from '../components/stock/TrackedStockAdjustmentModal';
 import type { InventoryVariant } from '../types/inventoryWorkspace';
+import { usePersistedState } from '../lib/pageState';
 
 export const Stock: React.FC = () => {
     const { user } = useAuthStore();
@@ -15,7 +16,7 @@ export const Stock: React.FC = () => {
 };
 
 const StockWorkspace: React.FC = () => {
-    const [tab, setTab] = useState<'INVENTORY' | 'MANUAL' | 'EXCEL'>('INVENTORY');
+    const [tab, setTab] = usePersistedState<'INVENTORY' | 'MANUAL' | 'EXCEL'>('stock', 'tab', 'INVENTORY');
     const [revision, setRevision] = useState(0);
     const [navigationBlocked, setNavigationBlocked] = useState(false);
     const [historyId, setHistoryId] = useState<string | null>(null);

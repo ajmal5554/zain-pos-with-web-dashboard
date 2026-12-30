@@ -34,6 +34,7 @@ import { MessagingSettings } from '../components/settings/MessagingSettings';
 import { db } from '../lib/db';
 import { useAuthStore } from '../store/authStore';
 import { getStoredPaymentMethods, saveStoredPaymentMethods, PaymentMethodsConfig } from '../lib/paymentMethods';
+import { usePersistedState, useRestoreScroll } from '../lib/pageState';
 import packageInfo from '../../package.json';
 
 type SettingsTab = 'general' | 'sync' | 'print' | 'messaging' | 'data' | 'version';
@@ -41,9 +42,12 @@ type SettingsTab = 'general' | 'sync' | 'print' | 'messaging' | 'data' | 'versio
 export const Settings: React.FC = () => {
     const { user } = useAuthStore();
     const location = useLocation();
-    const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
-        new URLSearchParams(location.search).get('tab') === 'sync' ? 'sync' : 'general'
-    );
+    const hasSyncTabOverride = new URLSearchParams(location.search).get('tab') === 'sync';
+    const [activeTab, setActiveTab] = usePersistedState<SettingsTab>('settings', 'activeTab', 'general', {
+        hasOverride: hasSyncTabOverride,
+        overrideValue: 'sync',
+    });
+    useRestoreScroll(true);
     useEffect(() => {
         if (new URLSearchParams(location.search).get('tab') === 'sync') setActiveTab('sync');
     }, [location.search]);
@@ -110,6 +114,7 @@ export const Settings: React.FC = () => {
     // Bulk sync state
     const [bulkSyncing, setBulkSyncing] = useState(false);
     const [bulkCancelling, setBulkCancelling] = useState(false);
+    const [bulkSyncOutcome, setBulkSyncOutcome] = useState<'idle' | 'completed' | 'cancelled' | 'error'>('idle');
     const [bulkSyncProgress, setBulkSyncProgress] = useState({ total: 0, synced: 0, percentage: 0, message: '' });
     const [showBulkSyncConfirm, setShowBulkSyncConfirm] = useState(false);
     const [showRestoreConfirm, setShowRestoreConfirm] = useState(false);
@@ -118,21 +123,65 @@ export const Settings: React.FC = () => {
     useEffect(() => {
         loadSettings();
         let active = true;
-        window.electronAPI?.db?.getBulkSyncStatus?.().then((status: any) => {
-            if (!active || !status?.running) return;
-            setBulkSyncing(true);
-            setBulkSyncProgress({
-                total: status.total || 0,
-                synced: status.synced || 0,
-                percentage: status.percentage || 0,
-                message: status.message || 'Resuming bulk sync...'
-            });
-        }).catch(() => undefined);
+
+        const applyBulkStatus = (status: any) => {
+            if (!active || !status) return;
+            if (status.running) {
+                setBulkSyncing(true);
+                setBulkSyncOutcome('idle');
+                setBulkSyncProgress({
+                    total: status.total || 0,
+                    synced: status.synced || 0,
+                    percentage: status.percentage || 0,
+                    message: status.message || 'Resuming bulk sync...'
+                });
+                return;
+            }
+            setBulkSyncing(false);
+            setBulkCancelling(false);
+            if (status.error) {
+                setBulkSyncOutcome('error');
+                setBulkSyncProgress({
+                    total: status.total || 0,
+                    synced: status.synced || 0,
+                    percentage: status.percentage || 0,
+                    message: status.error
+                });
+            } else if (status.cancelled) {
+                setBulkSyncOutcome('cancelled');
+                setBulkSyncProgress({
+                    total: status.total || 0,
+                    synced: status.synced || 0,
+                    percentage: status.percentage || 0,
+                    message: status.message || 'Bulk sync paused.'
+                });
+            } else if (status.completed) {
+                setBulkSyncOutcome('completed');
+                setBulkSyncProgress({
+                    total: status.total || 0,
+                    synced: status.synced || 0,
+                    percentage: status.percentage ?? 100,
+                    message: status.message || 'Bulk sync complete!'
+                });
+            }
+        };
+
+        window.electronAPI?.db?.getBulkSyncStatus?.().then(applyBulkStatus).catch(() => undefined);
 
         const unsubscribe = window.electronAPI?.db?.onBulkSyncProgress?.((progress: any) => {
-            if (!active) return;
-            setBulkSyncing(true);
-            setBulkSyncProgress(progress);
+            if (!active || !progress) return;
+            if (progress.running === false) {
+                applyBulkStatus(progress);
+            } else {
+                setBulkSyncing(true);
+                setBulkSyncOutcome('idle');
+                setBulkSyncProgress({
+                    total: progress.total || 0,
+                    synced: progress.synced || 0,
+                    percentage: progress.percentage || 0,
+                    message: progress.message || ''
+                });
+            }
         });
 
         return () => {
@@ -152,8 +201,24 @@ export const Settings: React.FC = () => {
                     setBulkSyncing(false);
                     setBulkCancelling(false);
                     if (status.error) {
+                        setBulkSyncOutcome('error');
+                        setBulkSyncProgress({
+                            total: status.total || 0,
+                            synced: status.synced || 0,
+                            percentage: status.percentage || 0,
+                            message: status.error
+                        });
                         showToast('Bulk sync stopped: ' + status.error, 'error');
+                    } else if (status.cancelled) {
+                        setBulkSyncOutcome('cancelled');
+                        setBulkSyncProgress({
+                            total: status.total || 0,
+                            synced: status.synced || 0,
+                            percentage: status.percentage || 0,
+                            message: status.message || 'Bulk sync paused.'
+                        });
                     } else if (status.message) {
+                        setBulkSyncOutcome('completed');
                         setBulkSyncProgress({
                             total: status.total || 0,
                             synced: status.synced || 0,
@@ -305,7 +370,7 @@ export const Settings: React.FC = () => {
                 customerName: 'TEST RECEIPT — NOT A SALE', items: [{ name: 'Test item', quantity: 1, mrp: 100, rate: 100, total: 100 }],
                 subtotal: 100, discount: 0, cgst: 2.38, sgst: 2.38, grandTotal: 100,
                 paymentMethod: 'CASH', paidAmount: 100, changeAmount: 0, userName: user?.name || 'Test'
-            }, printerSettings);
+            }, printerSettings, { mode: 'TEST', source: 'Settings → Printing' });
             showToast('Test job accepted by Windows. Please check the printed receipt.', 'success');
             setReceiptTestStatus('Windows accepted the test job. This does not confirm physical printing. Check the receipt and Windows queue.');
         } catch (error) {
@@ -354,7 +419,7 @@ export const Settings: React.FC = () => {
             });
 
             if (result?.success) {
-                showToast(`Windows lists ${printerSettings.receiptPrinter}. Use Test Receipt to check physical output.`, 'success');
+                showToast(`Receipt printer ready: ${printerSettings.receiptPrinter} (${result.data?.status || 'Ready'}).`, 'success');
             } else {
                 throw new Error(result?.error || 'Cannot connect to printer');
             }
@@ -371,7 +436,7 @@ export const Settings: React.FC = () => {
             });
 
             if (result?.success) {
-                showToast(`Label printer connected: ${printerSettings.labelPrinter}`, 'success');
+                showToast(`Label printer ready: ${printerSettings.labelPrinter} (${result.data?.status || 'Ready'}).`, 'success');
             } else {
                 throw new Error(result?.error || 'Cannot connect to printer');
             }
@@ -458,11 +523,10 @@ export const Settings: React.FC = () => {
         try {
             setBulkSyncing(true);
             setBulkCancelling(false);
+            setBulkSyncOutcome('idle');
             setBulkSyncProgress({ total: 0, synced: 0, percentage: 0, message: 'Starting bulk sync...' });
 
-            const res: any = await window.electronAPI.db.bulkSyncAll((progress: any) => {
-                setBulkSyncProgress(progress);
-            });
+            const res: any = await window.electronAPI.db.bulkSyncAll();
 
             if (res?.alreadyRunning) {
                 const status = await window.electronAPI.db.getBulkSyncStatus?.();
@@ -479,23 +543,28 @@ export const Settings: React.FC = () => {
 
             if (res?.success) {
                 showToast(res.message || 'Bulk sync completed successfully!', 'success');
-                setBulkSyncProgress({ total: 0, synced: 0, percentage: 100, message: 'Complete!' });
+                setBulkSyncOutcome('completed');
+                setBulkSyncProgress(prev => ({ ...prev, percentage: 100, message: res.message || 'Complete!' }));
             } else if (res?.cancelled) {
                 showToast(res.error || 'Bulk sync paused. Click Start Initial Sync anytime to resume.', 'warning');
+                setBulkSyncOutcome('cancelled');
+                setBulkSyncProgress(prev => ({ ...prev, message: res.error || 'Paused.' }));
             } else {
-                showToast('Bulk sync failed: ' + (res?.error || 'Unknown error'), 'error');
+                const errMsg = res?.error || 'Unknown error';
+                showToast('Bulk sync failed: ' + errMsg, 'error');
+                setBulkSyncOutcome('error');
+                setBulkSyncProgress(prev => ({ ...prev, message: errMsg }));
             }
         } catch (error: any) {
             console.error('Bulk sync error:', error);
             showToast('Bulk sync failed: ' + error.message, 'error');
+            setBulkSyncOutcome('error');
+            setBulkSyncProgress(prev => ({ ...prev, message: error.message }));
         } finally {
             setBulkCancelling(false);
             const liveStatus = await window.electronAPI.db.getBulkSyncStatus?.().catch(() => null);
             if (!liveStatus?.running) {
                 setBulkSyncing(false);
-                setTimeout(() => {
-                    setBulkSyncProgress({ total: 0, synced: 0, percentage: 0, message: '' });
-                }, 3000);
             }
         }
     };
@@ -876,22 +945,65 @@ export const Settings: React.FC = () => {
                                                 )}
                                             </div>
 
-                                            {bulkSyncing && (
-                                                <div className="mt-3 space-y-2">
-                                                    <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2.5 overflow-hidden">
-                                                        <div
-                                                            className="bg-blue-600 h-2.5 rounded-full transition-all duration-300"
-                                                            style={{ width: `${bulkSyncProgress.percentage}%` }}
-                                                        />
-                                                    </div>
-                                                    <p className="text-xs text-gray-600 dark:text-gray-400">
-                                                        {bulkSyncProgress.message}
-                                                    </p>
-                                                    {bulkSyncProgress.total > 0 && (
-                                                        <p className="text-xs text-gray-500">
-                                                            {bulkSyncProgress.synced.toLocaleString()} / {bulkSyncProgress.total.toLocaleString()} records
-                                                        </p>
+                                            {(bulkSyncing || bulkSyncOutcome !== 'idle') && (
+                                                <div className={`mt-3 space-y-2 rounded-xl border p-3 ${
+                                                    bulkSyncOutcome === 'error'
+                                                        ? 'border-red-200 bg-red-50/70 dark:border-red-900/50 dark:bg-red-950/20'
+                                                        : bulkSyncOutcome === 'cancelled'
+                                                            ? 'border-amber-200 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/20'
+                                                            : bulkSyncOutcome === 'completed'
+                                                                ? 'border-emerald-200 bg-emerald-50/70 dark:border-emerald-900/50 dark:bg-emerald-950/20'
+                                                                : 'border-blue-100 bg-white/70 dark:border-blue-900/40 dark:bg-gray-900/30'
+                                                }`}>
+                                                    {(bulkSyncing || bulkSyncProgress.total > 0) && (
+                                                        <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2.5 overflow-hidden">
+                                                            <div
+                                                                className={`h-2.5 rounded-full transition-all duration-300 ${
+                                                                    bulkSyncOutcome === 'error'
+                                                                        ? 'bg-red-500'
+                                                                        : bulkSyncOutcome === 'cancelled'
+                                                                            ? 'bg-amber-500'
+                                                                            : bulkSyncOutcome === 'completed'
+                                                                                ? 'bg-emerald-500'
+                                                                                : 'bg-blue-600'
+                                                                }`}
+                                                                style={{ width: `${bulkSyncProgress.percentage}%` }}
+                                                            />
+                                                        </div>
                                                     )}
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <div className="space-y-0.5 min-w-0">
+                                                            <p className={`text-xs font-medium ${
+                                                                bulkSyncOutcome === 'error'
+                                                                    ? 'text-red-700 dark:text-red-300'
+                                                                    : bulkSyncOutcome === 'cancelled'
+                                                                        ? 'text-amber-700 dark:text-amber-300'
+                                                                        : bulkSyncOutcome === 'completed'
+                                                                            ? 'text-emerald-700 dark:text-emerald-300'
+                                                                            : 'text-gray-600 dark:text-gray-300'
+                                                            }`}>
+                                                                {bulkSyncProgress.message}
+                                                            </p>
+                                                            {bulkSyncProgress.total > 0 && (
+                                                                <p className="text-xs text-gray-500 dark:text-gray-400">
+                                                                    {bulkSyncProgress.synced.toLocaleString()} / {bulkSyncProgress.total.toLocaleString()} records ({bulkSyncProgress.percentage}%)
+                                                                </p>
+                                                            )}
+                                                        </div>
+                                                        {!bulkSyncing && bulkSyncOutcome !== 'idle' && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setBulkSyncOutcome('idle');
+                                                                    setBulkSyncProgress({ total: 0, synced: 0, percentage: 0, message: '' });
+                                                                }}
+                                                                className="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 px-1.5 py-0.5 rounded"
+                                                                title="Dismiss status"
+                                                            >
+                                                                Dismiss
+                                                            </button>
+                                                        )}
+                                                    </div>
                                                 </div>
                                             )}
 

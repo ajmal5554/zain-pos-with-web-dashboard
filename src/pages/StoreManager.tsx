@@ -50,6 +50,7 @@ import type {
     StoreManagerReport,
 } from '../types/manager';
 import { DEFAULT_MANAGER_CONFIG } from '../types/manager';
+import { usePersistedState, useRestoreScroll } from '../lib/pageState';
 
 type ManagerTab = 'today' | 'restock' | 'stop' | 'health' | 'ideas';
 
@@ -72,9 +73,9 @@ export const StoreManager: React.FC = () => {
     );
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
-    const [activeTab, setActiveTab] = useState<ManagerTab>('today');
-    const [search, setSearch] = useState('');
-    const [stopFilter, setStopFilter] = useState<'ALL' | 'DEAD_STOCK' | 'BROKEN_SIZE_RUN' | 'HIGH_RETURNS' | 'SAFE_DISCOUNT'>('ALL');
+    const [activeTab, setActiveTab] = usePersistedState<ManagerTab>('store-manager', 'activeTab', 'today');
+    const [search, setSearch] = usePersistedState('store-manager', 'search', '');
+    const [stopFilter, setStopFilter] = usePersistedState<'ALL' | 'DEAD_STOCK' | 'BROKEN_SIZE_RUN' | 'HIGH_RETURNS' | 'SAFE_DISCOUNT'>('store-manager', 'stopFilter', 'ALL');
     const [selectedRestockIds, setSelectedRestockIds] = useState<Set<string>>(new Set());
 
     // Modals & action state
@@ -88,8 +89,9 @@ export const StoreManager: React.FC = () => {
     const [busyAction, setBusyAction] = useState(false);
 
     // Chat state
-    const [chatMessages, setChatMessages] = useState<ManagerChatMessage[]>([]);
+    const [chatMessages, setChatMessages] = usePersistedState<ManagerChatMessage[]>('store-manager', 'chatMessages', []);
     const [asking, setAsking] = useState(false);
+    useRestoreScroll(!loading && Boolean(report));
 
     const loadAll = async () => {
         if (!allowed) return;

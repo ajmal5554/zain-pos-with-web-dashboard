@@ -251,7 +251,7 @@ function AppRoutes() {
       <Route
         path="/activity"
         element={
-          <PrivateRoute>
+          <PrivateRoute routePath="/activity">
             <DashboardLayout>
               <ActivityPage />
             </DashboardLayout>

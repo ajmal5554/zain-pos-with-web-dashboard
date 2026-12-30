@@ -185,10 +185,15 @@ test('actual label IPC rejects missing sessions and denied sticker permissions b
         });
         const print = f.handlers.get('print:label');
         assert.equal((await print(f.event, { html: '<div>label</div>' })).success, false);
+        const cancelPrint = f.handlers.get('print:cancelLabelJobs');
+        assert.equal((await cancelPrint(f.event, {})).success, false);
         f.bind(cashier.id);
         const denied = await print(f.event, { html: '<div>label</div>', userId: admin.id });
         assert.equal(denied.success, false);
         assert.match(denied.error, /Sticker printing/);
+        const cancelDenied = await cancelPrint(f.event, { userId: admin.id });
+        assert.equal(cancelDenied.success, false);
+        assert.match(cancelDenied.error, /Sticker printing/);
         assert.equal(windows, 0);
     } finally { f.close(); }
 });

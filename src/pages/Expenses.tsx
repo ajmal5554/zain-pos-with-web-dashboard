@@ -17,6 +17,7 @@ import { Modal } from '../components/ui/Modal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { showToast } from '../components/ui/Toast';
 import { formatIndianInput, parseIndianNumber } from '../lib/format';
+import { usePersistedState, useRestoreScroll } from '../lib/pageState';
 
 // Inline SVGs for self-contained visual excellence
 const IconReceipt = ({ className = 'w-5 h-5' }: { className?: string }) => (
@@ -131,14 +132,14 @@ export const Expenses: React.FC = () => {
     const [confirm, setConfirm] = useState(false);
     const [busy, setBusy] = useState(false);
     const [exporting, setExporting] = useState(false);
-    const [filter, setFilter] = useState<ExpenseQuery>({
+    const [filter, setFilter] = usePersistedState<ExpenseQuery>('expenses', 'filter', () => ({
         from: today().slice(0, 7) + '-01',
         to: today(),
         search: '',
         status: 'ALL',
         paymentSource: 'ALL',
         page: 1,
-    });
+    }));
     const [data, setData] = useState<ExpenseList>({
         items: [],
         total: 0,
@@ -146,6 +147,7 @@ export const Expenses: React.FC = () => {
         totals: { expensePaise: 0, reviewPaise: 0, reviewCount: 0 },
     });
     const [loading, setLoading] = useState(false);
+    useRestoreScroll(!loading && data.items.length > 0);
     const [error, setError] = useState('');
     const version = useRef(0);
     const inFlight = useRef(false);
@@ -270,6 +272,11 @@ export const Expenses: React.FC = () => {
             link.download = `Zain_Expenses_${filter.from}_${filter.to}.csv`;
             link.click();
             setTimeout(() => URL.revokeObjectURL(url), 1000);
+            void window.electronAPI?.audit?.logExport?.({
+                source: 'Business Expenses',
+                recordCount: result.rowCount,
+                format: 'CSV',
+            }).catch(() => {});
             showToast(`${result.rowCount} expense entries exported.`, 'success');
         } catch (failure) {
             showToast((failure as Error).message, 'error');

@@ -148,7 +148,23 @@ function createDevBridgeHandler(options = {}) {
                 let responseData = { success: false, error: 'Unknown IPC channel' };
 
                 if (channel === 'auth:logout') {
-                    if (sessionToken) sessions.clear(sessionToken);
+                    if (sessionToken) {
+                        const logoutUserId = typeof sessions.resolve === 'function'
+                            ? sessions.resolve(sessionToken)
+                            : sessions.get?.(sessionToken);
+                        if (logoutUserId) {
+                            try {
+                                const ah = loadTypeScriptModule(path.resolve(__dirname, './audit.helper.ts'));
+                                await ah.writeAuditLog(prisma, {
+                                    action: 'USER_LOGOUT',
+                                    category: 'auth',
+                                    userId: logoutUserId,
+                                    summary: 'User logged out (dev bridge)',
+                                }).catch(() => {});
+                            } catch {}
+                        }
+                        sessions.clear(sessionToken);
+                    }
                     res.statusCode = 200;
                     res.end(JSON.stringify({ success: true }));
                     return;
@@ -163,7 +179,7 @@ function createDevBridgeHandler(options = {}) {
                     user.role !== 'ADMIN' && !user.permManageProducts) {
                     throw fail('Permission Denied: You do not have permission to manage products.', 403);
                 }
-                if ((channel === 'print:label' || channel === 'print:testLabel') &&
+                if ((channel === 'print:label' || channel === 'print:testLabel' || channel === 'print:cancelLabelJobs') &&
                     user.role !== 'ADMIN' && !user.permPrintSticker) {
                     throw fail('Permission Denied: You do not have permission to print labels.', 403);
                 }
@@ -227,11 +243,31 @@ function createDevBridgeHandler(options = {}) {
                         });
 
                         if (!loginUser) {
+                            try {
+                                const ah = loadTypeScriptModule(path.resolve(__dirname, './audit.helper.ts'));
+                                await ah.writeAuditLog(prisma, {
+                                    action: 'LOGIN_FAILED',
+                                    category: 'auth',
+                                    userId: null,
+                                    summary: `Failed login attempt for unknown username "${String(username || '').slice(0, 80)}"`,
+                                    metadata: { attemptedUsername: String(username || '').slice(0, 80), reason: 'Unknown username' },
+                                }).catch(() => {});
+                            } catch {}
                             responseData = { success: false, error: 'Invalid username or password' };
                             break;
                         }
 
                         if (!loginUser.isActive) {
+                            try {
+                                const ah = loadTypeScriptModule(path.resolve(__dirname, './audit.helper.ts'));
+                                await ah.writeAuditLog(prisma, {
+                                    action: 'LOGIN_FAILED',
+                                    category: 'auth',
+                                    userId: loginUser.id,
+                                    summary: `Blocked login attempt for disabled user "${loginUser.username}"`,
+                                    metadata: { attemptedUsername: loginUser.username, reason: 'Account disabled' },
+                                }).catch(() => {});
+                            } catch {}
                             responseData = { success: false, error: 'User account is disabled' };
                             break;
                         }
@@ -245,9 +281,30 @@ function createDevBridgeHandler(options = {}) {
                         }
 
                         if (!valid) {
+                            try {
+                                const ah = loadTypeScriptModule(path.resolve(__dirname, './audit.helper.ts'));
+                                await ah.writeAuditLog(prisma, {
+                                    action: 'LOGIN_FAILED',
+                                    category: 'auth',
+                                    userId: loginUser.id,
+                                    summary: `Failed login attempt (wrong password) for user "${loginUser.username}"`,
+                                    metadata: { attemptedUsername: loginUser.username, reason: 'Invalid password' },
+                                }).catch(() => {});
+                            } catch {}
                             responseData = { success: false, error: 'Invalid username or password' };
                             break;
                         }
+
+                        try {
+                            const ah = loadTypeScriptModule(path.resolve(__dirname, './audit.helper.ts'));
+                            await ah.writeAuditLog(prisma, {
+                                action: 'USER_LOGIN',
+                                category: 'auth',
+                                userId: loginUser.id,
+                                summary: `User "${loginUser.username}" logged in`,
+                                metadata: { username: loginUser.username, role: loginUser.role },
+                            }).catch(() => {});
+                        } catch {}
 
                         const { password: _p, ...safeUser } = loginUser;
                         const token = randomBytes(32).toString('hex');
@@ -352,6 +409,7 @@ function createDevBridgeHandler(options = {}) {
 
                     case 'print:label':
                     case 'print:testLabel':
+                    case 'print:cancelLabelJobs':
                         responseData = { success: false, error: 'Hardware printing not available in web browser' };
                         break;
 
@@ -428,6 +486,18 @@ function createDevBridgeHandler(options = {}) {
                             update: { value },
                             create: { key, value },
                         });
+                        try {
+                            const ah = loadTypeScriptModule(path.resolve(__dirname, './audit.helper.ts'));
+                            const sanitized = ah.sanitizeSettingValueForAudit(key, value);
+                            await ah.writeAuditLog(prisma, {
+                                action: 'SETTING_UPDATE',
+                                category: 'system',
+                                userId: user.id,
+                                summary: `Setting "${key}" ${sanitized.summarySuffix}`,
+                                entity: { kind: 'Setting', id: key, label: key },
+                                metadata: { key, isSensitive: sanitized.isSensitive, ...(sanitized.preview ? { preview: sanitized.preview } : {}), detail: sanitized.summarySuffix },
+                            }).catch(() => {});
+                        } catch {}
                         responseData = { success: true };
                         break;
                     }
@@ -438,16 +508,30 @@ function createDevBridgeHandler(options = {}) {
                             'user', 'product', 'productVariant', 'category', 'customer',
                             'sale', 'saleItem', 'auditLog', 'inventoryMovement', 'setting',
                         ];
-                        const allowedMethods = [
+                        const allowedReadMethods = [
                             'findUnique', 'findFirst', 'findMany', 'count', 'aggregate', 'groupBy',
                         ];
+                        const allowedMutationMethods = ['create', 'update', 'updateMany', 'delete', 'upsert'];
                         if (!allowedModels.includes(model)) {
                             responseData = { success: false, error: `Model '${model}' not permitted` };
                             break;
                         }
-                        if (!allowedMethods.includes(method)) {
-                            responseData = { success: false, error: `Method '${method}' not permitted in read bridge` };
+                        const isMutation = allowedMutationMethods.includes(method);
+                        if (!allowedReadMethods.includes(method) && !isMutation) {
+                            responseData = { success: false, error: `Method '${method}' not permitted` };
                             break;
+                        }
+                        if (isMutation) {
+                            const canMutateModel =
+                                (model === 'customer') ||
+                                (model === 'category' && (user.role === 'ADMIN' || user.permManageProducts)) ||
+                                (['product', 'productVariant'].includes(model) && (user.role === 'ADMIN' || user.permDeleteProduct) &&
+                                    ['update', 'updateMany'].includes(method) &&
+                                    Object.keys(queryArgs?.data || {}).length === 1 && queryArgs?.data?.isActive === false);
+                            if (!canMutateModel) {
+                                responseData = { success: false, error: `Mutation '${model}.${method}' is not permitted in read bridge` };
+                                break;
+                            }
                         }
                         if (user.role !== 'ADMIN' && !user.permViewCostPrice && containsSensitiveQueryField(queryArgs, 'costPrice')) {
                             throw fail('Permission Denied: Cost price queries are not permitted.', 403);
@@ -456,7 +540,51 @@ function createDevBridgeHandler(options = {}) {
                             (!['findUnique', 'findFirst'].includes(method) || queryArgs?.where?.id !== user.id)) {
                             throw fail('Permission Denied: User access is not permitted.', 403);
                         }
+                        let prevCustomer = null;
+                        if (model === 'customer' && ['update', 'upsert', 'delete'].includes(method) && queryArgs?.where) {
+                            prevCustomer = await prisma.customer.findUnique({ where: queryArgs.where }).catch(() => null);
+                        }
                         const resData = await prisma[model][method](queryArgs);
+                        if (isMutation && resData) {
+                            try {
+                                const ah = loadTypeScriptModule(path.resolve(__dirname, './audit.helper.ts'));
+                                if (model === 'customer') {
+                                    if (method === 'create' || (method === 'upsert' && !prevCustomer)) {
+                                        await ah.writeAuditLog(prisma, {
+                                            action: 'CUSTOMER_CREATE',
+                                            userId: user.id,
+                                            summary: `New customer registered: "${resData.name}" (${resData.phone || 'No phone'})`,
+                                            entity: { kind: 'Customer', id: resData.id, label: resData.name, code: resData.phone || undefined },
+                                        }).catch(() => {});
+                                    } else if (method === 'update' || (method === 'upsert' && prevCustomer)) {
+                                        await ah.writeAuditLog(prisma, {
+                                            action: 'CUSTOMER_UPDATE',
+                                            userId: user.id,
+                                            summary: `Customer profile updated: "${prevCustomer?.name || resData.name}" → "${resData.name}"`,
+                                            entity: { kind: 'Customer', id: resData.id, label: resData.name, code: resData.phone || undefined },
+                                        }).catch(() => {});
+                                    } else if (method === 'delete') {
+                                        await ah.writeAuditLog(prisma, {
+                                            action: 'CUSTOMER_DELETE',
+                                            userId: user.id,
+                                            summary: `Customer profile deleted: "${prevCustomer?.name || resData.name || 'Customer'}"`,
+                                        }).catch(() => {});
+                                    }
+                                } else if (['product', 'productVariant'].includes(model)) {
+                                    await ah.writeAuditLog(prisma, {
+                                        action: 'PRODUCT_DELETE',
+                                        userId: user.id,
+                                        summary: `Deactivated ${model}`,
+                                    }).catch(() => {});
+                                } else if (model === 'category') {
+                                    await ah.writeAuditLog(prisma, {
+                                        action: method === 'create' ? 'CATEGORY_CREATE' : method === 'delete' ? 'CATEGORY_DELETE' : 'CATEGORY_UPDATE',
+                                        userId: user.id,
+                                        summary: `${method === 'create' ? 'Created' : method === 'delete' ? 'Deleted' : 'Renamed'} category "${resData.name || queryArgs?.data?.name || 'Category'}"`,
+                                    }).catch(() => {});
+                                }
+                            } catch {}
+                        }
                         responseData = { success: true, data: resData };
                         break;
                     }
@@ -683,6 +811,25 @@ function createDevBridgeHandler(options = {}) {
 
                     case 'customer:updateWhatsAppStatus': {
                         await getMessagingService().updateCustomerWhatsAppStatus(prisma, args?.phone, args?.hasWhatsApp);
+                        responseData = { success: true };
+                        break;
+                    }
+
+                    case 'audit:logExport': {
+                        try {
+                            const ah = loadTypeScriptModule(path.resolve(__dirname, './audit.helper.ts'));
+                            const src = String(args?.source || 'POS').slice(0, 80);
+                            const fmt = String(args?.format || 'CSV').slice(0, 20);
+                            await ah.writeAuditLog(prisma, {
+                                action: 'REPORT_GENERATED',
+                                type: 'REPORT_EXPORT',
+                                category: 'system',
+                                userId: user.id,
+                                source: src,
+                                summary: `Exported ${fmt} report from ${src}${typeof args?.recordCount === 'number' ? ` (${args.recordCount} rows)` : ''}`,
+                                metrics: { format: fmt, ...(typeof args?.recordCount === 'number' ? { recordCount: args.recordCount } : {}) },
+                            }).catch(() => {});
+                        } catch {}
                         responseData = { success: true };
                         break;
                     }

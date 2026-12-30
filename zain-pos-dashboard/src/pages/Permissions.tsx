@@ -38,7 +38,7 @@ const permissionColumns: Array<{ key: keyof AdminUser; label: string }> = [
     { key: 'permViewCostPrice', label: 'Cost' },
     { key: 'permViewInsights', label: 'Forecast' },
     { key: 'permEditSettings', label: 'Config' },
-    { key: 'permDeleteAudit', label: 'Del Logs' },
+    { key: 'permDeleteAudit', label: 'Activity Log' },
     { key: 'permManageUsers', label: 'Users' }
 ];
 

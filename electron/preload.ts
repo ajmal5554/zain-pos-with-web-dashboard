@@ -19,18 +19,21 @@ const api = {
         syncNow: () => ipcRenderer.invoke('cloud:syncNow'),
         configureSync: (config: { intervalMinutes: number }) => ipcRenderer.invoke('cloud:configure', config),
         bulkSyncAll: (progressCallback?: (progress: any) => void) => {
-            ipcRenderer.removeAllListeners('cloud:bulkSyncProgress');
-            if (progressCallback) {
-                ipcRenderer.on('cloud:bulkSyncProgress', (_event, progress) => {
-                    progressCallback(progress);
-                });
+            if (!progressCallback) {
+                return ipcRenderer.invoke('cloud:bulkSyncAll');
             }
-            return ipcRenderer.invoke('cloud:bulkSyncAll');
+            const listener = (_event: Electron.IpcRendererEvent, progress: any) => {
+                progressCallback(progress);
+            };
+            ipcRenderer.on('cloud:bulkSyncProgress', listener);
+            return ipcRenderer.invoke('cloud:bulkSyncAll').finally(() => {
+                ipcRenderer.removeListener('cloud:bulkSyncProgress', listener);
+            });
         },
         getBulkSyncStatus: () => ipcRenderer.invoke('cloud:getBulkSyncStatus'),
         cancelBulkSync: () => ipcRenderer.invoke('cloud:cancelBulkSync'),
         onBulkSyncProgress: (callback: (progress: any) => void) => {
-            const listener = (_event: any, progress: any) => callback(progress);
+            const listener = (_event: Electron.IpcRendererEvent, progress: any) => callback(progress);
             ipcRenderer.on('cloud:bulkSyncProgress', listener);
             return () => ipcRenderer.removeListener('cloud:bulkSyncProgress', listener);
         },
@@ -87,9 +90,19 @@ const api = {
         listPrinters: () => ipcRenderer.invoke('print:listPrinters'),
         receipt: (data: any) => ipcRenderer.invoke('print:receipt', data),
         label: (data: any) => ipcRenderer.invoke('print:label', data),
+        cancelLabelJobs: (data?: { deviceName?: string }) =>
+            ipcRenderer.invoke('print:cancelLabelJobs', data),
+        finalizeLabelJob: (data: { printJobId: string; abortedReason?: string }) =>
+            ipcRenderer.invoke('print:finalizeLabelJob', data),
         testReceipt: (data: any) => ipcRenderer.invoke('print:testReceipt', data),
         testLabel: (data: any) => ipcRenderer.invoke('print:testLabel', data),
         testConnection: (data: any) => ipcRenderer.invoke('print:testConnection', data),
+    },
+
+    // Activity / Audit Helpers
+    audit: {
+        logExport: (data: { source: string; recordCount?: number; format?: string }) =>
+            ipcRenderer.invoke('audit:logExport', data),
     },
 
     // Users

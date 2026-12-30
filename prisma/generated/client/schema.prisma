@@ -288,15 +288,18 @@ model SaleItem {
 }
 
 model AuditLog {
-  id        String   @id @default(uuid())
-  action    String
-  details   String
-  userId    String?
-  user      User?    @relation(fields: [userId], references: [id])
-  createdAt DateTime @default(now())
+  id           String    @id @default(uuid())
+  action       String
+  details      String
+  userId       String?
+  user         User?     @relation(fields: [userId], references: [id])
+  createdAt    DateTime  @default(now())
+  isSynced     Boolean   @default(false)
+  lastSyncedAt DateTime?
 
   @@index([createdAt])
   @@index([userId])
+  @@index([isSynced])
 }
 
 model InventoryMovement {

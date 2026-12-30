@@ -2,6 +2,14 @@ import { Router } from 'express';
 import { prisma } from '../lib/prisma';
 import { authMiddleware, type AuthRequest } from '../middleware/auth';
 import { requireAnyPermission } from '../lib/rbac';
+import {
+    CATEGORY_MAP,
+    getActionCategory,
+    getActionSeverity,
+    isRoutineLoginAction,
+    isSyncNoiseAction,
+    type AuditCategory,
+} from '../lib/auditContract';
 
 const router = Router();
 
@@ -10,36 +18,12 @@ router.use(async (req: AuthRequest, res, next) => {
     const actor = await requireAnyPermission(
         req,
         res,
-        (u) => Boolean(u.permViewReports || u.permManageUsers || u.permViewInsights || u.permDeleteAudit),
+        (u) => Boolean(u.permDeleteAudit),
         'Missing permission to view activity logs'
     );
     if (!actor) return;
     return next();
 });
-
-const CATEGORY_MAP: Record<string, string[]> = {
-    sales: [
-        'SALE_CREATE', 'SALE_COMPLETED', 'SALE_REFUND', 'REFUND', 'SALE_RETURN',
-        'SALE_VOID', 'SALE_DELETE', 'SALE_UPDATE', 'DISCOUNT_APPLIED',
-        'PRICE_OVERRIDE', 'EXCHANGE', 'PAYMENT_UPDATE'
-    ],
-    inventory: [
-        'STOCK_ADD', 'STOCK_ADJUST', 'INVENTORY_ADJUSTMENT', 'PRODUCT_DELETE',
-        'PRODUCT_UPDATE', 'INVENTORY_ALERT', 'LOW_STOCK'
-    ],
-    auth: [
-        'USER_LOGIN', 'USER_LOGOUT', 'LOGIN_FAILED', 'PASSWORD_CHANGE',
-        'PERMISSION_CHANGE', 'USER_CREATED', 'USER_UPDATED', 'USER_DELETED'
-    ],
-    financial: [
-        'CASH_DRAWER_OPEN', 'CASH_DRAWER_CLOSE', 'SHIFT_START', 'SHIFT_END',
-        'CASH_RECONCILIATION'
-    ],
-    system: [
-        'DATA_SYNC', 'REPORT_GENERATED', 'SETTINGS_CHANGE', 'BACKUP_CREATED',
-        'BACKUP_RESTORED'
-    ]
-};
 
 // Metadata for filters: distinct actions and active operators
 router.get('/meta', async (_req, res) => {
@@ -58,8 +42,12 @@ router.get('/meta', async (_req, res) => {
 
         res.json({
             users,
-            actions: actionGroups.map(g => ({ action: g.action, count: g._count.action })),
-            categories: Object.keys(CATEGORY_MAP)
+            actions: actionGroups.map(g => ({
+                action: g.action,
+                count: g._count.action,
+                severity: getActionSeverity(g.action),
+            })),
+            categories: Object.keys(CATEGORY_MAP) as AuditCategory[]
         });
     } catch (error) {
         console.error('Failed to fetch activity meta:', error);
@@ -85,7 +73,8 @@ router.get('/', async (req, res) => {
             ? undefined
             : Math.min(2000, Math.max(1, parseInt(req.query.limit as string) || 200));
 
-        const includeSystem = req.query.includeSystem !== 'false';
+        const includeSystem = req.query.includeSystem !== 'false' && req.query.hideSync !== 'true';
+        const hideLogins = req.query.hideLogins === 'true';
         const isPaginated = req.query.paginate === 'true';
 
         // Build Prisma WHERE condition dynamically
@@ -108,21 +97,63 @@ router.get('/', async (req, res) => {
             }
         }
 
-        // 2. Action filter (single or comma-separated)
+        // 2. Determine allowed action pool from explicit action, category, and severity filters
+        let allowedActions: string[] | null = null;
+        const intersectActions = (nextList: string[]) => {
+            const nextSet = new Set(nextList);
+            allowedActions = allowedActions === null
+                ? [...nextSet]
+                : allowedActions.filter((a) => nextSet.has(a));
+        };
+
+        const needsDistinctActions =
+            (category && typeof category === 'string' && category.toLowerCase() !== 'all') ||
+            (severity && typeof severity === 'string' && severity.toUpperCase() !== 'ALL');
+        const distinctActionNames = needsDistinctActions
+            ? (await prisma.auditLog.groupBy({ by: ['action'] })).map((row) => row.action)
+            : [];
+
         if (action && typeof action === 'string' && action !== 'ALL') {
             const actionList = action.split(',').map(a => a.trim().toUpperCase()).filter(Boolean);
-            if (actionList.length === 1) {
-                where.action = actionList[0];
-            } else if (actionList.length > 1) {
-                where.action = { in: actionList };
+            if (actionList.length > 0) {
+                intersectActions(actionList);
             }
         }
 
-        // 3. Category filter
         if (category && typeof category === 'string' && category.toLowerCase() !== 'all') {
-            const catActions = CATEGORY_MAP[category.toLowerCase()];
-            if (catActions && !where.action) {
-                where.action = { in: catActions };
+            const catKey = category.toLowerCase() as AuditCategory;
+            const staticList = CATEGORY_MAP[catKey] || [];
+            const dynamicList = distinctActionNames.filter((act) => getActionCategory(act) === catKey);
+            intersectActions([...staticList, ...dynamicList]);
+        }
+
+        if (severity && typeof severity === 'string' && severity.toUpperCase() !== 'ALL') {
+            const targetSeverity = severity.toUpperCase();
+            const matchedBySeverity = distinctActionNames.filter((act) => getActionSeverity(act) === targetSeverity);
+            intersectActions(matchedBySeverity);
+        }
+
+        if (allowedActions !== null) {
+            const finalActions = (allowedActions as string[]).filter((act) => {
+                if (!includeSystem && isSyncNoiseAction(act)) return false;
+                if (hideLogins && isRoutineLoginAction(act)) return false;
+                return true;
+            });
+            if (finalActions.length === 0) {
+                res.set('X-Total-Count', '0');
+                return res.json(isPaginated ? { logs: [], total: 0, page, limit: limit || 0, totalPages: 1 } : []);
+            }
+            where.action = finalActions.length === 1 ? finalActions[0] : { in: finalActions };
+        } else {
+            const notClauses: any[] = [];
+            if (!includeSystem) {
+                notClauses.push({ action: { startsWith: 'SYNC_' } }, { action: { startsWith: 'DATA_SYNC' } });
+            }
+            if (hideLogins) {
+                notClauses.push({ action: 'USER_LOGIN' }, { action: 'USER_LOGOUT' });
+            }
+            if (notClauses.length > 0) {
+                where.NOT = notClauses;
             }
         }
 
@@ -131,15 +162,7 @@ router.get('/', async (req, res) => {
             where.userId = userId;
         }
 
-        // 5. System actions handling
-        if (!includeSystem && !where.action) {
-            where.NOT = [
-                { action: { startsWith: 'SYNC_' } },
-                { action: { startsWith: 'DATA_SYNC' } }
-            ];
-        }
-
-        // 6. Search keyword
+        // 5. Search keyword
         if (search && typeof search === 'string' && search.trim()) {
             const term = search.trim();
             where.OR = [

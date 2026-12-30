@@ -25,14 +25,20 @@ import {
     MessageCircle,
     AlertCircle,
     Briefcase,
+    RefreshCw,
+    Printer,
+    XCircle,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { useWhatsAppInboxStore } from '../../store/whatsappInboxStore';
+import { useLabelPrintStore } from '../../store/labelPrintStore';
 import { WhatsAppPopupAlert } from '../marketing/WhatsAppPopupAlert';
 import { NetworkStatus } from '../NetworkStatus';
 import { WindowControls } from './WindowControls';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
+import { showToast } from '../ui/Toast';
+import { clearAllPersistedPageStates, saveScrollPosition } from '../../lib/pageState';
 import appIcon from '/icon.png';
 
 type PermissionKey = 'permViewReports' | 'permViewInsights' | 'permManageProducts' | 'permViewSales' | 'permViewGstReports' | 'permManageUsers' | 'permEditSettings' | 'permManageCashDrawer' | 'permManageInventory' | 'permDeleteAudit';
@@ -92,11 +98,41 @@ export const MainLayout: React.FC = () => {
     });
     const location = useLocation();
     const navigate = useNavigate();
+    const mainScrollRef = React.useRef<HTMLElement>(null);
+    const suppressScrollSaveRef = React.useRef(false);
+
+    React.useLayoutEffect(() => {
+        suppressScrollSaveRef.current = true;
+        if (mainScrollRef.current) {
+            mainScrollRef.current.scrollTop = 0;
+        }
+        const raf = typeof requestAnimationFrame === 'function'
+            ? requestAnimationFrame
+            : (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0);
+        const id = raf(() => {
+            suppressScrollSaveRef.current = false;
+        });
+        return () => {
+            if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id as number);
+        };
+    }, [location.pathname]);
+
+    const handleMainScroll = (e: React.UIEvent<HTMLElement>) => {
+        if (suppressScrollSaveRef.current || location.pathname === '/pos') return;
+        saveScrollPosition(location.pathname, e.currentTarget.scrollTop, user?.id);
+    };
     const {
         unreadCount: waUnreadCount,
         refreshInbox: refreshWhatsAppInbox,
         requestOpenThread,
     } = useWhatsAppInboxStore();
+    const {
+        activeJob: activeLabelJob,
+        isSpooling: isSpoolingLabels,
+        cancelling: cancellingLabelJob,
+        cancelActiveJob: cancelActiveLabelJob,
+        clearJob: clearActiveLabelJob,
+    } = useLabelPrintStore();
 
     // Global real-time background polling for incoming WhatsApp replies (no manual Refresh needed)
     React.useEffect(() => {
@@ -281,6 +317,7 @@ export const MainLayout: React.FC = () => {
     }, []);
 
     const handleLogout = () => {
+        clearAllPersistedPageStates();
         logout();
         navigate('/login');
     };
@@ -302,6 +339,60 @@ export const MainLayout: React.FC = () => {
 
     const [eveningRegisterOpen, setEveningRegisterOpen] = React.useState(false);
     const [eveningExpectedCash, setEveningExpectedCash] = React.useState(0);
+    const [bgBulkSync, setBgBulkSync] = React.useState<{
+        running: boolean;
+        percentage: number;
+        synced: number;
+        total: number;
+        message: string;
+    }>({ running: false, percentage: 0, synced: 0, total: 0, message: '' });
+    const bgSyncWasRunningRef = React.useRef(false);
+    const currentPathnameRef = React.useRef(location.pathname);
+
+    React.useEffect(() => {
+        currentPathnameRef.current = location.pathname;
+    }, [location.pathname]);
+
+    React.useEffect(() => {
+        if (!user) return;
+        let active = true;
+
+        const handleBulkUpdate = (status: any) => {
+            if (!active || !status) return;
+            if (status.running) {
+                bgSyncWasRunningRef.current = true;
+                setBgBulkSync({
+                    running: true,
+                    percentage: status.percentage || 0,
+                    synced: status.synced || 0,
+                    total: status.total || 0,
+                    message: status.message || 'Syncing cloud data...',
+                });
+                return;
+            }
+            if (bgSyncWasRunningRef.current) {
+                bgSyncWasRunningRef.current = false;
+                if (currentPathnameRef.current !== '/settings') {
+                    if (status.error) {
+                        showToast('Background bulk sync stopped: ' + status.error, 'error');
+                    } else if (status.cancelled) {
+                        showToast('Bulk sync paused. Reopen Settings to resume.', 'warning');
+                    } else if (status.completed) {
+                        showToast(status.message || 'Bulk sync completed!', 'success');
+                    }
+                }
+            }
+            setBgBulkSync({ running: false, percentage: 0, synced: 0, total: 0, message: '' });
+        };
+
+        window.electronAPI?.db?.getBulkSyncStatus?.().then(handleBulkUpdate).catch(() => undefined);
+        const unsubscribe = window.electronAPI?.db?.onBulkSyncProgress?.(handleBulkUpdate);
+
+        return () => {
+            active = false;
+            if (typeof unsubscribe === 'function') unsubscribe();
+        };
+    }, [user?.id]);
 
     const checkUnreconciledRegister = React.useCallback(async () => {
         try {
@@ -575,6 +666,55 @@ export const MainLayout: React.FC = () => {
                                 <span>Register Open (₹{eveningExpectedCash.toLocaleString('en-IN', { maximumFractionDigits: 0 })})</span>
                             </button>
                         )}
+                        {/* Background Bulk Sync Indicator */}
+                        {bgBulkSync.running && (
+                            <button
+                                type="button"
+                                onClick={() => navigate('/settings?tab=sync')}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-300 dark:border-blue-700 hover:bg-blue-500/20 shadow-xs transition-all duration-150"
+                                title={bgBulkSync.message || 'Bulk sync running in background. Click to view in Settings.'}
+                            >
+                                <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400" />
+                                <span>
+                                    Bulk Sync {bgBulkSync.percentage}%
+                                    {bgBulkSync.total > 0 ? ` (${bgBulkSync.synced.toLocaleString()}/${bgBulkSync.total.toLocaleString()})` : ''}
+                                </span>
+                            </button>
+                        )}
+                        {/* Active Label Print Job Indicator / Cancel */}
+                        {activeLabelJob && (
+                            <div className="inline-flex items-center rounded-full bg-red-600 text-white border border-red-700 shadow-sm text-xs font-semibold overflow-hidden">
+                                <button
+                                    type="button"
+                                    disabled={cancellingLabelJob}
+                                    onClick={() => void cancelActiveLabelJob()}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 hover:bg-red-700 transition-colors disabled:opacity-70"
+                                    title={`Stop active label print (${activeLabelJob.quantity} labels for ${activeLabelJob.productName})`}
+                                >
+                                    {isSpoolingLabels ? (
+                                        <Printer className="w-3.5 h-3.5 animate-pulse" />
+                                    ) : (
+                                        <XCircle className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>
+                                        {cancellingLabelJob
+                                            ? 'Stopping...'
+                                            : `Stop Print (${activeLabelJob.quantity})`}
+                                    </span>
+                                </button>
+                                {!isSpoolingLabels && !cancellingLabelJob && (
+                                    <button
+                                        type="button"
+                                        onClick={clearActiveLabelJob}
+                                        className="px-1.5 py-1 border-l border-red-500/60 hover:bg-red-700 transition-colors"
+                                        title="Dismiss indicator"
+                                        aria-label="Dismiss print indicator"
+                                    >
+                                        <X className="w-3 h-3" />
+                                    </button>
+                                )}
+                            </div>
+                        )}
                         {/* Network Status Indicator */}
                         <NetworkStatus />
                         {/* Integrated Floating Window Controls */}
@@ -583,7 +723,11 @@ export const MainLayout: React.FC = () => {
                 </header>
 
                 {/* Page content */}
-                <main className={`flex-1 ${
+                <main
+                    ref={mainScrollRef}
+                    data-pos-scroll-container="true"
+                    onScroll={handleMainScroll}
+                    className={`flex-1 ${
                     location.pathname === '/pos'
                         ? 'overflow-hidden p-0'
                         : 'overflow-y-auto p-6'

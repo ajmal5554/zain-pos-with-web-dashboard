@@ -5,6 +5,7 @@ import type { RegisterSummary, CashDrawerTx, TxCategory } from '../types/cashReg
 import { TX_CATEGORY_LABELS, CASH_OUT_CATEGORIES } from '../types/cashRegister';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { useAuthStore } from '../store/authStore';
+import { usePersistedState, useDidMountEffect, useRestoreScroll } from '../lib/pageState';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -35,8 +36,9 @@ export const CashDrawerPage: React.FC = () => {
     const [showReopenConfirm, setShowReopenConfirm] = useState(false);
 
     // History filter & pagination
-    const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('THIS_MONTH');
-    const [historyPage, setHistoryPage] = useState(1);
+    const [historyFilter, setHistoryFilter] = usePersistedState<HistoryFilter>('cash-drawer', 'historyFilter', 'THIS_MONTH');
+    const [historyPage, setHistoryPage] = usePersistedState('cash-drawer', 'historyPage', 1);
+    useRestoreScroll(!loading && !historyLoading);
 
     // Modal state
     const [showCashOutModal, setShowCashOutModal] = useState(false);
@@ -104,7 +106,7 @@ export const CashDrawerPage: React.FC = () => {
         });
     }, [history, historyFilter]);
 
-    useEffect(() => {
+    useDidMountEffect(() => {
         setHistoryPage(1);
     }, [historyFilter]);
 

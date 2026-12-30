@@ -116,7 +116,7 @@ test('HTTP catalogue, barcode, label and generic reads reject anonymous callers 
 test('HTTP permissions follow the password-authenticated account despite forged admin fields', async t => {
     const f = await fixture(t);
     const cashierToken = await f.login('cashier');
-    for (const channel of ['catalogue:saveProduct', 'catalogue:generateBarcode', 'print:label', 'print:testLabel']) {
+    for (const channel of ['catalogue:saveProduct', 'catalogue:generateBarcode', 'print:label', 'print:testLabel', 'print:cancelLabelJobs']) {
         const denied = await f.request(channel, { userId: 'admin-id', role: 'ADMIN', permManageProducts: true }, cashierToken);
         assert.equal(denied.status, 403, channel);
     }

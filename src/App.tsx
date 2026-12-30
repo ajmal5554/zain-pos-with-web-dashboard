@@ -26,7 +26,7 @@ import { ToastContainer } from './components/ui/Toast';
 import { useAuthStore } from './store/authStore';
 
 type UserPermKey = 'permViewReports' | 'permManageProducts' | 'permViewSales' |
-    'permViewGstReports' | 'permEditSettings' | 'permManageUsers' | 'permViewInsights' | 'permManageCashDrawer' | 'permManageInventory';
+    'permViewGstReports' | 'permEditSettings' | 'permManageUsers' | 'permViewInsights' | 'permManageCashDrawer' | 'permManageInventory' | 'permDeleteAudit';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
@@ -145,7 +145,7 @@ function App() {
                             <Route
                                 path="activity"
                                 element={
-                                    <PermissionRoute perm="permViewReports">
+                                    <PermissionRoute perm="permDeleteAudit">
                                         <PageBoundary><ActivityPage /></PageBoundary>
                                     </PermissionRoute>
                                 }

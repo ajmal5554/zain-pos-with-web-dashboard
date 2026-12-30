@@ -10,7 +10,6 @@ import { db } from '../lib/db';
 import { printService } from '../services/print.service';
 import { messagingService } from '../services/messaging.service';
 import { InvoiceMessageModal } from '../components/pos/InvoiceMessageModal';
-import { auditService } from '../services/audit.service';
 import { getSaleEditLockReason, isMissingSavedSaleError, isSameLocalBusinessDay, shouldRequireDiscountWarning, getBalanceDisplayState } from '../lib/saleEdit';
 import { formatVariantDescription } from '../lib/catalogueDescription';
 import { getStoredPaymentMethods, saveStoredPaymentMethods } from '../lib/paymentMethods';
@@ -256,8 +255,16 @@ export const POS: React.FC = () => {
         }
     }, [discountAmount, paymentMethod, showPayment, totalAppliedCredit, getGrandTotal, isPaidManuallyEdited, items]);
 
-    // Keyboard focus shortcuts for reliable scanner/search switching.
+    // Keyboard focus shortcuts & scanner digit capture for reliable barcode entry.
     useEffect(() => {
+        const isPosOverlayOpen = () =>
+            showQuickAddModal ||
+            isCreditNoteModalOpen ||
+            isInvoiceMessageModalOpen ||
+            showDiscountConfirm ||
+            showNoDiscountConfirm ||
+            Boolean(document.querySelector('.modal-overlay'));
+
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'F1') {
                 e.preventDefault();
@@ -267,18 +274,109 @@ export const POS: React.FC = () => {
                 e.preventDefault();
                 searchInputRef.current?.focus();
                 searchInputRef.current?.select();
+            } else if (
+                !loadingSession &&
+                !sessionError &&
+                !showCustomerDropdown &&
+                !isPosOverlayOpen() &&
+                !e.ctrlKey &&
+                !e.metaKey &&
+                !e.altKey &&
+                /^\d$/.test(e.key)
+            ) {
+                const active = document.activeElement as HTMLElement | null;
+                const isEditable =
+                    active &&
+                    (active.tagName === 'INPUT' ||
+                        active.tagName === 'TEXTAREA' ||
+                        active.tagName === 'SELECT' ||
+                        active.isContentEditable);
+                if (!isEditable && barcodeInputRef.current) {
+                    e.preventDefault();
+                    barcodeInputRef.current.focus();
+                    setBarcode((prev) => `${prev}${e.key}`);
+                }
             }
         };
-        window.addEventListener('keydown', onKeyDown);
-        return () => window.removeEventListener('keydown', onKeyDown);
-    }, []);
 
-    // When payment panel closes, return focus to scanner.
+        const refocusIfIdle = () => {
+            if (loadingSession || sessionError || showPayment || showCustomerDropdown || isPosOverlayOpen()) {
+                return;
+            }
+            const selection = window.getSelection?.()?.toString();
+            if (selection) return;
+            const active = document.activeElement as HTMLElement | null;
+            const isEditable =
+                active &&
+                (active.tagName === 'INPUT' ||
+                    active.tagName === 'TEXTAREA' ||
+                    active.tagName === 'SELECT' ||
+                    active.isContentEditable);
+            if (!isEditable) {
+                barcodeInputRef.current?.focus();
+            }
+        };
+
+        const onMouseUp = () => {
+            window.setTimeout(refocusIfIdle, 0);
+        };
+
+        window.addEventListener('keydown', onKeyDown);
+        window.addEventListener('focus', refocusIfIdle);
+        document.addEventListener('mouseup', onMouseUp);
+        return () => {
+            window.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('focus', refocusIfIdle);
+            document.removeEventListener('mouseup', onMouseUp);
+        };
+    }, [
+        loadingSession,
+        sessionError,
+        showPayment,
+        showCustomerDropdown,
+        showQuickAddModal,
+        isCreditNoteModalOpen,
+        isInvoiceMessageModalOpen,
+        showDiscountConfirm,
+        showNoDiscountConfirm,
+    ]);
+
+    // Focus barcode scanner once session loads, when returning from payment, or when modals close.
     useEffect(() => {
-        if (!showPayment) {
-            setTimeout(() => barcodeInputRef.current?.focus(), 50);
+        if (
+            loadingSession ||
+            sessionError ||
+            showPayment ||
+            showCustomerDropdown ||
+            showQuickAddModal ||
+            isCreditNoteModalOpen ||
+            isInvoiceMessageModalOpen ||
+            showDiscountConfirm ||
+            showNoDiscountConfirm
+        ) {
+            return;
         }
-    }, [showPayment]);
+        const active = document.activeElement;
+        if (active === customerInputRef.current || active === searchInputRef.current) {
+            return;
+        }
+        const timer = window.setTimeout(() => {
+            if (!document.querySelector('.modal-overlay')) {
+                barcodeInputRef.current?.focus();
+            }
+        }, 40);
+        return () => window.clearTimeout(timer);
+    }, [
+        loadingSession,
+        sessionError,
+        showPayment,
+        showCustomerDropdown,
+        showQuickAddModal,
+        isCreditNoteModalOpen,
+        isInvoiceMessageModalOpen,
+        showDiscountConfirm,
+        showNoDiscountConfirm,
+    ]);
 
     // Debounce search input for better performance
     useEffect(() => {
@@ -1047,6 +1145,7 @@ export const POS: React.FC = () => {
                 }
                 if (user?.role !== 'ADMIN' && !user?.permAddItem) {
                     showNotification('Permission Denied: You are not allowed to add items to sales.', 'warning');
+                    setTimeout(() => barcodeInputRef.current?.focus(), 20);
                     return;
                 }
                 addItem({
@@ -1079,10 +1178,12 @@ export const POS: React.FC = () => {
     const handleProductClick = (variant: any) => {
         if (variant.isPrepared) {
             showNotification('Stock conversion pending for this item. Cannot be sold until converted.', 'warning');
+            setTimeout(() => barcodeInputRef.current?.focus(), 20);
             return;
         }
         if (user?.role !== 'ADMIN' && !user?.permAddItem) {
             showNotification('Permission Denied: You are not allowed to add items to sales.', 'warning');
+            setTimeout(() => barcodeInputRef.current?.focus(), 20);
             return;
         }
         addItem({
@@ -2359,11 +2460,11 @@ export const POS: React.FC = () => {
 
                                         {/* Qty Controls */}
                                         <div className="flex items-center justify-center gap-1">
-                                            <button onClick={() => { updateQuantity(item.variantId, Math.max(1, item.quantity - 1)); markAsChanged(); }} className="p-0.5 hover:bg-gray-200 rounded text-gray-500">
+                                            <button onClick={() => { updateQuantity(item.variantId, Math.max(1, item.quantity - 1)); markAsChanged(); if (!showPayment) setTimeout(() => barcodeInputRef.current?.focus(), 0); }} className="p-0.5 hover:bg-gray-200 rounded text-gray-500">
                                                 <Minus className="w-3 h-3" />
                                             </button>
                                             <span className="font-bold w-6 text-center">{item.quantity}</span>
-                                            <button onClick={() => { updateQuantity(item.variantId, item.quantity + 1); markAsChanged(); }} className="p-0.5 hover:bg-gray-200 rounded text-gray-500">
+                                            <button onClick={() => { updateQuantity(item.variantId, item.quantity + 1); markAsChanged(); if (!showPayment) setTimeout(() => barcodeInputRef.current?.focus(), 0); }} className="p-0.5 hover:bg-gray-200 rounded text-gray-500">
                                                 <Plus className="w-3 h-3" />
                                             </button>
                                         </div>
@@ -2383,6 +2484,7 @@ export const POS: React.FC = () => {
                                                     }
                                                     removeItem(item.variantId);
                                                     markAsChanged();
+                                                    if (!showPayment) setTimeout(() => barcodeInputRef.current?.focus(), 0);
                                                 }}
                                                 className="p-1 text-red-500 hover:bg-red-50 rounded"
                                             >
@@ -2417,7 +2519,7 @@ export const POS: React.FC = () => {
                                     </div>
 
                                     <div className="flex gap-2 h-14">
-                                        <Button variant="danger" className="h-full px-6 flex items-center justify-center font-bold" onClick={clearCart} disabled={items.length === 0 || !!currentSaleId}
+                                        <Button variant="danger" className="h-full px-6 flex items-center justify-center font-bold" onClick={() => { clearCart(); setTimeout(() => barcodeInputRef.current?.focus(), 0); }} disabled={items.length === 0 || !!currentSaleId}
                                             title={currentSaleId ? 'Use New to start another bill. Edit individual items to correct this saved bill.' : 'Clear unsaved cart'}>
                                             Clear (F4)
                                         </Button>

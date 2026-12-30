@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import {purchaseTax,purchaseHsn} from './purchase-tax.service';
 import {prepareStockCosts,recordPurchaseCost} from './stock-cost.service';
 import { ensureStockConversionSchema } from './stock-conversion.service';
+import { writeAuditLog } from './audit.helper';
 import type { PurchaseInput, PurchasePaymentInput, PurchaseRecord } from '../src/types/purchases';
 
 // Purchase costs are immutable receipt snapshots, independent of today's catalogue price.
@@ -160,6 +161,15 @@ export async function receivePurchase(db: any, input: PurchaseInput, user: any) 
             codes.push(barcode);
         }
         await payment(tx, id, paid, method, user, now);
+        const totalRs = Math.round(total) / 100;
+        const paidRs = Math.round(paid) / 100;
+        await writeAuditLog(tx, {
+            action: 'PURCHASE_RECEIVE',
+            userId: user.id,
+            summary: `Received purchase ${invoiceNumber} from ${supplier} (${lines.length} items, ₹${totalRs.toLocaleString('en-IN', { maximumFractionDigits: 2 })})`,
+            entity: { kind: 'Purchase', id, label: `${supplier} · ${invoiceNumber}`, code: invoiceNumber },
+            metrics: { supplier, invoiceNumber, invoiceDate: date, batchName, lineCount: lines.length, barcodesGenerated: codes.length, total: totalRs, paid: paidRs, paymentMode: method },
+        });
         const result = { id, barcodes: codes, totalPaise: total };
         await record(tx, operationId, hash, user, result);
         return result;
@@ -178,6 +188,18 @@ export async function payPurchase(db: any, input: PurchasePaymentInput, user: an
         const state = await readPurchaseState(tx, purchaseId);
         if (state.status === 'CANCELLED' || amount > state.duePaise) throw new Error('Payment exceeds the remaining invoice balance. Refresh the invoice.');
         await payment(tx, purchaseId, amount, method, user, new Date().toISOString());
+        const invMeta = state?.supplier ? state : (await tx.$queryRawUnsafe(`SELECT COALESCE((SELECT supplier FROM PurchaseAdjustment WHERE purchaseId=? AND kind='CORRECTION' ORDER BY rowid DESC LIMIT 1), supplier) AS supplier, COALESCE((SELECT invoiceNumber FROM PurchaseAdjustment WHERE purchaseId=? AND kind='CORRECTION' ORDER BY rowid DESC LIMIT 1), invoiceNumber) AS invoiceNumber FROM PurchaseInvoice WHERE id=?`, purchaseId, purchaseId, purchaseId))[0];
+        const amountRs = Math.round(amount) / 100;
+        const remainingRs = Math.max(0, Math.round(Number(state.duePaise || 0) - amount)) / 100;
+        const supLabel = invMeta?.supplier || 'Supplier';
+        const invNo = invMeta?.invoiceNumber || purchaseId.slice(0, 8);
+        await writeAuditLog(tx, {
+            action: 'PURCHASE_PAY',
+            userId: user.id,
+            summary: `Paid ₹${amountRs.toLocaleString('en-IN', { maximumFractionDigits: 2 })} for ${supLabel} invoice ${invNo} via ${method}`,
+            entity: { kind: 'Purchase', id: purchaseId, label: `${supLabel} · ${invNo}`, code: invNo },
+            metrics: { amount: amountRs, remainingDue: remainingRs, paymentMode: method, supplier: supLabel, invoiceNumber: invNo },
+        });
         const result = { id: purchaseId }; await record(tx, operationId, hash, user, result); return result;
     });
 }
@@ -304,5 +326,16 @@ export async function upsertSupplier(
         now
     );
     const rows = await db.$queryRawUnsafe(`SELECT * FROM Supplier WHERE supplierKey = ?`, key);
-    return numeric(rows[0]);
+    const saved = numeric(rows[0]);
+    if (saved) {
+        const isCreate = saved.createdAt === now;
+        await writeAuditLog(db, {
+            action: 'SUPPLIER_UPSERT',
+            userId: user.id,
+            summary: `${isCreate ? 'Added' : 'Updated'} supplier "${saved.name}"`,
+            entity: { kind: 'Supplier', id: saved.id, label: saved.name },
+            metadata: { phone: saved.phone, gstin: saved.gstin, paymentTerms: saved.paymentTerms, leadTimeDays: saved.leadTimeDays, moq: saved.moq, isCreate },
+        });
+    }
+    return saved;
 }

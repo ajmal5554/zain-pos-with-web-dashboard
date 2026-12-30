@@ -107,6 +107,7 @@ function createPage(options = {}) {
         if (name === 'react-router-dom') return { useNavigate: () => () => {} };
         if (name === 'lucide-react') return new Proxy({}, { get: (_, key) => String(key) });
         if (name.endsWith('/authStore')) return { useAuthStore };
+        if (name.endsWith('/pageState')) return { usePersistedState: (_p, _k, init) => react.useState(init), useRestoreScroll: () => {}, useDidMountEffect: (fn, deps) => react.useEffect(fn, deps) };
         if (name.endsWith('/stock.service')) return { stockService };
         if (name.endsWith('/inventory-workspace.service')) return { inventoryWorkspaceService: { getInventory: args => stockService.getOverview(args) } };
         const component = ['Button', 'Input', 'Modal', 'InventoryWorkspaceView', 'StockEntryView', 'RackAuditView', 'QuickStockCount', 'MovementHistoryModal', 'TrackedStockAdjustmentModal'].find(key => name.endsWith(`/${key}`));

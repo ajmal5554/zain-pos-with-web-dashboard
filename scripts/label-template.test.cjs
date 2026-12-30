@@ -62,7 +62,9 @@ test('the original code block is restored beneath the barcode without changing s
 
 test('invalid template imports and calibration are rejected, and overflowing content is detectable', () => {
     for (const bad of [[], [{ ...copy(template.DEFAULT_LABEL_LAYOUT[0]), type: 'script' }], [copy(template.DEFAULT_LABEL_LAYOUT[0]), copy(template.DEFAULT_LABEL_LAYOUT[0])], [{ ...copy(template.DEFAULT_LABEL_LAYOUT[0]), styles: { fontSize: NaN } }]]) assert.throws(() => template.validateLabelLayout(bad));
-    for (const bad of [{ width: 0 }, { height: -1 }, { perRow: 1.5 }, { gapX: -2 }, { contentScale: Infinity }]) assert.throws(() => template.validateStickerConfig(bad));
+    for (const bad of [{ width: 0 }, { height: -1 }, { perRow: 1.5 }, { gapX: -2 }, { contentScale: Infinity }, { printMode: 'fast' }]) assert.throws(() => template.validateStickerConfig(bad));
+    assert.equal(template.validateStickerConfig({}).printMode, 'single_job');
+    assert.equal(template.validateStickerConfig({ printMode: 'row_by_row' }).printMode, 'row_by_row');
     const config = copy(template.DEFAULT_STICKER_CONFIG);
     assert.equal(template.labelOverflow(template.DEFAULT_LABEL_LAYOUT, config), true);
     const fit = Math.floor((config.height - 2) * 96 / 25.4 / template.labelContentHeight(template.DEFAULT_LABEL_LAYOUT) * 100);

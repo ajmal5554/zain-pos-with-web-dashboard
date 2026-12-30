@@ -104,3 +104,25 @@ test('receipt supports Rate column left of Qty and Rate subline for multi-quanti
     // Should NOT have 1 @ ₹1000.00 since qty is 1
     assert.doesNotMatch(htmlWithSubline, /1 @ ₹1000\.00/);
 });
+
+test('receipt printing blocks offline or error printers before submitting to Windows spooler', async () => {
+    let printed = false, closed = false;
+    class Window {
+        webContents = {
+            getPrintersAsync: async () => [{ name: 'Receipt USB' }],
+            print() { printed = true; },
+        };
+        async loadURL() {}
+        isDestroyed() { return false; }
+        close() { closed = true; }
+    }
+    const result = await exportsObject.sendReceipt(
+        Window,
+        { html: '<p>Bill</p>', options: { deviceName: 'Receipt USB' } },
+        async () => ({ ready: false, statusLabel: 'Offline', reason: 'Printer "Receipt USB" is offline.' })
+    );
+    assert.equal(result.success, false);
+    assert.match(result.error, /offline/i);
+    assert.equal(printed, false);
+    assert.equal(closed, true);
+});

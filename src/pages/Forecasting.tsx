@@ -29,6 +29,7 @@ import { useAuthStore } from '../store/authStore';
 import { ForecastSeasons } from '../components/ForecastSeasons';
 import { ForecastingSkeleton } from '../components/insights/ForecastingSkeleton';
 import type { BusinessInsights } from '../types/insights';
+import { usePersistedState, useRestoreScroll } from '../lib/pageState';
 
 const money = (value: number | null) =>
     value === null
@@ -60,11 +61,12 @@ export const Forecasting: React.FC = () => {
     const [data, setData] = useState<BusinessInsights | null>(null);
     const [error, setError] = useState('');
     const [retry, setRetry] = useState(0);
-    const [horizon, setHorizon] = useState(6);
-    const [leadDays, setLeadDays] = useState(7);
-    const [bufferDays, setBufferDays] = useState(21);
-    const [stockFilter, setStockFilter] = useState('ALL');
-    const [search, setSearch] = useState('');
+    const [horizon, setHorizon] = usePersistedState('forecasting', 'horizon', 6);
+    const [leadDays, setLeadDays] = usePersistedState('forecasting', 'leadDays', 7);
+    const [bufferDays, setBufferDays] = usePersistedState('forecasting', 'bufferDays', 21);
+    const [stockFilter, setStockFilter] = usePersistedState('forecasting', 'stockFilter', 'ALL');
+    const [search, setSearch] = usePersistedState('forecasting', 'search', '');
+    useRestoreScroll(Boolean(data));
 
     useEffect(() => {
         let current = true;

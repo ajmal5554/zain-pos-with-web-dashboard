@@ -15,6 +15,7 @@ import { useAuthStore } from '../store/authStore';
 import { useCartStore } from '../store/cartStore';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { showToast } from '../components/ui/Toast';
+import { usePersistedState, useDidMountEffect, useRestoreScroll } from '../lib/pageState';
 import { getReturnableItems, quoteRefund } from '../lib/refund';
 import { getStoredPaymentMethods, saveStoredPaymentMethods } from '../lib/paymentMethods';
 import { formatVariantDescription } from '../lib/catalogueDescription';
@@ -59,30 +60,70 @@ const isReplacementSale = (sale: any): boolean =>
     sale?.paymentMethod === 'EXCHANGE' || (sale?.remarks || '').includes('Replacement sale for Invoice');
 
 export const Sales: React.FC = () => {
-    const [searchParams] = useSearchParams();
+    const [searchParams, setSearchParams] = useSearchParams();
     const initialSearch = searchParams.get('search') || '';
+    const hasSearchOverride = Boolean(initialSearch);
     const [sales, setSales] = useState<any[]>([]);
-    const [searchQuery, setSearchQuery] = useState(initialSearch);
-    const [searchScope, setSearchScope] = useState<'all' | 'period'>('all');
-    const [transactionType, setTransactionType] = useState<TransactionTypeFilter>('all');
-    const [timePeriod, setTimePeriod] = useState<TimePeriod>(initialSearch ? 'all' : 'day');
-    const [selectedDate, setSelectedDate] = useState(formatDateInputValue(new Date()));
-    const [paymentFilter, setPaymentFilter] = useState<string>('all');
-    const [staffFilter, setStaffFilter] = useState<string>('all');
+    const [searchQuery, setSearchQuery] = usePersistedState('sales', 'searchQuery', initialSearch, {
+        hasOverride: hasSearchOverride,
+        overrideValue: initialSearch,
+    });
+    const [searchScope, setSearchScope] = usePersistedState<'all' | 'period'>('sales', 'searchScope', 'all');
+    const [transactionType, setTransactionType] = usePersistedState<TransactionTypeFilter>('sales', 'transactionType', 'all');
+    const [timePeriod, setTimePeriod] = usePersistedState<TimePeriod>(
+        'sales',
+        'timePeriod',
+        initialSearch ? 'all' : 'day',
+        { hasOverride: hasSearchOverride, overrideValue: 'all' }
+    );
+    const [selectedDate, setSelectedDate] = usePersistedState('sales', 'selectedDate', () => formatDateInputValue(new Date()));
+    const [paymentFilter, setPaymentFilter] = usePersistedState<string>('sales', 'paymentFilter', 'all');
+    const [staffFilter, setStaffFilter] = usePersistedState<string>('sales', 'staffFilter', 'all');
     const [staffOptions, setStaffOptions] = useState<Array<{ id: string; name: string }>>([]);
-    const [showFilters, setShowFilters] = useState(false);
+    const [showFilters, setShowFilters] = usePersistedState('sales', 'showFilters', false);
     const [loading, setLoading] = useState(true);
-    const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(50);
+    const [page, setPage] = usePersistedState('sales', 'page', 1, {
+        hasOverride: hasSearchOverride,
+        overrideValue: 1,
+    });
+    const [pageSize, setPageSize] = usePersistedState('sales', 'pageSize', 50);
     const [totalRecords, setTotalRecords] = useState(0);
-    const [expandedSaleId, setExpandedSaleId] = useState<string | null>(null);
+    const [expandedSaleId, setExpandedSaleId] = usePersistedState<string | null>('sales', 'expandedSaleId', null);
     const [exchangeDetailsMap, setExchangeDetailsMap] = useState<Record<string, any>>({});
+
+    useRestoreScroll(!loading);
+
+    useEffect(() => {
+        if (hasSearchOverride) {
+            setSearchParams({}, { replace: true });
+        }
+    }, []);
 
     const isExchangeRelatedSale = (sale: any): boolean =>
         isReplacementSale(sale) ||
         Boolean(sale?.exchanges && sale.exchanges.length > 0) ||
         (sale?.remarks || '').includes('[EXCHANGE') ||
         (sale?.remarks || '').includes('Replacement sale for Invoice');
+
+    useEffect(() => {
+        if (!expandedSaleId || exchangeDetailsMap[expandedSaleId] || sales.length === 0) return;
+        const expandedSale = sales.find((s) => s.id === expandedSaleId);
+        if (!expandedSale || !isExchangeRelatedSale(expandedSale)) return;
+        window.electronAPI.sales
+            .getExchangeDetails({
+                billNo: expandedSale.billNo,
+                saleId: expandedSale.id,
+                remarks: expandedSale.remarks,
+                isOriginal: Boolean(expandedSale.exchanges && expandedSale.exchanges.length > 0) || (expandedSale.remarks || '').includes('[EXCHANGE'),
+                isReplacement: isReplacementSale(expandedSale),
+            })
+            .then((res) => {
+                if (res.success && res.data) {
+                    setExchangeDetailsMap((prev) => ({ ...prev, [expandedSale.id]: res.data }));
+                }
+            })
+            .catch(() => {});
+    }, [expandedSaleId, sales]);
 
     const handleToggleExpand = async (sale: any) => {
         if (expandedSaleId === sale.id) {
@@ -415,7 +456,7 @@ export const Sales: React.FC = () => {
         loadStaffOptions();
     }, []);
 
-    useEffect(() => {
+    useDidMountEffect(() => {
         setPage(1);
     }, [timePeriod, selectedDate, searchQuery, searchScope, transactionType, paymentFilter, staffFilter, pageSize]);
 
@@ -1274,7 +1315,7 @@ export const Sales: React.FC = () => {
                     : undefined,
             };
 
-            await printService.printReceipt(receiptData);
+            await printService.printReceipt(receiptData, undefined, { mode: 'REPRINT', source: 'Sales History' });
         } catch (error) {
             console.error('Failed to print receipt:', error);
             showToast(error instanceof Error ? error.message : 'Failed to print receipt', 'error');

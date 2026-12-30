@@ -51,6 +51,7 @@ import {
 import { useCartStore } from '../store/cartStore';
 import { useAuthStore } from '../store/authStore';
 import * as XLSX from 'xlsx';
+import { usePersistedState, useDidMountEffect, useRestoreScroll } from '../lib/pageState';
 
 export interface CustomerRecord {
     id: string;
@@ -113,14 +114,15 @@ export const Customers: React.FC = () => {
     const [salesSummaryMap, setSalesSummaryMap] = useState<Record<string, CustomerSaleSummary>>({});
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
-    const [searchQuery, setSearchQuery] = useState('');
-    const [activeFilter, setActiveFilter] = useState<'ALL' | 'REPEAT' | 'WITH_GSTIN' | 'WITH_PHONE' | 'WITH_CREDIT'>('ALL');
-    const [sortBy, setSortBy] = useState<'NEWEST' | 'NAME_ASC' | 'NAME_DESC' | 'HIGHEST_SPEND' | 'MOST_ORDERS'>('NEWEST');
+    const [searchQuery, setSearchQuery] = usePersistedState('customers', 'searchQuery', '');
+    const [activeFilter, setActiveFilter] = usePersistedState<'ALL' | 'REPEAT' | 'WITH_GSTIN' | 'WITH_PHONE' | 'WITH_CREDIT'>('customers', 'activeFilter', 'ALL');
+    const [sortBy, setSortBy] = usePersistedState<'NEWEST' | 'NAME_ASC' | 'NAME_DESC' | 'HIGHEST_SPEND' | 'MOST_ORDERS'>('customers', 'sortBy', 'NEWEST');
     const [allCreditNotes, setAllCreditNotes] = useState<CreditNoteRecord[]>([]);
 
     // Pagination
-    const [currentPage, setCurrentPage] = useState(1);
-    const [itemsPerPage, setItemsPerPage] = useState(10);
+    const [currentPage, setCurrentPage] = usePersistedState('customers', 'currentPage', 1);
+    const [itemsPerPage, setItemsPerPage] = usePersistedState('customers', 'itemsPerPage', 10);
+    useRestoreScroll(!loading);
 
     // Modal states
     const [showFormModal, setShowFormModal] = useState(false);
@@ -204,7 +206,7 @@ export const Customers: React.FC = () => {
                 showToast('Failed to load invoice for printing', 'error');
                 return;
             }
-            await printService.printReceipt(fullSale);
+            await printService.printReceipt(fullSale, undefined, { mode: 'REPRINT', source: 'Customer Directory' });
             showToast(`Receipt printed for Bill #${fullSale.billNo}`, 'success');
         } catch (err: any) {
             showToast('Print failed. Check printer.', 'error');
@@ -539,7 +541,7 @@ export const Customers: React.FC = () => {
         return filteredCustomers.slice(start, start + itemsPerPage);
     }, [filteredCustomers, currentPage, itemsPerPage]);
 
-    useEffect(() => {
+    useDidMountEffect(() => {
         setCurrentPage(1);
     }, [searchQuery, activeFilter, sortBy, itemsPerPage]);
 
@@ -626,42 +628,9 @@ export const Customers: React.FC = () => {
                         data: cleanData
                     });
                 }
-                try {
-                    await db.auditLogs.create({
-                        data: {
-                            action: 'CUSTOMER_UPDATE',
-                            userId: currentUser?.id,
-                            details: JSON.stringify({
-                                customerId: editingCustomer.id,
-                                customerName: cleanData.name,
-                                customerPhone: cleanData.phone,
-                                previousName: editingCustomer.name,
-                                previousPhone: editingCustomer.phone,
-                                summary: `Customer profile updated: "${editingCustomer.name}" (${editingCustomer.phone || 'No phone'}) → "${cleanData.name}" (${cleanData.phone || 'No phone'})`
-                            })
-                        }
-                    });
-                } catch (auditErr) {
-                    console.warn('Could not record customer update audit log:', auditErr);
-                }
                 showToast(`Customer "${cleanData.name}" updated successfully`, 'success');
             } else {
                 await db.customers.create({ data: cleanData });
-                try {
-                    await db.auditLogs.create({
-                        data: {
-                            action: 'CUSTOMER_CREATE',
-                            userId: currentUser?.id,
-                            details: JSON.stringify({
-                                customerName: cleanData.name,
-                                customerPhone: cleanData.phone,
-                                summary: `New customer registered: "${cleanData.name}" (${cleanData.phone || 'No phone'})`
-                            })
-                        }
-                    });
-                } catch (auditErr) {
-                    console.warn('Could not record customer create audit log:', auditErr);
-                }
                 showToast(`Customer "${cleanData.name}" added successfully`, 'success');
             }
 

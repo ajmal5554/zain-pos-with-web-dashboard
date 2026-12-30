@@ -7,6 +7,7 @@ import { Modal } from '../components/ui/Modal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { showToast } from '../components/ui/Toast';
 import { useAuthStore } from '../store/authStore';
+import { usePersistedState, useRestoreScroll } from '../lib/pageState';
 
 // Helper Component for Password Input
 const PasswordInput = ({ label, value, onChange, disabled = false }: { label: string, value: string, onChange: (e: any) => void, disabled?: boolean }) => {
@@ -37,7 +38,8 @@ export const Users: React.FC = () => {
     const currentUser = useAuthStore((state) => state.user);
     const [users, setUsers] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
-    const [searchQuery, setSearchQuery] = useState('');
+    const [searchQuery, setSearchQuery] = usePersistedState('users', 'searchQuery', '');
+    useRestoreScroll(!loading);
 
     // Modals
     const [showUserModal, setShowUserModal] = useState(false);

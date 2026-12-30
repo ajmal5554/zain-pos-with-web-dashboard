@@ -1,5 +1,9 @@
 // One attempt only: a timeout does not prove the spooler rejected the job.
-export async function sendReceipt(BrowserWindow: any, data: any) {
+export async function sendReceipt(
+    BrowserWindow: any,
+    data: any,
+    checkPrinterStatus?: (name: string) => Promise<{ ready: boolean; reason?: string; statusLabel: string }>
+) {
     let window: any;
     const stage = async <T>(name: string, action: () => Promise<T>): Promise<T> => {
         let timer: ReturnType<typeof setTimeout>;
@@ -17,7 +21,15 @@ export async function sendReceipt(BrowserWindow: any, data: any) {
         window = new BrowserWindow({ show: false, width: 302, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false } });
         const printers = await stage<any[]>('detecting Windows printers', () => window.webContents.getPrintersAsync());
         if (!printers.some((printer: any) => printer.name === name)) throw new Error(`Receipt printer "${name}" is not installed. Refresh printers in Settings and select its Windows name.`);
-        await stage('loading the receipt', () => window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`));
+        const [, statusCheck] = await Promise.all([
+            stage('loading the receipt', () => window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)),
+            typeof checkPrinterStatus === 'function'
+                ? checkPrinterStatus(name)
+                : Promise.resolve<{ ready: boolean; reason?: string; statusLabel: string }>({ ready: true, statusLabel: 'Ready' }),
+        ]);
+        if (statusCheck && !statusCheck.ready) {
+            throw new Error(statusCheck.reason || `Receipt printer "${name}" is not ready (${statusCheck.statusLabel}).`);
+        }
         // DOM/images are ready after loadURL. Do not wait indefinitely for fonts in a hidden window.
         return await new Promise<{ success: boolean; error?: string }>(resolve => {
             let settled = false;

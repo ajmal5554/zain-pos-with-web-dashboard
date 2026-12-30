@@ -17642,6 +17642,8 @@ export namespace Prisma {
     details: string | null
     userId: string | null
     createdAt: Date | null
+    isSynced: boolean | null
+    lastSyncedAt: Date | null
   }
 
   export type AuditLogMaxAggregateOutputType = {
@@ -17650,6 +17652,8 @@ export namespace Prisma {
     details: string | null
     userId: string | null
     createdAt: Date | null
+    isSynced: boolean | null
+    lastSyncedAt: Date | null
   }
 
   export type AuditLogCountAggregateOutputType = {
@@ -17658,6 +17662,8 @@ export namespace Prisma {
     details: number
     userId: number
     createdAt: number
+    isSynced: number
+    lastSyncedAt: number
     _all: number
   }
 
@@ -17668,6 +17674,8 @@ export namespace Prisma {
     details?: true
     userId?: true
     createdAt?: true
+    isSynced?: true
+    lastSyncedAt?: true
   }
 
   export type AuditLogMaxAggregateInputType = {
@@ -17676,6 +17684,8 @@ export namespace Prisma {
     details?: true
     userId?: true
     createdAt?: true
+    isSynced?: true
+    lastSyncedAt?: true
   }
 
   export type AuditLogCountAggregateInputType = {
@@ -17684,6 +17694,8 @@ export namespace Prisma {
     details?: true
     userId?: true
     createdAt?: true
+    isSynced?: true
+    lastSyncedAt?: true
     _all?: true
   }
 
@@ -17765,6 +17777,8 @@ export namespace Prisma {
     details: string
     userId: string | null
     createdAt: Date
+    isSynced: boolean
+    lastSyncedAt: Date | null
     _count: AuditLogCountAggregateOutputType | null
     _min: AuditLogMinAggregateOutputType | null
     _max: AuditLogMaxAggregateOutputType | null
@@ -17790,6 +17804,8 @@ export namespace Prisma {
     details?: boolean
     userId?: boolean
     createdAt?: boolean
+    isSynced?: boolean
+    lastSyncedAt?: boolean
     user?: boolean | AuditLog$userArgs<ExtArgs>
   }, ExtArgs["result"]["auditLog"]>
 
@@ -17799,6 +17815,8 @@ export namespace Prisma {
     details?: boolean
     userId?: boolean
     createdAt?: boolean
+    isSynced?: boolean
+    lastSyncedAt?: boolean
     user?: boolean | AuditLog$userArgs<ExtArgs>
   }, ExtArgs["result"]["auditLog"]>
 
@@ -17808,6 +17826,8 @@ export namespace Prisma {
     details?: boolean
     userId?: boolean
     createdAt?: boolean
+    isSynced?: boolean
+    lastSyncedAt?: boolean
   }
 
   export type AuditLogInclude<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
@@ -17828,6 +17848,8 @@ export namespace Prisma {
       details: string
       userId: string | null
       createdAt: Date
+      isSynced: boolean
+      lastSyncedAt: Date | null
     }, ExtArgs["result"]["auditLog"]>
     composites: {}
   }
@@ -18227,6 +18249,8 @@ export namespace Prisma {
     readonly details: FieldRef<"AuditLog", 'String'>
     readonly userId: FieldRef<"AuditLog", 'String'>
     readonly createdAt: FieldRef<"AuditLog", 'DateTime'>
+    readonly isSynced: FieldRef<"AuditLog", 'Boolean'>
+    readonly lastSyncedAt: FieldRef<"AuditLog", 'DateTime'>
   }
     
 
@@ -24655,7 +24679,9 @@ export namespace Prisma {
     action: 'action',
     details: 'details',
     userId: 'userId',
-    createdAt: 'createdAt'
+    createdAt: 'createdAt',
+    isSynced: 'isSynced',
+    lastSyncedAt: 'lastSyncedAt'
   };
 
   export type AuditLogScalarFieldEnum = (typeof AuditLogScalarFieldEnum)[keyof typeof AuditLogScalarFieldEnum]
@@ -26038,6 +26064,8 @@ export namespace Prisma {
     details?: StringFilter<"AuditLog"> | string
     userId?: StringNullableFilter<"AuditLog"> | string | null
     createdAt?: DateTimeFilter<"AuditLog"> | Date | string
+    isSynced?: BoolFilter<"AuditLog"> | boolean
+    lastSyncedAt?: DateTimeNullableFilter<"AuditLog"> | Date | string | null
     user?: XOR<UserNullableRelationFilter, UserWhereInput> | null
   }
 
@@ -26047,6 +26075,8 @@ export namespace Prisma {
     details?: SortOrder
     userId?: SortOrderInput | SortOrder
     createdAt?: SortOrder
+    isSynced?: SortOrder
+    lastSyncedAt?: SortOrderInput | SortOrder
     user?: UserOrderByWithRelationInput
   }
 
@@ -26059,6 +26089,8 @@ export namespace Prisma {
     details?: StringFilter<"AuditLog"> | string
     userId?: StringNullableFilter<"AuditLog"> | string | null
     createdAt?: DateTimeFilter<"AuditLog"> | Date | string
+    isSynced?: BoolFilter<"AuditLog"> | boolean
+    lastSyncedAt?: DateTimeNullableFilter<"AuditLog"> | Date | string | null
     user?: XOR<UserNullableRelationFilter, UserWhereInput> | null
   }, "id">
 
@@ -26068,6 +26100,8 @@ export namespace Prisma {
     details?: SortOrder
     userId?: SortOrderInput | SortOrder
     createdAt?: SortOrder
+    isSynced?: SortOrder
+    lastSyncedAt?: SortOrderInput | SortOrder
     _count?: AuditLogCountOrderByAggregateInput
     _max?: AuditLogMaxOrderByAggregateInput
     _min?: AuditLogMinOrderByAggregateInput
@@ -26082,6 +26116,8 @@ export namespace Prisma {
     details?: StringWithAggregatesFilter<"AuditLog"> | string
     userId?: StringNullableWithAggregatesFilter<"AuditLog"> | string | null
     createdAt?: DateTimeWithAggregatesFilter<"AuditLog"> | Date | string
+    isSynced?: BoolWithAggregatesFilter<"AuditLog"> | boolean
+    lastSyncedAt?: DateTimeNullableWithAggregatesFilter<"AuditLog"> | Date | string | null
   }
 
   export type InventoryMovementWhereInput = {
@@ -27891,6 +27927,8 @@ export namespace Prisma {
     action: string
     details: string
     createdAt?: Date | string
+    isSynced?: boolean
+    lastSyncedAt?: Date | string | null
     user?: UserCreateNestedOneWithoutAuditLogInput
   }
 
@@ -27900,6 +27938,8 @@ export namespace Prisma {
     details: string
     userId?: string | null
     createdAt?: Date | string
+    isSynced?: boolean
+    lastSyncedAt?: Date | string | null
   }
 
   export type AuditLogUpdateInput = {
@@ -27907,6 +27947,8 @@ export namespace Prisma {
     action?: StringFieldUpdateOperationsInput | string
     details?: StringFieldUpdateOperationsInput | string
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    isSynced?: BoolFieldUpdateOperationsInput | boolean
+    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     user?: UserUpdateOneWithoutAuditLogNestedInput
   }
 
@@ -27916,6 +27958,8 @@ export namespace Prisma {
     details?: StringFieldUpdateOperationsInput | string
     userId?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    isSynced?: BoolFieldUpdateOperationsInput | boolean
+    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   }
 
   export type AuditLogCreateManyInput = {
@@ -27924,6 +27968,8 @@ export namespace Prisma {
     details: string
     userId?: string | null
     createdAt?: Date | string
+    isSynced?: boolean
+    lastSyncedAt?: Date | string | null
   }
 
   export type AuditLogUpdateManyMutationInput = {
@@ -27931,6 +27977,8 @@ export namespace Prisma {
     action?: StringFieldUpdateOperationsInput | string
     details?: StringFieldUpdateOperationsInput | string
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    isSynced?: BoolFieldUpdateOperationsInput | boolean
+    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   }
 
   export type AuditLogUncheckedUpdateManyInput = {
@@ -27939,6 +27987,8 @@ export namespace Prisma {
     details?: StringFieldUpdateOperationsInput | string
     userId?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    isSynced?: BoolFieldUpdateOperationsInput | boolean
+    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   }
 
   export type InventoryMovementCreateInput = {
@@ -29476,6 +29526,8 @@ export namespace Prisma {
     details?: SortOrder
     userId?: SortOrder
     createdAt?: SortOrder
+    isSynced?: SortOrder
+    lastSyncedAt?: SortOrder
   }
 
   export type AuditLogMaxOrderByAggregateInput = {
@@ -29484,6 +29536,8 @@ export namespace Prisma {
     details?: SortOrder
     userId?: SortOrder
     createdAt?: SortOrder
+    isSynced?: SortOrder
+    lastSyncedAt?: SortOrder
   }
 
   export type AuditLogMinOrderByAggregateInput = {
@@ -29492,6 +29546,8 @@ export namespace Prisma {
     details?: SortOrder
     userId?: SortOrder
     createdAt?: SortOrder
+    isSynced?: SortOrder
+    lastSyncedAt?: SortOrder
   }
 
   export type InventoryMovementCountOrderByAggregateInput = {
@@ -30957,6 +31013,8 @@ export namespace Prisma {
     action: string
     details: string
     createdAt?: Date | string
+    isSynced?: boolean
+    lastSyncedAt?: Date | string | null
   }
 
   export type AuditLogUncheckedCreateWithoutUserInput = {
@@ -30964,6 +31022,8 @@ export namespace Prisma {
     action: string
     details: string
     createdAt?: Date | string
+    isSynced?: boolean
+    lastSyncedAt?: Date | string | null
   }
 
   export type AuditLogCreateOrConnectWithoutUserInput = {
@@ -31046,6 +31106,8 @@ export namespace Prisma {
     details?: StringFilter<"AuditLog"> | string
     userId?: StringNullableFilter<"AuditLog"> | string | null
     createdAt?: DateTimeFilter<"AuditLog"> | Date | string
+    isSynced?: BoolFilter<"AuditLog"> | boolean
+    lastSyncedAt?: DateTimeNullableFilter<"AuditLog"> | Date | string | null
   }
 
   export type ProductCreateWithoutCategoryInput = {
@@ -33332,6 +33394,8 @@ export namespace Prisma {
     action: string
     details: string
     createdAt?: Date | string
+    isSynced?: boolean
+    lastSyncedAt?: Date | string | null
   }
 
   export type SaleUpdateWithoutUserInput = {
@@ -33425,6 +33489,8 @@ export namespace Prisma {
     action?: StringFieldUpdateOperationsInput | string
     details?: StringFieldUpdateOperationsInput | string
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    isSynced?: BoolFieldUpdateOperationsInput | boolean
+    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   }
 
   export type AuditLogUncheckedUpdateWithoutUserInput = {
@@ -33432,6 +33498,8 @@ export namespace Prisma {
     action?: StringFieldUpdateOperationsInput | string
     details?: StringFieldUpdateOperationsInput | string
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    isSynced?: BoolFieldUpdateOperationsInput | boolean
+    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   }
 
   export type AuditLogUncheckedUpdateManyWithoutUserInput = {
@@ -33439,6 +33507,8 @@ export namespace Prisma {
     action?: StringFieldUpdateOperationsInput | string
     details?: StringFieldUpdateOperationsInput | string
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    isSynced?: BoolFieldUpdateOperationsInput | boolean
+    lastSyncedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   }
 
   export type ProductCreateManyCategoryInput = {

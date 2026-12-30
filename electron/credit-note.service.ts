@@ -177,6 +177,28 @@ export async function issueCreditNote(
         nowIso
     );
 
+    const amountRs = amountPaise / 100;
+    if (db?.auditLog?.create) {
+        const cleanUser = creator && !['SYSTEM', 'system', 'anonymous', 'default-user', 'unknown'].includes(creator) ? creator : null;
+        await db.auditLog.create({
+            data: {
+                action: 'CREDIT_NOTE_ISSUE',
+                userId: cleanUser,
+                createdAt: new Date(),
+                details: JSON.stringify({
+                    version: 2,
+                    type: 'CREDIT_NOTE_ISSUE',
+                    category: 'sales',
+                    summary: `Issued store credit ${code} for ₹${amountRs.toLocaleString('en-IN', { maximumFractionDigits: 2 })}${custName ? ` (${custName})` : ''}${input.originalBillNo ? ` from Bill #${input.originalBillNo}` : ''}`,
+                    entity: { kind: 'CreditNote', id, code, label: custName || code, billNo: input.originalBillNo || undefined },
+                    metrics: { code, amount: amountRs, originalBillNo: input.originalBillNo || null },
+                    reason,
+                    metadata: { customerName: custName, customerPhone: custPhone },
+                }),
+            },
+        });
+    }
+
     return {
         id,
         code,
@@ -379,6 +401,28 @@ export async function cancelCreditNote(db: any, id: string, reason: string, user
         nowIso,
         id
     );
+
+    const cancelUser = user?.id || null;
+    const cnAmountRs = amountPaise / 100;
+    if (db?.auditLog?.create) {
+        await db.auditLog.create({
+            data: {
+                action: 'CREDIT_NOTE_CANCEL',
+                userId: cancelUser,
+                createdAt: new Date(),
+                details: JSON.stringify({
+                    version: 2,
+                    type: 'CREDIT_NOTE_CANCEL',
+                    category: 'sales',
+                    summary: `Cancelled store credit ${cn.code} (₹${cnAmountRs.toLocaleString('en-IN', { maximumFractionDigits: 2 })}) — ${reason || 'Mistake'}`,
+                    entity: { kind: 'CreditNote', id, code: cn.code, label: cn.customerName || cn.code },
+                    metrics: { code: cn.code, amount: cnAmountRs },
+                    reason: reason || 'Mistake',
+                    metadata: { customerName: cn.customerName, customerPhone: cn.customerPhone },
+                }),
+            },
+        });
+    }
 
     return { success: true };
 }

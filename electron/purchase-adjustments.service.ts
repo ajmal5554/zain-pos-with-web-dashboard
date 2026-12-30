@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import {purchaseTax,purchaseHsn} from './purchase-tax.service';
 import {correctPurchaseCost,removePurchaseCost} from './stock-cost.service';
 import {authorize,text,money,mode,today,ensurePurchaseSchema,readPurchaseState,replay,record,payment} from './purchases.service';
+import { writeAuditLog } from './audit.helper';
 import type {PurchaseAdjustmentInput,PurchaseRefundInput} from '../src/types/purchases';
 
 function count(value:unknown) {
@@ -83,6 +84,20 @@ export async function adjustPurchase(db:any,input:PurchaseAdjustmentInput,user:a
         }
         await tx.$executeRawUnsafe('INSERT INTO PurchaseAdjustment VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',id,purchaseId,input.kind,reason,credit,replacement?JSON.stringify(replacement):null,replacement?.header.supplier??null,replacement?.header.invoiceNumber??null,replacement?.header.invoiceDate??null,replacement?.header.batchName??null,user.id,now);
         for(const row of deductions)await tx.$executeRawUnsafe('INSERT INTO PurchaseAdjustmentLine VALUES (?, ?, ?)',id,row.lineId,row.quantity);
+        const invMeta=state?.supplier?state:(await tx.$queryRawUnsafe(`SELECT COALESCE((SELECT supplier FROM PurchaseAdjustment WHERE purchaseId=? AND kind='CORRECTION' ORDER BY rowid DESC LIMIT 1), supplier) AS supplier, COALESCE((SELECT invoiceNumber FROM PurchaseAdjustment WHERE purchaseId=? AND kind='CORRECTION' ORDER BY rowid DESC LIMIT 1), invoiceNumber) AS invoiceNumber FROM PurchaseInvoice WHERE id=?`,purchaseId,purchaseId,purchaseId))[0];
+        const supLabel=replacement?.header?.supplier||invMeta?.supplier||'Supplier';
+        const invNo=replacement?.header?.invoiceNumber||invMeta?.invoiceNumber||purchaseId.slice(0,8);
+        const creditRs=Math.round(credit)/100;
+        const unitsDeducted=deductions.reduce((s,d)=>s+d.quantity,0);
+        const auditAction=`PURCHASE_${input.kind}`;
+        await writeAuditLog(tx,{
+            action:auditAction,
+            userId:user.id,
+            summary:`Purchase ${input.kind.toLowerCase()} on ${supLabel} invoice ${invNo} (${unitsDeducted} units, credit ₹${creditRs.toLocaleString('en-IN',{maximumFractionDigits:2})})`,
+            entity:{kind:'Purchase',id:purchaseId,label:`${supLabel} · ${invNo}`,code:invNo},
+            metrics:{kind:input.kind,creditAmount:creditRs,unitsDeducted,adjustmentId:id,supplier:supLabel,invoiceNumber:invNo},
+            reason,
+        });
         const result={id:purchaseId,adjustmentId:id};await record(tx,operationId,hash,user,result);return result;
     },{timeout:20000});
 }
@@ -99,6 +114,18 @@ export async function refundPurchase(db:any,input:PurchaseRefundInput,user:any) 
         if(amount>state.creditDuePaise)throw new Error('Refund exceeds the amount this supplier owes on the invoice.');
         const now=new Date().toISOString();
         await payment(tx,purchaseId,amount,method,user,now,-1,reason);
+        const invMeta=state?.supplier?state:(await tx.$queryRawUnsafe(`SELECT COALESCE((SELECT supplier FROM PurchaseAdjustment WHERE purchaseId=? AND kind='CORRECTION' ORDER BY rowid DESC LIMIT 1), supplier) AS supplier, COALESCE((SELECT invoiceNumber FROM PurchaseAdjustment WHERE purchaseId=? AND kind='CORRECTION' ORDER BY rowid DESC LIMIT 1), invoiceNumber) AS invoiceNumber FROM PurchaseInvoice WHERE id=?`,purchaseId,purchaseId,purchaseId))[0];
+        const supLabel=invMeta?.supplier||'Supplier';
+        const invNo=invMeta?.invoiceNumber||purchaseId.slice(0,8);
+        const amountRs=Math.round(amount)/100;
+        await writeAuditLog(tx,{
+            action:'PURCHASE_REFUND',
+            userId:user.id,
+            summary:`Recorded supplier refund ₹${amountRs.toLocaleString('en-IN',{maximumFractionDigits:2})} for ${supLabel} invoice ${invNo} via ${method}`,
+            entity:{kind:'Purchase',id:purchaseId,label:`${supLabel} · ${invNo}`,code:invNo},
+            metrics:{amount:amountRs,paymentMode:method,supplier:supLabel,invoiceNumber:invNo},
+            reason,
+        });
         const result={id:purchaseId};await record(tx,operationId,hash,user,{...result,reason});return result;
     });
 }

@@ -16,6 +16,7 @@ import * as XLSX from 'xlsx';
 import { db } from '../lib/db';
 import { useAuthStore } from '../store/authStore';
 import { showToast } from '../components/ui/Toast';
+import { usePersistedState, useRestoreScroll } from '../lib/pageState';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -763,11 +764,12 @@ function formatGstBillLabel(sale: SaleRow): string {
 export const Reports: React.FC = () => {
     const { user } = useAuthStore();
     const [reportData, setReportData] = useState<ReportData | null>(null);
-    const [startDate, setStartDate] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'));
-    const [endDate, setEndDate] = useState(format(endOfMonth(new Date()), 'yyyy-MM-dd'));
+    const [startDate, setStartDate] = usePersistedState('reports', 'startDate', () => format(startOfMonth(new Date()), 'yyyy-MM-dd'));
+    const [endDate, setEndDate] = usePersistedState('reports', 'endDate', () => format(endOfMonth(new Date()), 'yyyy-MM-dd'));
     const [loading, setLoading] = useState(false);
-    const [reportType, setReportType] = useState<'detailed' | 'summary'>('detailed');
-    const [sortBy, setSortBy] = useState<'date' | 'billNo'>('date');
+    const [reportType, setReportType] = usePersistedState<'detailed' | 'summary'>('reports', 'reportType', 'detailed');
+    const [sortBy, setSortBy] = usePersistedState<'date' | 'billNo'>('reports', 'sortBy', 'date');
+    useRestoreScroll(!loading && Boolean(reportData));
 
 
     // Shop settings for PDF header
@@ -899,6 +901,11 @@ export const Reports: React.FC = () => {
 
         const doc = new jsPDF('landscape');
         const pageWidth = doc.internal.pageSize.getWidth();
+        void window.electronAPI?.audit?.logExport?.({
+            source: `Reports (${reportType})`,
+            recordCount: reportData.allSales?.length,
+            format: 'PDF',
+        }).catch(() => {});
         const dateRange = `From ${format(reportData.startDate, 'dd/MM/yyyy')} To ${format(reportData.endDate, 'dd/MM/yyyy')}`;
 
         // Professional header with shop details
@@ -1322,6 +1329,11 @@ export const Reports: React.FC = () => {
         XLSX.utils.book_append_sheet(wb, wsItems, 'Items Detail');
 
         XLSX.writeFile(wb, getReportFileName(reportType, reportData.startDate, reportData.endDate, 'xlsx'));
+        void window.electronAPI?.audit?.logExport?.({
+            source: `Reports (${reportType})`,
+            recordCount: reportData.allSales?.length,
+            format: 'XLSX',
+        }).catch(() => {});
     };
 
     // ── Date Presets ─────────────────────────────────────────────────────────

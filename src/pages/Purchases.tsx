@@ -15,6 +15,7 @@ import { useAuthStore } from '../store/authStore';
 import { showToast } from '../components/ui/Toast';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { Modal } from '../components/ui/Modal';
+import { usePersistedState, useRestoreScroll } from '../lib/pageState';
 
 // Self-contained inline SVGs for UI polish without external mock dependencies
 const IconSearch = ({ className = 'w-4 h-4' }: { className?: string }) => (
@@ -107,20 +108,23 @@ export const Purchases: React.FC = () => {
         return { form: initial(), options: [], pending: false };
     });
 
-    const [tab, setTab] = useState<'history' | 'new'>(() =>
-        typeof window !== 'undefined' && window.location.hash.includes('from=manager') ? 'new' : 'history'
-    );
+    const hasFromManager = typeof window !== 'undefined' && window.location.hash.includes('from=manager');
+    const [tab, setTab] = usePersistedState<'history' | 'new'>('purchases', 'tab', 'history', {
+        hasOverride: hasFromManager,
+        overrideValue: 'new',
+    });
     const [history, setHistory] = useState<PurchaseRecord[]>([]);
     const [total, setTotal] = useState(0);
-    const [page, setPage] = useState(1);
+    const [page, setPage] = usePersistedState('purchases', 'page', 1);
     const [totals, setTotals] = useState({ totalPaise: 0, paidPaise: 0, duePaise: 0, creditDuePaise: 0 });
     const [actionBlocked, setActionBlocked] = useState(false);
-    const [search, setSearch] = useState('');
-    const [itemSearch, setItemSearch] = useState('');
+    const [search, setSearch] = usePersistedState('purchases', 'search', '');
+    const [itemSearch, setItemSearch] = usePersistedState('purchases', 'itemSearch', '');
     const [options, setOptions] = useState<PurchaseItemOption[]>([]);
     const [busy, setBusy] = useState(false);
     // Avoid showing an empty purchase history before the first request finishes.
     const [loading, setLoading] = useState(true);
+    useRestoreScroll(!loading || tab === 'new');
     const [error, setError] = useState('');
     const [confirm, setConfirm] = useState<'receive' | 'discard' | null>(null);
     const [detail, setDetail] = useState<PurchaseDetail | null>(() => {

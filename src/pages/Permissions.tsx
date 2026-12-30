@@ -27,6 +27,7 @@ import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { showToast } from '../components/ui/Toast';
 import { useAuthStore } from '../store/authStore';
+import { usePersistedState, useRestoreScroll } from '../lib/pageState';
 
 interface UserPermission {
     id: string;
@@ -77,11 +78,12 @@ export const Permissions: React.FC = () => {
     const { user: currentUser } = useAuthStore();
     const [users, setUsers] = useState<UserPermission[]>([]);
     const [loading, setLoading] = useState(true);
-    const [searchQuery, setSearchQuery] = useState('');
-    const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL');
-    const [statusFilter, setStatusFilter] = useState<StatusFilter>('ACTIVE');
+    const [searchQuery, setSearchQuery] = usePersistedState('permissions', 'searchQuery', '');
+    const [roleFilter, setRoleFilter] = usePersistedState<RoleFilter>('permissions', 'roleFilter', 'ALL');
+    const [statusFilter, setStatusFilter] = usePersistedState<StatusFilter>('permissions', 'statusFilter', 'ACTIVE');
     const [savingUserId, setSavingUserId] = useState<string | null>(null);
-    const [expandedUserIds, setExpandedUserIds] = useState<string[]>([]);
+    const [expandedUserIds, setExpandedUserIds] = usePersistedState<string[]>('permissions', 'expandedUserIds', []);
+    useRestoreScroll(!loading);
 
     useEffect(() => {
         if (currentUser?.id) {

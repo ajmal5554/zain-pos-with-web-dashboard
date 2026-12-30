@@ -6,6 +6,7 @@ import { getShopId } from '../lib/runtime';
 import { computeSaleCashPaid, round2 } from '../lib/cashDrawerMath';
 import { maskPhone, maskPhonesInText } from '../services/mcpHelpers';
 import { invalidateCloudOverviewCache, loadCloudManagerConfig } from '../services/managerCloud';
+import { formatAuditNotificationMessage } from '../lib/auditContract';
 
 const router = express.Router();
 
@@ -1828,48 +1829,25 @@ router.post('/audit', async (req, res) => {
 
         console.log(`📡 Cloud receiving ${logs.length} audit logs...`);
 
-        // Load existing logs to prevent duplicate notifications on re-syncs
+        // Load existing logs to prevent duplicate notifications on re-syncs and repair orphaned userId links
         const logIds = logs.map((l: any) => l.id).filter(Boolean);
         const existingLogs = await prisma.auditLog.findMany({
             where: { id: { in: logIds } },
-            select: { id: true }
+            select: { id: true, userId: true }
         });
-        const existingLogIds = new Set(existingLogs.map(l => l.id));
+        const existingLogMap = new Map(existingLogs.map(l => [l.id, l]));
 
         const newlyAddedLogs: any[] = [];
         const newlyAddedSecurityLogs: any[] = [];
         const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-        // Actions that warrant dedicated security alerts (exclude routine drawer/shift/adjustment ops and sale events already notified cleanly)
+        // High-risk actions warranting instant mobile push alerts
         const SECURITY_ACTIONS = [
-            'DELETE', 'OVERRIDE',
-            'PASSWORD', 'PERMISSION', 'ROLE'
+            'SALE_VOID', 'PRODUCT_DELETE', 'PRICE_OVERRIDE', 'BACKDATED_SALE',
+            'PASSWORD', 'PERMISSION', 'ROLE', 'BACKUP_RESTORED',
+            'PURCHASE_CANCEL', 'CREDIT_NOTE_CANCEL', 'CASH_REGISTER_CANCEL',
+            'LOGIN_FAILED', 'USER_SESSIONS_REVOKED', 'AI_MCP_SESSIONS_REVOKED'
         ];
-
-        const formatAuditNotificationMessage = (userName: string, rawDetails: unknown): string => {
-            const text = String(rawDetails ?? '').trim();
-            if (!text) return `${userName} recorded an event`;
-            if (text.startsWith('{') || text.startsWith('[')) {
-                try {
-                    const parsed = JSON.parse(text);
-                    if (typeof parsed?.summary === 'string' && parsed.summary.trim()) {
-                        return `${userName}: ${parsed.summary.trim()}`;
-                    }
-                    if (typeof parsed?.details === 'string' && parsed.details.trim()) {
-                        return `${userName}: ${parsed.details.trim()}`;
-                    }
-                    if (typeof parsed?.reason === 'string' && parsed.reason.trim()) {
-                        return `${userName}: ${parsed.reason.trim()}`;
-                    }
-                    if (parsed?.billNo) {
-                        return `${userName} modified Bill #${parsed.billNo}`;
-                    }
-                } catch {
-                    // Fall through to raw text
-                }
-            }
-            return `${userName}: ${text}`;
-        };
 
         for (const log of logs) {
             let finalUserId: string | null = null;
@@ -1917,11 +1895,12 @@ router.post('/audit', async (req, res) => {
                 }
             }
 
-            const isNewLog = !existingLogIds.has(log.id);
+            const existingRow = existingLogMap.get(log.id);
+            const isNewLog = !existingRow;
 
             const createdRow = await prisma.auditLog.upsert({
                 where: { id: log.id },
-                update: {},
+                update: !existingRow?.userId && finalUserId ? { userId: finalUserId } : {},
                 create: {
                     id: log.id,
                     action: log.action,

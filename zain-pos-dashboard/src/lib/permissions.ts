@@ -10,6 +10,7 @@ export interface PermissionUser {
     permViewCostPrice?: boolean;
     permViewInsights?: boolean;
     permManageCashDrawer?: boolean;
+    permDeleteAudit?: boolean;
 }
 
 const ROUTE_PERMISSION_MAP: Record<string, keyof PermissionUser | 'ADMIN_OR_MANAGE_USERS'> = {
@@ -23,6 +24,7 @@ const ROUTE_PERMISSION_MAP: Record<string, keyof PermissionUser | 'ADMIN_OR_MANA
     '/cash-drawer': 'permManageCashDrawer',
     '/users': 'permManageUsers',
     '/permissions': 'ADMIN_OR_MANAGE_USERS',
+    '/activity': 'permDeleteAudit',
     '/settings': 'permEditSettings',
 };
 

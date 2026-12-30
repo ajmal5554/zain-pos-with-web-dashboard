@@ -12,6 +12,7 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { showToast } from '../components/ui/Toast';
 import { MovementHistoryModal } from '../components/stock/MovementHistoryModal';
 import { formatIndianCurrency } from '../lib/format';
+import { usePersistedState, useDidMountEffect, useRestoreScroll } from '../lib/pageState';
 import {
     formatVariantDescription,
     normalizeText,
@@ -83,16 +84,16 @@ export const Products: React.FC = () => {
     const { user } = useAuthStore();
     const [products, setProducts] = useState<any[]>([]);
     const [categories, setCategories] = useState<any[]>([]);
-    const [searchQuery, setSearchQuery] = useState('');
-    const [catalogueTab, setCatalogueTab] = useState<CatalogueTab>('AUDITED');
-    const [createCatalogueType, setCreateCatalogueType] = useState<'PREPARED' | 'OLD_CHART'>('PREPARED');
-    const [stockFilter, setStockFilter] = useState<AuditedStockFilter>('ALL');
-    const [legacyCategoryFilter, setLegacyCategoryFilter] = useState<string>('ALL');
-    const [showLegacySpecsForId, setShowLegacySpecsForId] = useState<string | null>(null);
+    const [searchQuery, setSearchQuery] = usePersistedState('products', 'searchQuery', '');
+    const [catalogueTab, setCatalogueTab] = usePersistedState<CatalogueTab>('products', 'catalogueTab', 'AUDITED');
+    const [createCatalogueType, setCreateCatalogueType] = usePersistedState<'PREPARED' | 'OLD_CHART'>('products', 'createCatalogueType', 'PREPARED');
+    const [stockFilter, setStockFilter] = usePersistedState<AuditedStockFilter>('products', 'stockFilter', 'ALL');
+    const [legacyCategoryFilter, setLegacyCategoryFilter] = usePersistedState<string>('products', 'legacyCategoryFilter', 'ALL');
+    const [showLegacySpecsForId, setShowLegacySpecsForId] = usePersistedState<string | null>('products', 'showLegacySpecsForId', null);
     const [historyVariantId, setHistoryVariantId] = useState<string | null>(null);
-    const [sortBy, setSortBy] = useState<'itemNumber' | 'alphabetical' | 'updatedAt'>('updatedAt');
-    const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
-    const [visibleCount, setVisibleCount] = useState(80);
+    const [sortBy, setSortBy] = usePersistedState<'itemNumber' | 'alphabetical' | 'updatedAt'>('products', 'sortBy', 'updatedAt');
+    const [sortDirection, setSortDirection] = usePersistedState<'asc' | 'desc'>('products', 'sortDirection', 'desc');
+    const [visibleCount, setVisibleCount] = usePersistedState('products', 'visibleCount', 80);
     const loadMoreSentinelRef = useRef<HTMLTableRowElement | null>(null);
     const [showModal, setShowModal] = useState(false);
     const [editingProduct, setEditingProduct] = useState<any>(null);
@@ -100,6 +101,7 @@ export const Products: React.FC = () => {
     const [selectedVariant, setSelectedVariant] = useState<any>(null);
     const [selectedProduct, setSelectedProduct] = useState<any>(null);
     const [loading, setLoading] = useState(true);
+    useRestoreScroll(!loading);
     const [editLoading, setEditLoading] = useState(false);
     const [editError, setEditError] = useState('');
     const [saving, setSaving] = useState(false);
@@ -672,7 +674,7 @@ export const Products: React.FC = () => {
         return list;
     }, [auditedProducts, legacyProducts, catalogueTab, sortBy, sortDirection, stockFilter, legacyCategoryFilter]);
 
-    useEffect(() => {
+    useDidMountEffect(() => {
         setVisibleCount(80);
     }, [catalogueTab, stockFilter, legacyCategoryFilter, sortBy, sortDirection, searchQuery]);
 

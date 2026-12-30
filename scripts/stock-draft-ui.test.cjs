@@ -132,6 +132,7 @@ function fixture(componentProps = {}) {
             if (name === 'react-router-dom') return { useNavigate: () => route => navigations.push(route) };
             if (name === 'lucide-react') return new Proxy({}, { get: (_target, key) => `Icon:${String(key)}` });
             if (name.endsWith('/authStore')) return { useAuthStore: () => ({ user: actor }) };
+            if (name.endsWith('/pageState')) return { usePersistedState: (_p, _k, init) => react.useState(init), useRestoreScroll: () => {}, useDidMountEffect: (fn, deps) => react.useEffect(fn, deps) };
             if (name.endsWith('/stock-draft.service')) return service.exports;
             if (name.endsWith('/stockDraftDateTime')) {
                 const dateTime = { exports: {} };
